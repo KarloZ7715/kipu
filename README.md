@@ -1,17 +1,13 @@
 # Kipu
 
-> Nombre provisional.
+Multi-tenant inventory, point of sale (POS), and operational finance platform for retail businesses.
 
-Sistema SaaS de inventario, punto de venta (POS) y finanzas operativas para comercio minorista.
-
-## Stack base
+## Tech Stack
 
 - **Backend:** Go (`pgx`, `sqlc`, `goose`, `Huma`, `River`)
-- **Base de datos:** PostgreSQL (multi-tenant con `tenant_id` + RLS)
-- **Frontend:** React + Vite + TypeScript (`Refine`, `shadcn/ui`, `TanStack`)
+- **Database:** PostgreSQL (multi-tenant with `tenant_id` and Row-Level Security)
+- **Frontend:** React, Vite, TypeScript (`Refine`, `shadcn/ui`, `TanStack`)
 
-## Organización
+## Status
 
-- Roadmap, documentos, ADRs e issues: **Linear**
-- Flujos y diseño: **FigJam / Figma**
-- Código, PRs y CI: **GitHub**
+Early development.
