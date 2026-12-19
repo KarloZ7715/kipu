@@ -11,3 +11,8 @@ Multi-tenant inventory, point of sale (POS), and operational finance platform fo
 ## Status
 
 Early development.
+
+## License
+
+Kipu is licensed under the [GNU Affero General Public License v3.0](LICENSE).
+
