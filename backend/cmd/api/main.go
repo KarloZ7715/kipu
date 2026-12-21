@@ -45,6 +45,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	// Refuse to serve with a role that would skip row-level security.
+	if err := database.RequireRLSRole(ctx, pool); err != nil {
+		return err
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           httpapi.New(),
