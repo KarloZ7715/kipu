@@ -28,3 +28,8 @@ sql:
             go_type:
               type: "time.Time"
               pointer: true
+          # Raw JSON keeps jsonb columns as JSON (not base64) in API responses.
+          - db_type: "jsonb"
+            go_type:
+              import: "encoding/json"
+              type: "RawMessage"

@@ -46,7 +46,7 @@ goose -dir migrations postgres "$MIGRATOR_DATABASE_URL" up
 
 # Run tests including database integration tests, as the app role, against a
 # migrated database
-KIPU_TEST_DATABASE_URL="$DATABASE_URL" go test ./...
+KIPU_TEST_DATABASE_URL="$DATABASE_URL" go test -count=1 ./...
 
 # Create a new migration
 goose -dir migrations create add_something sql

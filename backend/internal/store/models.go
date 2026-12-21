@@ -5,6 +5,7 @@
 package store
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,9 +33,9 @@ type Tenant struct {
 	LegalName          string
 	TaxRegime          string
 	Status             string
-	EnabledModules     []byte
+	EnabledModules     json.RawMessage
 	AllowNegativeStock bool
-	DianConfig         []byte
+	DianConfig         json.RawMessage
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }

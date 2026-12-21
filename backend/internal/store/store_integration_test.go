@@ -23,6 +23,7 @@ const testDatabaseURLEnv = "KIPU_TEST_DATABASE_URL"
 
 const (
 	pgUniqueViolation    = "23505"
+	pgCheckViolation     = "23514"
 	pgInsufficientAccess = "42501"
 )
 
@@ -231,4 +232,32 @@ func TestAppRoleCannotDeleteTenantsOrReadMigrationState(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestUserPasswordHashCannotBeBlank(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		seeded := seedUser(ctx, t, tx, "blank-"+uuid.NewString()+"@example.com")
+
+		_, err := store.New(tx).CreateUser(ctx, store.CreateUserParams{
+			TenantID:     seeded.tenantID,
+			FullName:     "Blank Hash",
+			Role:         "cashier",
+			PasswordHash: "  ",
+		})
+		requirePgError(t, err, pgCheckViolation)
+	})
+}
+
+func TestCannotWriteRowsIntoAnotherTenant(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		other := seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com")
+		seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com")
+
+		_, err := store.New(tx).CreateLocation(ctx, store.CreateLocationParams{TenantID: other.tenantID, Name: "Injected"})
+		requirePgError(t, err, pgInsufficientAccess)
+	})
 }

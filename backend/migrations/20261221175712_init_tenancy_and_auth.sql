@@ -9,6 +9,7 @@ REVOKE ALL ON SEQUENCE goose_db_version_id_seq FROM kipu_app;
 -- +goose StatementBegin
 CREATE FUNCTION set_updated_at() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path = pg_catalog, public
 AS $$
 BEGIN
     NEW.updated_at := now();
@@ -67,7 +68,7 @@ CREATE TABLE users (
     id            uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
     full_name     text NOT NULL CHECK (btrim(full_name) <> ''),
     role          text NOT NULL CHECK (role IN ('owner', 'admin', 'cashier', 'warehouse')),
-    password_hash text NOT NULL,
+    password_hash text NOT NULL CHECK (btrim(password_hash) <> ''),
     pin_hash      text,
     is_active     boolean NOT NULL DEFAULT true,
     created_at    timestamptz NOT NULL DEFAULT now(),
@@ -99,24 +100,28 @@ CREATE TABLE auth_identities (
 ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tenants FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON tenants
-    USING (id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE locations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE locations FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON locations
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE users FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON users
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 -- ENABLE without FORCE on purpose: kipu_app is still isolated by the policy,
 -- but the table owner (kipu_migrator) is not, which lets auth_lookup resolve a
 -- single email before the tenant is known. This is the only table without FORCE.
 ALTER TABLE auth_identities ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON auth_identities
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 -- Pre-auth lookup -----------------------------------------------------------
 
