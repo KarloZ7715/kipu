@@ -1,0 +1,29 @@
+# Local development services. Defaults work out of the box; to override any
+# ${VARIABLE} below, copy `.env.example` to `.env` (git-ignored) and set it.
+# Empty values fall back to the defaults.
+name: kipu
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kipu}
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-postgres}
+      # Read by docker/postgres/init/01-roles.sql to create the Kipu roles.
+      KIPU_MIGRATOR_PASSWORD: ${KIPU_MIGRATOR_PASSWORD:-kipu_migrator}
+      KIPU_APP_PASSWORD: ${KIPU_APP_PASSWORD:-kipu_app}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
