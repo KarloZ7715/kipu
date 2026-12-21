@@ -2,6 +2,7 @@ package pos
 
 import (
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -101,7 +102,17 @@ func TestCalculateSale(t *testing.T) {
 			},
 		},
 		{
-			name:   "large wholesale line does not overflow int64",
+			name:   "INC tax excluded at maximum rate boundary",
+			regime: TaxRegimeResponsableIVA,
+			lines: []LineInput{
+				{QtyMilli: 1_000, UnitPriceCents: 10_000, TaxType: TaxINC, TaxRateBps: RateScale, PriceIncludesTax: false},
+			},
+			wantSubtotal: 10_000,
+			wantTax:      10_000,
+			wantTotal:    20_000,
+		},
+		{
+			name:   "large wholesale line within int64 range",
 			regime: TaxRegimeResponsableIVA,
 			lines: []LineInput{
 				// 100,000 units at $500,000 COP (50,000,000 cents) = 5e12 cents
@@ -118,6 +129,9 @@ func TestCalculateSale(t *testing.T) {
 			got, err := CalculateSale(tt.regime, tt.lines)
 			if err != nil {
 				t.Fatalf("CalculateSale() unexpected error: %v", err)
+			}
+			if len(got.Lines) != len(tt.lines) {
+				t.Fatalf("len(Lines) = %d, want %d", len(got.Lines), len(tt.lines))
 			}
 			if got.SubtotalCents != tt.wantSubtotal || got.TaxTotalCents != tt.wantTax || got.TotalCents != tt.wantTotal {
 				t.Fatalf("CalculateSale() totals = (sub:%d, tax:%d, total:%d), want (%d, %d, %d)",
@@ -183,6 +197,27 @@ func TestCalculateSaleErrors(t *testing.T) {
 			regime:  TaxRegimeResponsableIVA,
 			lines:   []LineInput{{QtyMilli: 1_000, UnitPriceCents: 10_000, TaxType: TaxINC, TaxRateBps: 0}},
 			wantErr: ErrInvalidTaxRate,
+		},
+		{
+			name:    "line product overflows int64",
+			regime:  TaxRegimeResponsableIVA,
+			lines:   []LineInput{{QtyMilli: 99_999_999_999_999, UnitPriceCents: 50_000_000_000, TaxType: TaxExcluido}},
+			wantErr: ErrAmountOverflow,
+		},
+		{
+			name:    "line base plus tax overflows int64",
+			regime:  TaxRegimeResponsableIVA,
+			lines:   []LineInput{{QtyMilli: 1_000, UnitPriceCents: math.MaxInt64, TaxType: TaxIVA19, TaxRateBps: 1900, PriceIncludesTax: false}},
+			wantErr: ErrAmountOverflow,
+		},
+		{
+			name:   "sale total accumulation overflows int64",
+			regime: TaxRegimeResponsableIVA,
+			lines: []LineInput{
+				{QtyMilli: 1_000, UnitPriceCents: math.MaxInt64 / 2, TaxType: TaxIVA19, TaxRateBps: 1900, PriceIncludesTax: false},
+				{QtyMilli: 1_000, UnitPriceCents: math.MaxInt64 / 2, TaxType: TaxIVA19, TaxRateBps: 1900, PriceIncludesTax: false},
+			},
+			wantErr: ErrAmountOverflow,
 		},
 	}
 
@@ -256,14 +291,28 @@ func TestValidatePayments(t *testing.T) {
 			},
 		},
 		{
+			name:       "multiple cash payments sum cleanly with positive minimum rounding",
+			totalCents: 2_000, // $20 COP -> rounds up to $50 COP
+			payments: []PaymentInput{
+				{Method: PaymentCash, AmountCents: 2_000},
+				{Method: PaymentCash, AmountCents: 3_000},
+			},
+			wantSummary: PaymentSummary{
+				TotalPaidCents:    5_000,
+				CashPaidCents:     5_000,
+				NonCashPaidCents:  0,
+				CashRoundingCents: 3_000,
+			},
+		},
+		{
 			name:       "digital only requires exact amount with zero rounding",
 			totalCents: 1_003_000, // $10,030
 			payments: []PaymentInput{
-				{Method: PaymentNequi, AmountCents: 500_000, ReferenceCode: "NEQ-1"},
-				{Method: PaymentDaviplata, AmountCents: 200_000, ReferenceCode: "DAV-1"},
-				{Method: PaymentBreB, AmountCents: 103_000, ReferenceCode: "BRB-1"},
-				{Method: PaymentDebitCard, AmountCents: 100_000, ReferenceCode: "POS-1"},
-				{Method: PaymentCreditCard, AmountCents: 100_000, ReferenceCode: "POS-2"},
+				{Method: PaymentNequi, AmountCents: 500_000},
+				{Method: PaymentDaviplata, AmountCents: 200_000},
+				{Method: PaymentBreB, AmountCents: 103_000},
+				{Method: PaymentDebitCard, AmountCents: 100_000},
+				{Method: PaymentCreditCard, AmountCents: 100_000},
 			},
 			wantSummary: PaymentSummary{
 				TotalPaidCents:    1_003_000,
@@ -276,8 +325,8 @@ func TestValidatePayments(t *testing.T) {
 			name:       "mixed payment rounds only the remaining cash portion",
 			totalCents: 1_003_000, // $10,030
 			payments: []PaymentInput{
-				{Method: PaymentNequi, AmountCents: 500_000, ReferenceCode: "NEQ-2"}, // $5,000
-				{Method: PaymentCash, AmountCents: 505_000},                          // $5,030 -> $5,050
+				{Method: PaymentNequi, AmountCents: 500_000}, // $5,000
+				{Method: PaymentCash, AmountCents: 505_000},  // $5,030 -> $5,050
 			},
 			wantSummary: PaymentSummary{
 				TotalPaidCents:    1_005_000,
@@ -290,8 +339,8 @@ func TestValidatePayments(t *testing.T) {
 			name:       "mixed payment where digital covers odd remainder needs zero cash rounding",
 			totalCents: 1_003_000, // $10,030
 			payments: []PaymentInput{
-				{Method: PaymentBankTransfer, AmountCents: 503_000, ReferenceCode: "TRF-1"}, // $5,030
-				{Method: PaymentCash, AmountCents: 500_000},                                 // $5,000 exact
+				{Method: PaymentBankTransfer, AmountCents: 503_000}, // $5,030
+				{Method: PaymentCash, AmountCents: 500_000},         // $5,000 exact
 			},
 			wantSummary: PaymentSummary{
 				TotalPaidCents:    1_003_000,
@@ -329,6 +378,39 @@ func TestValidatePayments(t *testing.T) {
 				{Method: PaymentCash, AmountCents: 5_000},
 			},
 			wantErr: ErrPaymentMismatch,
+		},
+		{
+			name:       "cash payment sum overflow fails instead of wrapping",
+			totalCents: 5_000,
+			payments: []PaymentInput{
+				{Method: PaymentCash, AmountCents: math.MaxInt64},
+				{Method: PaymentCash, AmountCents: math.MaxInt64},
+				{Method: PaymentCash, AmountCents: 5_002},
+			},
+			wantErr: ErrAmountOverflow,
+		},
+		{
+			name:       "non-cash payment sum overflow fails instead of wrapping negative",
+			totalCents: 5_000,
+			payments: []PaymentInput{
+				{Method: PaymentNequi, AmountCents: math.MaxInt64},
+				{Method: PaymentNequi, AmountCents: math.MaxInt64},
+				{Method: PaymentCash, AmountCents: 5_000},
+			},
+			wantErr: ErrAmountOverflow,
+		},
+		{
+			name:       "MaxInt64 total with cash rounds down cleanly without overflow",
+			totalCents: math.MaxInt64, // ends in 5807 -> rem 807 < 2500 -> rounding -807
+			payments: []PaymentInput{
+				{Method: PaymentCash, AmountCents: math.MaxInt64 - 807},
+			},
+			wantSummary: PaymentSummary{
+				TotalPaidCents:    math.MaxInt64 - 807,
+				CashPaidCents:     math.MaxInt64 - 807,
+				NonCashPaidCents:  0,
+				CashRoundingCents: -807,
+			},
 		},
 		{
 			name:       "empty payments for positive total fails",

@@ -5,6 +5,7 @@ package pos
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 )
 
@@ -23,6 +24,7 @@ var (
 	ErrInvalidTaxRate       = errors.New("pos: invalid tax rate for tax type")
 	ErrInvalidQuantity      = errors.New("pos: quantity must be greater than zero")
 	ErrInvalidAmount        = errors.New("pos: amount must be non-negative")
+	ErrAmountOverflow       = errors.New("pos: amount exceeds int64 range")
 	ErrEmptySale            = errors.New("pos: sale must have at least one line")
 	ErrEmptyPayments        = errors.New("pos: sale with positive total requires at least one payment")
 	ErrInvalidPaymentMethod = errors.New("pos: invalid payment method")
@@ -77,6 +79,7 @@ type LineInput struct {
 }
 
 // LineTotals holds the calculated tax breakdown for one sale line.
+// TaxRateBps is the effective rate applied (0 for IVA lines under TaxRegimeNoResponsable).
 type LineTotals struct {
 	TaxType        TaxType
 	TaxRateBps     int64
@@ -95,9 +98,8 @@ type SaleTotals struct {
 
 // PaymentInput is one applied payment entry in a sale.
 type PaymentInput struct {
-	Method        PaymentMethod
-	AmountCents   int64
-	ReferenceCode string
+	Method      PaymentMethod
+	AmountCents int64
 }
 
 // PaymentSummary is the validated reconciliation of a sale's payments.
@@ -125,10 +127,22 @@ func CalculateSale(regime TaxRegime, lines []LineInput) (SaleTotals, error) {
 		if err != nil {
 			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
 		}
+		subtotal, err := addChecked(out.SubtotalCents, lt.TaxBaseCents)
+		if err != nil {
+			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
+		}
+		taxTotal, err := addChecked(out.TaxTotalCents, lt.TaxAmountCents)
+		if err != nil {
+			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
+		}
+		total, err := addChecked(out.TotalCents, lt.LineTotalCents)
+		if err != nil {
+			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
+		}
 		out.Lines = append(out.Lines, lt)
-		out.SubtotalCents += lt.TaxBaseCents
-		out.TaxTotalCents += lt.TaxAmountCents
-		out.TotalCents += lt.LineTotalCents
+		out.SubtotalCents = subtotal
+		out.TaxTotalCents = taxTotal
+		out.TotalCents = total
 	}
 
 	return out, nil
@@ -150,7 +164,10 @@ func calculateLine(regime TaxRegime, line LineInput) (LineTotals, error) {
 		effectiveRate = 0
 	}
 
-	lineAmount := mulDivHalfUp(line.UnitPriceCents, line.QtyMilli, QtyScale)
+	lineAmount, err := mulDivHalfUp(line.UnitPriceCents, line.QtyMilli, QtyScale)
+	if err != nil {
+		return LineTotals{}, err
+	}
 
 	if effectiveRate == 0 {
 		return LineTotals{
@@ -163,7 +180,10 @@ func calculateLine(regime TaxRegime, line LineInput) (LineTotals, error) {
 	}
 
 	if line.PriceIncludesTax {
-		base := mulDivHalfUp(lineAmount, RateScale, RateScale+effectiveRate)
+		base, err := mulDivHalfUp(lineAmount, RateScale, RateScale+effectiveRate)
+		if err != nil {
+			return LineTotals{}, err
+		}
 		return LineTotals{
 			TaxType:        line.TaxType,
 			TaxRateBps:     effectiveRate,
@@ -173,20 +193,27 @@ func calculateLine(regime TaxRegime, line LineInput) (LineTotals, error) {
 		}, nil
 	}
 
-	tax := mulDivHalfUp(lineAmount, effectiveRate, RateScale)
+	tax, err := mulDivHalfUp(lineAmount, effectiveRate, RateScale)
+	if err != nil {
+		return LineTotals{}, err
+	}
+	lineTotal, err := addChecked(lineAmount, tax)
+	if err != nil {
+		return LineTotals{}, err
+	}
 	return LineTotals{
 		TaxType:        line.TaxType,
 		TaxRateBps:     effectiveRate,
 		TaxBaseCents:   lineAmount,
 		TaxAmountCents: tax,
-		LineTotalCents: lineAmount + tax,
+		LineTotalCents: lineTotal,
 	}, nil
 }
 
 // RoundCash50Delta returns the signed adjustment in cents needed to round a
 // positive COP cash amount to the nearest $50 COP (5000 cents) using half-up
-// rounding. Positive amounts below $25 COP round up to $50 COP so cash due is
-// never rounded down to zero.
+// rounding. Any positive amount in (0, 5000) rounds up to $50 COP so cash due
+// is never rounded down to zero.
 func RoundCash50Delta(amountCents int64) int64 {
 	if amountCents <= 0 {
 		return 0
@@ -229,10 +256,14 @@ func ValidatePayments(totalCents int64, payments []PaymentInput) (PaymentSummary
 		if p.AmountCents <= 0 {
 			return PaymentSummary{}, fmt.Errorf("payment %d: %w", i, ErrInvalidPaymentAmount)
 		}
+		var err error
 		if p.Method == PaymentCash {
-			cashSum += p.AmountCents
+			cashSum, err = addChecked(cashSum, p.AmountCents)
 		} else {
-			nonCashSum += p.AmountCents
+			nonCashSum, err = addChecked(nonCashSum, p.AmountCents)
+		}
+		if err != nil {
+			return PaymentSummary{}, fmt.Errorf("payment %d: %w", i, err)
 		}
 	}
 
@@ -249,8 +280,15 @@ func ValidatePayments(totalCents int64, payments []PaymentInput) (PaymentSummary
 		cashRounding = RoundCash50Delta(remainingForCash)
 	}
 
-	totalPaid := cashSum + nonCashSum
-	if totalPaid != totalCents+cashRounding {
+	totalPaid, err := addChecked(cashSum, nonCashSum)
+	if err != nil {
+		return PaymentSummary{}, err
+	}
+	expectedTotal, err := addChecked(totalCents, cashRounding)
+	if err != nil {
+		return PaymentSummary{}, err
+	}
+	if totalPaid != expectedTotal {
 		return PaymentSummary{}, ErrPaymentMismatch
 	}
 
@@ -299,9 +337,17 @@ func isValidPaymentMethod(m PaymentMethod) bool {
 	}
 }
 
+func addChecked(a, b int64) (int64, error) {
+	if (b > 0 && a > math.MaxInt64-b) || (b < 0 && a < math.MinInt64-b) {
+		return 0, ErrAmountOverflow
+	}
+	return a + b, nil
+}
+
 // mulDivHalfUp computes (a * b) / denom with symmetric half-up rounding using
-// arbitrary-precision intermediates so large wholesale totals cannot overflow.
-func mulDivHalfUp(a, b, denom int64) int64 {
+// arbitrary-precision intermediates and returns ErrAmountOverflow if the
+// rounded result does not fit in int64.
+func mulDivHalfUp(a, b, denom int64) (int64, error) {
 	num := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
 	negative := num.Sign() < 0
 	if negative {
@@ -319,5 +365,8 @@ func mulDivHalfUp(a, b, denom int64) int64 {
 	if negative {
 		num.Neg(num)
 	}
-	return num.Int64()
+	if !num.IsInt64() {
+		return 0, ErrAmountOverflow
+	}
+	return num.Int64(), nil
 }
