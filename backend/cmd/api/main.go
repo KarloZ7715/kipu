@@ -12,6 +12,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/alexedwards/scs/pgxstore"
+
+	"github.com/KarloZ7715/kipu/backend/internal/auth"
 	"github.com/KarloZ7715/kipu/backend/internal/config"
 	"github.com/KarloZ7715/kipu/backend/internal/database"
 	"github.com/KarloZ7715/kipu/backend/internal/httpapi"
@@ -50,9 +53,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 
+	sessionStore := pgxstore.New(pool)
+	defer sessionStore.StopCleanup()
+	sessions := auth.NewSessionManager(sessionStore, cfg.CookieSecure)
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.New(),
+		Handler:           httpapi.New(pool, sessions),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

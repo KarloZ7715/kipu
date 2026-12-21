@@ -27,6 +27,12 @@ type Location struct {
 	UpdatedAt time.Time
 }
 
+type Session struct {
+	Token  string
+	Data   []byte
+	Expiry time.Time
+}
+
 type Tenant struct {
 	ID                 uuid.UUID
 	Nit                string

@@ -36,8 +36,9 @@ type tenantTable struct {
 	insertFor func(ctx context.Context, q *store.Queries, victim seededUser) error
 }
 
-// tenantTables must list every table in the public schema except
-// goose_db_version; TestEveryTableHasTenantIsolation fails otherwise.
+// tenantTables must list every tenant-scoped table in the public schema
+// (everything except goose_db_version and sessions);
+// TestEveryTableHasTenantIsolation fails otherwise.
 var tenantTables = []tenantTable{
 	{
 		name:     "tenants",
@@ -280,8 +281,9 @@ func TestMalformedTenantFailsClosed(t *testing.T) {
 // TestEveryTableHasTenantIsolation guards future migrations: every table in
 // the public schema must be in tenantTables, enable and force row-level
 // security, and carry a policy whose writes have an explicit WITH CHECK.
-// auth_identities is the one documented exception to FORCE (see AGENTS.md),
-// and goose_db_version is not app data.
+// auth_identities is the one documented exception to FORCE (see AGENTS.md).
+// goose_db_version (migration state) and sessions (pre-auth opaque tokens for
+// scs/pgxstore) carry no tenant_id and are excluded explicitly.
 func TestEveryTableHasTenantIsolation(t *testing.T) {
 	pool := appPool(t)
 
@@ -300,7 +302,7 @@ FROM pg_class AS c
 JOIN pg_namespace AS n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public'
   AND c.relkind IN ('r', 'p')
-  AND c.relname <> 'goose_db_version'
+  AND c.relname NOT IN ('goose_db_version', 'sessions')
 ORDER BY c.relname`
 
 	notForced := map[string]bool{"auth_identities": true}

@@ -15,19 +15,24 @@ func TestLoad(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name: "uses default HTTP address when HTTP_ADDR is unset",
+			name: "uses default HTTP address and secure cookies when optional vars are unset",
 			env:  map[string]string{"DATABASE_URL": dbURL},
-			want: Config{HTTPAddr: ":8080", DatabaseURL: dbURL},
+			want: Config{HTTPAddr: ":8080", DatabaseURL: dbURL, CookieSecure: true},
 		},
 		{
-			name: "uses HTTP_ADDR when set",
-			env:  map[string]string{"DATABASE_URL": dbURL, "HTTP_ADDR": "127.0.0.1:9000"},
-			want: Config{HTTPAddr: "127.0.0.1:9000", DatabaseURL: dbURL},
+			name: "uses HTTP_ADDR and COOKIE_SECURE when set",
+			env:  map[string]string{"DATABASE_URL": dbURL, "HTTP_ADDR": "127.0.0.1:9000", "COOKIE_SECURE": "false"},
+			want: Config{HTTPAddr: "127.0.0.1:9000", DatabaseURL: dbURL, CookieSecure: false},
 		},
 		{
 			name:    "fails when DATABASE_URL is unset",
 			env:     map[string]string{"HTTP_ADDR": ":9000"},
 			wantErr: ErrMissingDatabaseURL,
+		},
+		{
+			name:    "fails when COOKIE_SECURE is not a boolean",
+			env:     map[string]string{"DATABASE_URL": dbURL, "COOKIE_SECURE": "maybe"},
+			wantErr: ErrInvalidCookieSecure,
 		},
 	}
 

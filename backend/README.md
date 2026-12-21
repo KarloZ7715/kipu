@@ -7,6 +7,7 @@ Go modular monolith that serves the Kipu HTTP API and its OpenAPI spec.
 | Path | Purpose |
 | --- | --- |
 | `cmd/api` | API server entrypoint. |
+| `internal/auth` | Password hashing (`argon2id`), session manager (`scs`), and tenant-scoped principal loading. |
 | `internal/config` | Environment-based configuration. |
 | `internal/database` | `pgx` connection pool and the `WithTenant` transaction helper. |
 | `internal/httpapi` | `Huma` API setup and HTTP operations. |
@@ -27,6 +28,7 @@ Go modular monolith that serves the Kipu HTTP API and its OpenAPI spec.
 | --- | --- | --- | --- |
 | `DATABASE_URL` | Yes | | PostgreSQL connection string for the application role. |
 | `HTTP_ADDR` | No | `:8080` | Address the HTTP server listens on. |
+| `COOKIE_SECURE` | No | `true` | Set `Secure` on session cookies (`false` only for local HTTP dev). |
 
 The server pings the database on startup and exits if it is unreachable, or if the connected role is a superuser, has `BYPASSRLS`, or owns a table with row-level security (such as `kipu_migrator`), since any of these would skip tenant isolation.
 
@@ -57,7 +59,7 @@ sqlc generate
 
 Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
 
-`internal/store/isolation_integration_test.go` holds the cross-tenant leak matrix. It also fails when any table in `public` lacks `ENABLE` + `FORCE ROW LEVEL SECURITY` or a policy with an explicit `WITH CHECK`; `auth_identities` is the only exception to `FORCE`. Every table must also appear in its `tenantTables` matrix, so add each new tenant table there in the same PR that creates it; the test fails on missing or stale entries.
+`internal/store/isolation_integration_test.go` holds the cross-tenant leak matrix. It also fails when any tenant table in `public` lacks `ENABLE` + `FORCE ROW LEVEL SECURITY` or a policy with an explicit `WITH CHECK`; `auth_identities` is the only exception to `FORCE`, and `goose_db_version` and `sessions` (pre-auth opaque tokens for `scs/pgxstore`) are the only non-tenant tables excluded. Every tenant table must also appear in its `tenantTables` matrix, so add each new tenant table there in the same PR that creates it; the test fails on missing or stale entries.
 
 CI fails if the code in `internal/store` does not match `sqlc generate` output, and runs `goose up`, `reset`, and `up` again on every pull request, so every migration needs a working `Down` section.
 
@@ -66,6 +68,9 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 ## Endpoints
 
 - `GET /health`: liveness check, returns `{"status":"ok"}`.
+- `POST /auth/login`: verifies email/password, sets the `kipu_session` HTTP-only cookie, and returns the principal.
+- `POST /auth/logout`: destroys the current session (`204`).
+- `GET /auth/me`: returns the authenticated principal resolved from the session cookie.
 - `GET /openapi.json` and `GET /openapi.yaml`: generated OpenAPI 3.1 spec.
 - `GET /docs`: interactive API reference.
 

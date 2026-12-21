@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/alexedwards/scs/v2"
 )
 
 func serve(t *testing.T, method, path string) *httptest.ResponseRecorder {
@@ -13,7 +15,7 @@ func serve(t *testing.T, method, path string) *httptest.ResponseRecorder {
 
 	req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
 	rec := httptest.NewRecorder()
-	New().ServeHTTP(rec, req)
+	New(nil, scs.New()).ServeHTTP(rec, req)
 
 	return rec
 }
@@ -60,7 +62,66 @@ func TestOpenAPISpecDocumentsHealth(t *testing.T) {
 	if spec.Info.Title != apiTitle {
 		t.Errorf("info.title = %q, want %q", spec.Info.Title, apiTitle)
 	}
-	if _, ok := spec.Paths["/health"]["get"]; !ok {
-		t.Errorf("spec is missing GET /health; paths = %v", spec.Paths)
+	for _, check := range []struct {
+		path   string
+		method string
+	}{
+		{"/health", "get"},
+		{"/auth/login", "post"},
+		{"/auth/logout", "post"},
+		{"/auth/me", "get"},
+	} {
+		if _, ok := spec.Paths[check.path][check.method]; !ok {
+			t.Errorf("spec is missing %s %s; paths = %v", strings.ToUpper(check.method), check.path, spec.Paths)
+		}
+	}
+}
+
+// TestEveryNonPublicOperationRequiresSession guards future endpoints so a
+// missing Security declaration cannot accidentally expose a protected route.
+func TestEveryNonPublicOperationRequiresSession(t *testing.T) {
+	rec := serve(t, http.MethodGet, "/openapi.json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /openapi.json status = %d, want %d", rec.Code, http.StatusOK)
+	}
+
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Security []map[string][]string `json:"security"`
+		} `json:"paths"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&spec); err != nil {
+		t.Fatalf("decode spec: %v", err)
+	}
+
+	publicOps := map[string]bool{
+		"GET /health":       true,
+		"POST /auth/login":  true,
+		"POST /auth/logout": true,
+	}
+
+	for path, methods := range spec.Paths {
+		for method, op := range methods {
+			key := strings.ToUpper(method) + " " + path
+			if publicOps[key] {
+				delete(publicOps, key)
+				continue
+			}
+
+			hasSession := false
+			for _, req := range op.Security {
+				if _, ok := req[sessionSecurityScheme]; ok {
+					hasSession = true
+					break
+				}
+			}
+			if !hasSession {
+				t.Errorf("%s: missing %q security requirement (add it or list in publicOps)", key, sessionSecurityScheme)
+			}
+		}
+	}
+
+	for stale := range publicOps {
+		t.Errorf("%s: listed in publicOps but not present in OpenAPI spec", stale)
 	}
 }

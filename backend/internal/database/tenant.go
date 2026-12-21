@@ -17,6 +17,13 @@ var ErrNoTenant = errors.New("database: tenant ID is required")
 // would skip row-level security.
 var ErrRoleBypassesRLS = errors.New("database: connected role bypasses row-level security; connect as the application role")
 
+// Beginner is satisfied by *pgxpool.Pool, *pgx.Conn, and pgx.Tx (via
+// savepoints), matching pgx.BeginFunc so integration tests can wrap tenant
+// operations in an outer rolled-back transaction.
+type Beginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
 // WithTenant runs fn in a transaction scoped to tenantID. Row-level security
 // policies read the tenant from app.current_tenant_id, which is set with
 // is_local = true so it ends with the transaction and never leaks to the next
@@ -25,12 +32,12 @@ var ErrRoleBypassesRLS = errors.New("database: connected role bypasses row-level
 //
 // Every tenant-scoped business query must run through WithTenant and still
 // filter by tenant_id explicitly; RLS is the safety net, not the filter.
-func WithTenant(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, fn func(tx pgx.Tx) error) error {
+func WithTenant(ctx context.Context, db Beginner, tenantID uuid.UUID, fn func(tx pgx.Tx) error) error {
 	if tenantID == uuid.Nil {
 		return ErrNoTenant
 	}
 
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT set_config('app.current_tenant_id', $1, true)", tenantID.String()); err != nil {
 			return fmt.Errorf("database: set tenant: %w", err)
 		}
