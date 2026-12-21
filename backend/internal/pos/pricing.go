@@ -123,29 +123,36 @@ func CalculateSale(regime TaxRegime, lines []LineInput) (SaleTotals, error) {
 
 	out := SaleTotals{Lines: make([]LineTotals, 0, len(lines))}
 	for i, line := range lines {
-		lt, err := calculateLine(regime, line)
-		if err != nil {
+		if err := appendLine(&out, regime, line); err != nil {
 			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
 		}
-		subtotal, err := addChecked(out.SubtotalCents, lt.TaxBaseCents)
-		if err != nil {
-			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
-		}
-		taxTotal, err := addChecked(out.TaxTotalCents, lt.TaxAmountCents)
-		if err != nil {
-			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
-		}
-		total, err := addChecked(out.TotalCents, lt.LineTotalCents)
-		if err != nil {
-			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
-		}
-		out.Lines = append(out.Lines, lt)
-		out.SubtotalCents = subtotal
-		out.TaxTotalCents = taxTotal
-		out.TotalCents = total
 	}
 
 	return out, nil
+}
+
+func appendLine(out *SaleTotals, regime TaxRegime, line LineInput) error {
+	lt, err := calculateLine(regime, line)
+	if err != nil {
+		return err
+	}
+	subtotal, err := addChecked(out.SubtotalCents, lt.TaxBaseCents)
+	if err != nil {
+		return err
+	}
+	taxTotal, err := addChecked(out.TaxTotalCents, lt.TaxAmountCents)
+	if err != nil {
+		return err
+	}
+	total, err := addChecked(out.TotalCents, lt.LineTotalCents)
+	if err != nil {
+		return err
+	}
+	out.Lines = append(out.Lines, lt)
+	out.SubtotalCents = subtotal
+	out.TaxTotalCents = taxTotal
+	out.TotalCents = total
+	return nil
 }
 
 func calculateLine(regime TaxRegime, line LineInput) (LineTotals, error) {
@@ -169,42 +176,33 @@ func calculateLine(regime TaxRegime, line LineInput) (LineTotals, error) {
 		return LineTotals{}, err
 	}
 
-	if effectiveRate == 0 {
-		return LineTotals{
-			TaxType:        line.TaxType,
-			TaxRateBps:     0,
-			TaxBaseCents:   lineAmount,
-			TaxAmountCents: 0,
-			LineTotalCents: lineAmount,
-		}, nil
-	}
-
-	if line.PriceIncludesTax {
-		base, err := mulDivHalfUp(lineAmount, RateScale, RateScale+effectiveRate)
+	var base, tax, lineTotal int64
+	switch {
+	case effectiveRate == 0:
+		base, tax, lineTotal = lineAmount, 0, lineAmount
+	case line.PriceIncludesTax:
+		base, err = mulDivHalfUp(lineAmount, RateScale, RateScale+effectiveRate)
 		if err != nil {
 			return LineTotals{}, err
 		}
-		return LineTotals{
-			TaxType:        line.TaxType,
-			TaxRateBps:     effectiveRate,
-			TaxBaseCents:   base,
-			TaxAmountCents: lineAmount - base,
-			LineTotalCents: lineAmount,
-		}, nil
+		tax = lineAmount - base
+		lineTotal = lineAmount
+	default:
+		base = lineAmount
+		tax, err = mulDivHalfUp(lineAmount, effectiveRate, RateScale)
+		if err != nil {
+			return LineTotals{}, err
+		}
+		lineTotal, err = addChecked(base, tax)
+		if err != nil {
+			return LineTotals{}, err
+		}
 	}
 
-	tax, err := mulDivHalfUp(lineAmount, effectiveRate, RateScale)
-	if err != nil {
-		return LineTotals{}, err
-	}
-	lineTotal, err := addChecked(lineAmount, tax)
-	if err != nil {
-		return LineTotals{}, err
-	}
 	return LineTotals{
 		TaxType:        line.TaxType,
 		TaxRateBps:     effectiveRate,
-		TaxBaseCents:   lineAmount,
+		TaxBaseCents:   base,
 		TaxAmountCents: tax,
 		LineTotalCents: lineTotal,
 	}, nil
@@ -218,13 +216,15 @@ func RoundCash50Delta(amountCents int64) int64 {
 	if amountCents <= 0 {
 		return 0
 	}
+	if amountCents < CashRoundingStepCents {
+		return CashRoundingStepCents - amountCents
+	}
 
 	rem := amountCents % CashRoundingStepCents
 	if rem == 0 {
 		return 0
 	}
-
-	if rem < CashRoundingStepCents/2 && amountCents >= CashRoundingStepCents {
+	if rem < CashRoundingStepCents/2 {
 		return -rem
 	}
 	return CashRoundingStepCents - rem
@@ -273,11 +273,7 @@ func ValidatePayments(totalCents int64, payments []PaymentInput) (PaymentSummary
 
 	var cashRounding int64
 	if cashSum > 0 {
-		remainingForCash := totalCents - nonCashSum
-		if remainingForCash == 0 {
-			return PaymentSummary{}, ErrPaymentMismatch
-		}
-		cashRounding = RoundCash50Delta(remainingForCash)
+		cashRounding = RoundCash50Delta(totalCents - nonCashSum)
 	}
 
 	totalPaid, err := addChecked(cashSum, nonCashSum)
@@ -300,31 +296,27 @@ func ValidatePayments(totalCents int64, payments []PaymentInput) (PaymentSummary
 	}, nil
 }
 
+var fixedTaxRates = map[TaxType]int64{
+	TaxExcluido: 0,
+	TaxExento:   0,
+	TaxIVA5:     500,
+	TaxIVA19:    1900,
+}
+
 func validateTax(t TaxType, rateBps int64) error {
-	switch t {
-	case TaxExcluido, TaxExento:
-		if rateBps != 0 {
-			return fmt.Errorf("%w: %s requires rate 0, got %d", ErrInvalidTaxRate, t, rateBps)
+	if want, ok := fixedTaxRates[t]; ok {
+		if rateBps != want {
+			return fmt.Errorf("%w: %s requires rate %d, got %d", ErrInvalidTaxRate, t, want, rateBps)
 		}
 		return nil
-	case TaxIVA5:
-		if rateBps != 500 {
-			return fmt.Errorf("%w: %s requires rate 500, got %d", ErrInvalidTaxRate, t, rateBps)
-		}
-		return nil
-	case TaxIVA19:
-		if rateBps != 1900 {
-			return fmt.Errorf("%w: %s requires rate 1900, got %d", ErrInvalidTaxRate, t, rateBps)
-		}
-		return nil
-	case TaxINC:
+	}
+	if t == TaxINC {
 		if rateBps <= 0 || rateBps > RateScale {
 			return fmt.Errorf("%w: %s requires rate in (0, %d], got %d", ErrInvalidTaxRate, t, RateScale, rateBps)
 		}
 		return nil
-	default:
-		return fmt.Errorf("%w: %q", ErrInvalidTaxType, t)
 	}
+	return fmt.Errorf("%w: %q", ErrInvalidTaxType, t)
 }
 
 func isValidPaymentMethod(m PaymentMethod) bool {
