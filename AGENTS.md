@@ -1,0 +1,28 @@
+# AGENTS.md
+
+## Verification
+
+- Before opening a PR, run the checks in `.github/workflows/ci.yml` for each area you touched (`backend/`, `frontend/`, `docker/`).
+- `go test -race` requires cgo; on Windows without a C toolchain, run `go test ./...` locally and let Linux CI cover `-race`.
+- CI pins `golangci-lint` v2 (see `.github/workflows/ci.yml`); a different local version may report different issues.
+- After changing Huma operations, start the API, run `pnpm --dir frontend api:types`, and commit `frontend/src/api/schema.d.ts`; CI does not catch a stale schema.
+
+## Database
+
+- Run `goose` as `kipu_migrator` (`MIGRATOR_DATABASE_URL`): default privileges grant `kipu_app` access only to objects that role creates. Run the API and RLS tests as `kipu_app` (`DATABASE_URL`); superusers bypass RLS, so tests run as them prove nothing.
+- `docker/postgres/init` runs only on an empty volume; after editing it, run `docker compose down -v` and keep `docker/postgres/verify-roles.sql` in sync.
+- Business tables carry `tenant_id UUID NOT NULL`, `UNIQUE (tenant_id, id)` as the composite-FK target, indexes leading with `tenant_id`, and `ENABLE` + `FORCE ROW LEVEL SECURITY` on `tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`.
+- Route tenant-scoped business queries through the tenant transaction helper (`set_config('app.current_tenant_id', $1, true)` so pooled connections cannot leak tenant state) plus explicit `WHERE tenant_id = $n`; only pre-auth login and session lookups bypass it.
+- Store transactional money in `BIGINT` minor units, average unit costs in `NUMERIC(18,6)`, and quantities/rates in `NUMERIC(14,3)`; never map money or `NUMERIC` columns to `float32`/`float64`.
+- `inventory_movements` is append-only: its migration must `REVOKE UPDATE, DELETE ON inventory_movements FROM kipu_app`, since default privileges grant both.
+- Lock stock rows with `SELECT ... FOR UPDATE` ordered by `(product_id, batch_id)` ascending to avoid deadlocks between concurrent sales.
+
+## Code
+
+- Share transactions across Go domain packages by passing `pgx.Tx`; add an interface only when a second implementation exists.
+- End-user UI copy is Spanish; code, comments, migrations, docs, commits, and PRs are English. This repo is public: no local paths or internal notes.
+- Keep `typescript` on `^5` (`openapi-typescript` uses its compiler API) and `react-router` on `^7` (peer dependency of `@refinedev/react-router`).
+
+## Pointers
+
+- When adding migrations or `sqlc` queries, read `backend/README.md`.
