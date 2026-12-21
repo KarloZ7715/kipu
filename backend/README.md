@@ -38,11 +38,15 @@ Run these from the `backend` directory.
 # Run the API
 DATABASE_URL="postgres://user:password@localhost:5432/kipu?sslmode=disable" go run ./cmd/api
 
-# Run tests
+# Run tests (database integration tests are skipped)
 go test ./...
 
 # Apply migrations (use the migration owner role, not the app role)
 goose -dir migrations postgres "$MIGRATOR_DATABASE_URL" up
+
+# Run tests including database integration tests, as the app role, against a
+# migrated database
+KIPU_TEST_DATABASE_URL="$DATABASE_URL" go test -count=1 ./...
 
 # Create a new migration
 goose -dir migrations create add_something sql
@@ -51,7 +55,11 @@ goose -dir migrations create add_something sql
 sqlc generate
 ```
 
-`sqlc generate` needs at least one query in `queries/`, so it only becomes part of the workflow once the first migration and queries land.
+Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind.
+
+CI fails if the code in `internal/store` does not match `sqlc generate` output, and runs `goose up`, `reset`, and `up` again on every pull request, so every migration needs a working `Down` section.
+
+On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker Desktop does not answer on `::1`, which adds about a second to every new connection.
 
 ## Endpoints
 

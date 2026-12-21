@@ -10,6 +10,11 @@ linters:
     - misspell
     - noctx
     - unconvert
+  settings:
+    misspell:
+      # Spanish domain values stored in the database (e.g. tax_regime).
+      ignore-rules:
+        - responsable
 
 formatters:
   enable:
