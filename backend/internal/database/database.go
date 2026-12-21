@@ -3,11 +3,16 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// ErrInvalidDatabaseURL is returned when the connection string cannot be
+// parsed. It deliberately carries no detail from the connection string.
+var ErrInvalidDatabaseURL = errors.New("database: DATABASE_URL is not a valid PostgreSQL connection string")
 
 // pingTimeout bounds the startup connectivity check so a misconfigured
 // database fails fast instead of hanging the process.
@@ -18,7 +23,10 @@ const pingTimeout = 5 * time.Second
 func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
-		return nil, fmt.Errorf("database: parse config: %w", err)
+		// pgx only redacts passwords in parse errors on a best-effort basis, and
+		// this error reaches the logs. Return a static message so the
+		// connection string can never leak.
+		return nil, ErrInvalidDatabaseURL
 	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
