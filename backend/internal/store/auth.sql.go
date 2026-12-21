@@ -27,6 +27,45 @@ func (q *Queries) CreateAuthIdentity(ctx context.Context, arg CreateAuthIdentity
 	return err
 }
 
+const getPrincipal = `-- name: GetPrincipal :one
+SELECT u.tenant_id, u.id AS user_id, u.full_name, u.role, u.password_hash, u.is_active,
+       t.status AS tenant_status
+FROM users AS u
+JOIN tenants AS t ON t.id = u.tenant_id
+WHERE u.tenant_id = $1 AND u.id = $2
+`
+
+type GetPrincipalParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+type GetPrincipalRow struct {
+	TenantID     uuid.UUID
+	UserID       uuid.UUID
+	FullName     string
+	Role         string
+	PasswordHash string
+	IsActive     bool
+	TenantStatus string
+}
+
+// Loads the user and its tenant status in one query. Must run inside WithTenant.
+func (q *Queries) GetPrincipal(ctx context.Context, arg GetPrincipalParams) (GetPrincipalRow, error) {
+	row := q.db.QueryRow(ctx, getPrincipal, arg.TenantID, arg.ID)
+	var i GetPrincipalRow
+	err := row.Scan(
+		&i.TenantID,
+		&i.UserID,
+		&i.FullName,
+		&i.Role,
+		&i.PasswordHash,
+		&i.IsActive,
+		&i.TenantStatus,
+	)
+	return i, err
+}
+
 const lookupAuthIdentity = `-- name: LookupAuthIdentity :one
 SELECT l.tenant_id::uuid AS tenant_id, l.user_id::uuid AS user_id
 FROM auth_lookup($1::text) AS l (tenant_id, user_id)

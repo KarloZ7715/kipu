@@ -4,23 +4,40 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/alexedwards/scs/v2"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	"github.com/KarloZ7715/kipu/backend/internal/auth"
 )
 
 const (
 	apiTitle   = "Kipu API"
 	apiVersion = "0.1.0"
+
+	sessionSecurityScheme = "session"
 )
 
 // New returns the root HTTP handler with every API operation registered.
 // Huma also serves the generated spec at /openapi.json and /openapi.yaml,
 // which the frontend consumes through `pnpm api:types`.
-func New() http.Handler {
+func New(db auth.DB, sessions *scs.SessionManager) http.Handler {
 	mux := http.NewServeMux()
-	api := humago.New(mux, huma.DefaultConfig(apiTitle, apiVersion))
+
+	cfg := huma.DefaultConfig(apiTitle, apiVersion)
+	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
+		sessionSecurityScheme: {
+			Type: "apiKey",
+			In:   "cookie",
+			Name: auth.SessionCookieName,
+		},
+	}
+
+	api := humago.New(mux, cfg)
+	api.UseMiddleware(requireSession(api, db, sessions))
 
 	registerHealth(api)
+	registerAuth(api, db, sessions)
 
-	return mux
+	return http.NewCrossOriginProtection().Handler(sessions.LoadAndSave(mux))
 }

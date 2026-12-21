@@ -1,0 +1,152 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/alexedwards/scs/v2"
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+
+	"github.com/KarloZ7715/kipu/backend/internal/auth"
+)
+
+// PrincipalBody is the authenticated user and tenant identity returned by auth operations.
+type PrincipalBody struct {
+	TenantID uuid.UUID `json:"tenant_id" doc:"Authenticated tenant ID."`
+	UserID   uuid.UUID `json:"user_id" doc:"Authenticated user ID."`
+	FullName string    `json:"full_name" doc:"User display name."`
+	Role     string    `json:"role" enum:"owner,admin,cashier,warehouse" doc:"Fixed user role."`
+}
+
+// PrincipalOutput wraps PrincipalBody for Huma JSON responses.
+type PrincipalOutput struct {
+	Body PrincipalBody
+}
+
+// LoginInput is the request payload for POST /auth/login.
+type LoginInput struct {
+	Body struct {
+		Email    string `json:"email" format:"email" maxLength:"254" doc:"User email address."`
+		Password string `json:"password" minLength:"1" maxLength:"256" doc:"User password."`
+	}
+}
+
+func principalOutput(p auth.Principal) *PrincipalOutput {
+	return &PrincipalOutput{
+		Body: PrincipalBody{
+			TenantID: p.TenantID,
+			UserID:   p.UserID,
+			FullName: p.FullName,
+			Role:     p.Role,
+		},
+	}
+}
+
+func requiresSession(op *huma.Operation) bool {
+	if op == nil {
+		return false
+	}
+	for _, req := range op.Security {
+		if _, ok := req[sessionSecurityScheme]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// requireSession enforces session authentication on every operation that
+// declares the "session" security scheme. Tenant and user IDs are read
+// exclusively from the server-side session and verified live against Postgres.
+func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func(ctx huma.Context, next func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		if !requiresSession(ctx.Operation()) {
+			next(ctx)
+			return
+		}
+
+		tenantID, userID, ok := auth.SessionIDs(ctx.Context(), sessions)
+		if !ok {
+			_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required.")
+			return
+		}
+
+		principal, err := auth.Load(ctx.Context(), db, tenantID, userID)
+		if err != nil {
+			switch {
+			case errors.Is(err, auth.ErrTenantSuspended):
+				_ = sessions.Destroy(ctx.Context())
+				_ = huma.WriteErr(api, ctx, http.StatusForbidden, "This account is suspended.")
+			case errors.Is(err, auth.ErrInvalidCredentials):
+				_ = sessions.Destroy(ctx.Context())
+				_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required.")
+			default:
+				_ = huma.WriteErr(api, ctx, http.StatusInternalServerError, "Internal server error.")
+			}
+			return
+		}
+
+		next(huma.WithContext(ctx, auth.WithPrincipal(ctx.Context(), principal)))
+	}
+}
+
+func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager) {
+	huma.Register(api, huma.Operation{
+		OperationID: "login",
+		Method:      http.MethodPost,
+		Path:        "/auth/login",
+		Summary:     "Log in with email and password",
+		Description: "Authenticates a user, establishes an HTTP-only session cookie, and returns the active principal.",
+		Tags:        []string{"Auth"},
+	}, func(ctx context.Context, input *LoginInput) (*PrincipalOutput, error) {
+		principal, err := auth.Login(ctx, db, input.Body.Email, input.Body.Password)
+		if err != nil {
+			switch {
+			case errors.Is(err, auth.ErrInvalidCredentials):
+				return nil, huma.Error401Unauthorized("Invalid email or password.")
+			case errors.Is(err, auth.ErrTenantSuspended):
+				return nil, huma.Error403Forbidden("This account is suspended.")
+			default:
+				return nil, huma.Error500InternalServerError("Authentication failed.")
+			}
+		}
+
+		if err := auth.PutSession(ctx, sessions, principal); err != nil {
+			return nil, huma.Error500InternalServerError("Could not create session.")
+		}
+
+		return principalOutput(principal), nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "logout",
+		Method:        http.MethodPost,
+		Path:          "/auth/logout",
+		DefaultStatus: http.StatusNoContent,
+		Summary:       "Log out",
+		Description:   "Destroys the current session and clears the session cookie.",
+		Tags:          []string{"Auth"},
+	}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
+		if err := sessions.Destroy(ctx); err != nil {
+			return nil, huma.Error500InternalServerError("Could not destroy session.")
+		}
+		return nil, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-me",
+		Method:      http.MethodGet,
+		Path:        "/auth/me",
+		Summary:     "Get current authenticated user",
+		Description: "Returns the authenticated user and tenant resolved from the session cookie.",
+		Tags:        []string{"Auth"},
+		Security:    []map[string][]string{{sessionSecurityScheme: {}}},
+	}, func(ctx context.Context, _ *struct{}) (*PrincipalOutput, error) {
+		principal, ok := auth.PrincipalFromContext(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("Authentication required.")
+		}
+		return principalOutput(principal), nil
+	})
+}
