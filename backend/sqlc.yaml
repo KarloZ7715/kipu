@@ -1,0 +1,14 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    # goose migrations are the schema source of truth; sqlc ignores the
+    # `-- +goose Down` sections.
+    schema: "migrations"
+    queries: "queries"
+    gen:
+      go:
+        package: "store"
+        out: "internal/store"
+        sql_package: "pgx/v5"
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
