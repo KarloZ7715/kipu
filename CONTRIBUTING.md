@@ -19,7 +19,34 @@ Thanks for checking out Kipu. The project is in early development, so the codeba
 
 ## Local setup
 
-Development setup and test commands will be documented here once the initial backend and frontend scaffold is in place.
+Requirements: Docker, Go 1.26+, Node.js 24, and pnpm 11. See [`backend/README.md`](backend/README.md) for backend tools (`goose`, `sqlc`).
+
+```sh
+# Optional: override local defaults (empty values keep the defaults)
+cp .env.example .env
+
+# Start Postgres 16 with the kipu_migrator and kipu_app roles
+docker compose up -d --wait
+
+# Backend
+cd backend
+go test ./...
+DATABASE_URL="postgres://kipu_app:kipu_app@localhost:5432/kipu?sslmode=disable" go run ./cmd/api
+
+# Frontend
+cd frontend
+pnpm install
+pnpm dev
+```
+
+The default local credentials live in `docker-compose.yml`; override them in `.env`. Role passwords only apply when the database volume is first created. `docker compose down -v` resets the database, and the role setup in `docker/postgres/init` runs again on the next start.
+
+CI runs lint, typecheck, and tests for the backend and frontend, and verifies the database roles, on every pull request. Run the same checks locally before opening a PR:
+
+```sh
+cd backend && golangci-lint run && go test ./...
+cd frontend && pnpm lint && pnpm typecheck && pnpm build
+```
 
 ## Code of Conduct
 
