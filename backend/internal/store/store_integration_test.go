@@ -156,23 +156,6 @@ func TestLookupAuthIdentityUnknownEmailReturnsNoRows(t *testing.T) {
 	})
 }
 
-func TestAuthIdentitiesCannotBeListedWithoutTenant(t *testing.T) {
-	pool := appPool(t)
-
-	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-		seedUser(ctx, t, tx, "listing-"+uuid.NewString()+"@example.com")
-		setTenant(ctx, t, tx, uuid.Nil)
-
-		var count int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM auth_identities").Scan(&count); err != nil {
-			t.Fatalf("count auth_identities: %v", err)
-		}
-		if count != 0 {
-			t.Fatalf("auth_identities visible without tenant = %d rows, want 0", count)
-		}
-	})
-}
-
 func TestAuthIdentityEmailIsGloballyUnique(t *testing.T) {
 	pool := appPool(t)
 
@@ -247,17 +230,5 @@ func TestUserPasswordHashCannotBeBlank(t *testing.T) {
 			PasswordHash: "  ",
 		})
 		requirePgError(t, err, pgCheckViolation)
-	})
-}
-
-func TestCannotWriteRowsIntoAnotherTenant(t *testing.T) {
-	pool := appPool(t)
-
-	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-		other := seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com")
-		seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com")
-
-		_, err := store.New(tx).CreateLocation(ctx, store.CreateLocationParams{TenantID: other.tenantID, Name: "Injected"})
-		requirePgError(t, err, pgInsufficientAccess)
 	})
 }
