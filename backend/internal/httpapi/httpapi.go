@@ -38,6 +38,7 @@ func New(db auth.DB, sessions *scs.SessionManager) http.Handler {
 
 	registerHealth(api)
 	registerAuth(api, db, sessions)
+	registerPIN(api, db, sessions)
 
 	return http.NewCrossOriginProtection().Handler(sessions.LoadAndSave(mux))
 }

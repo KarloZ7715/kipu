@@ -14,7 +14,7 @@ import (
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (tenant_id, full_name, role, password_hash)
 VALUES ($1, $2, $3, $4)
-RETURNING tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at
+RETURNING tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until
 `
 
 type CreateUserParams struct {
@@ -42,12 +42,14 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PinFailedAttempts,
+		&i.PinLockedUntil,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at FROM users
+SELECT tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until FROM users
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -69,6 +71,8 @@ func (q *Queries) GetUser(ctx context.Context, arg GetUserParams) (User, error) 
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PinFailedAttempts,
+		&i.PinLockedUntil,
 	)
 	return i, err
 }
