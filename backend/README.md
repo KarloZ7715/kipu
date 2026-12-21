@@ -57,7 +57,7 @@ sqlc generate
 
 Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
 
-`internal/store/isolation_integration_test.go` holds the cross-tenant leak matrix. It also fails when any table in `public` lacks `ENABLE` + `FORCE ROW LEVEL SECURITY` or a policy with an explicit `WITH CHECK`; `auth_identities` is the only exception to `FORCE`. Add each new tenant table to the matrix in the same PR that creates it.
+`internal/store/isolation_integration_test.go` holds the cross-tenant leak matrix. It also fails when any table in `public` lacks `ENABLE` + `FORCE ROW LEVEL SECURITY` or a policy with an explicit `WITH CHECK`; `auth_identities` is the only exception to `FORCE`. Every table must also appear in its `tenantTables` matrix, so add each new tenant table there in the same PR that creates it; the test fails on missing or stale entries.
 
 CI fails if the code in `internal/store` does not match `sqlc generate` output, and runs `goose up`, `reset`, and `up` again on every pull request, so every migration needs a working `Down` section.
 

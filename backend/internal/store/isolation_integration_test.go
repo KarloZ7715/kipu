@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"sort"
 	"testing"
 
 	"github.com/google/uuid"
@@ -31,8 +32,12 @@ type tenantTable struct {
 	deleteOf string
 	// moveAll rewrites every visible row's tenant to $1.
 	moveAll string
+	// insertFor inserts a row that belongs to victim's tenant.
+	insertFor func(ctx context.Context, q *store.Queries, victim seededUser) error
 }
 
+// tenantTables must list every table in the public schema except
+// goose_db_version; TestEveryTableHasTenantIsolation fails otherwise.
 var tenantTables = []tenantTable{
 	{
 		name:     "tenants",
@@ -41,6 +46,14 @@ var tenantTables = []tenantTable{
 		updateOf: "UPDATE tenants SET legal_name = 'Hijacked' WHERE id = $1",
 		deleteOf: "", // kipu_app cannot delete tenants at all.
 		moveAll:  "UPDATE tenants SET id = $1",
+		// A tenant row belongs to itself, so any id other than the current
+		// tenant is someone else's.
+		insertFor: func(ctx context.Context, q *store.Queries, _ seededUser) error {
+			_, err := q.CreateTenant(ctx, store.CreateTenantParams{
+				ID: uuid.New(), Nit: "900999999", LegalName: "Rogue SAS", TaxRegime: "no_responsable",
+			})
+			return err
+		},
 	},
 	{
 		name:     "locations",
@@ -49,14 +62,24 @@ var tenantTables = []tenantTable{
 		updateOf: "UPDATE locations SET name = 'Hijacked' WHERE tenant_id = $1",
 		deleteOf: "DELETE FROM locations WHERE tenant_id = $1",
 		moveAll:  "UPDATE locations SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateLocation(ctx, store.CreateLocationParams{TenantID: victim.tenantID, Name: "Injected"})
+			return err
+		},
 	},
 	{
 		name:     "users",
 		countAll: "SELECT count(*) FROM users",
 		countOf:  "SELECT count(*) FROM users WHERE tenant_id = $1",
-		updateOf: "UPDATE users SET role = 'owner' WHERE tenant_id = $1",
+		updateOf: "UPDATE users SET full_name = 'Hijacked' WHERE tenant_id = $1",
 		deleteOf: "DELETE FROM users WHERE tenant_id = $1",
 		moveAll:  "UPDATE users SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateUser(ctx, store.CreateUserParams{ //nolint:gosec // G101: fixture value, not a credential.
+				TenantID: victim.tenantID, FullName: "Rogue Owner", Role: "owner", PasswordHash: "not-a-real-hash",
+			})
+			return err
+		},
 	},
 	{
 		name:     "auth_identities",
@@ -65,6 +88,11 @@ var tenantTables = []tenantTable{
 		updateOf: "UPDATE auth_identities SET created_at = now() WHERE tenant_id = $1",
 		deleteOf: "DELETE FROM auth_identities WHERE tenant_id = $1",
 		moveAll:  "UPDATE auth_identities SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			return q.CreateAuthIdentity(ctx, store.CreateAuthIdentityParams{
+				Email: "rogue-" + uuid.NewString() + "@example.com", TenantID: victim.tenantID, UserID: victim.userID,
+			})
+		},
 	},
 }
 
@@ -155,51 +183,12 @@ func TestTenantCannotMoveRowsIntoAnotherTenant(t *testing.T) {
 func TestTenantCannotInsertRowsForAnotherTenant(t *testing.T) {
 	pool := appPool(t)
 
-	tests := []struct {
-		name   string
-		insert func(ctx context.Context, q *store.Queries, attacker, victim seededUser) error
-	}{
-		{
-			name: "tenants",
-			insert: func(ctx context.Context, q *store.Queries, _, _ seededUser) error {
-				_, err := q.CreateTenant(ctx, store.CreateTenantParams{
-					ID: uuid.New(), Nit: "900999999", LegalName: "Rogue SAS", TaxRegime: "no_responsable",
-				})
-				return err
-			},
-		},
-		{
-			name: "locations",
-			insert: func(ctx context.Context, q *store.Queries, _, victim seededUser) error {
-				_, err := q.CreateLocation(ctx, store.CreateLocationParams{TenantID: victim.tenantID, Name: "Injected"})
-				return err
-			},
-		},
-		{
-			name: "users",
-			insert: func(ctx context.Context, q *store.Queries, _, victim seededUser) error {
-				_, err := q.CreateUser(ctx, store.CreateUserParams{ //nolint:gosec // G101: fixture value, not a credential.
-					TenantID: victim.tenantID, FullName: "Rogue Owner", Role: "owner", PasswordHash: "not-a-real-hash",
-				})
-				return err
-			},
-		},
-		{
-			name: "auth_identities",
-			insert: func(ctx context.Context, q *store.Queries, _, victim seededUser) error {
-				return q.CreateAuthIdentity(ctx, store.CreateAuthIdentityParams{
-					Email: "rogue-" + uuid.NewString() + "@example.com", TenantID: victim.tenantID, UserID: victim.userID,
-				})
-			},
-		},
-	}
-
-	for _, tt := range tests {
+	for _, tt := range tenantTables {
 		t.Run(tt.name, func(t *testing.T) {
 			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				attacker, victim := seedTwoTenants(ctx, t, tx)
+				_, victim := seedTwoTenants(ctx, t, tx)
 
-				err := tt.insert(ctx, store.New(tx), attacker, victim)
+				err := tt.insertFor(ctx, store.New(tx), victim)
 				requirePgError(t, err, pgInsufficientAccess)
 			})
 		})
@@ -224,6 +213,9 @@ func TestTenantCannotReferenceAnotherTenantsUser(t *testing.T) {
 	})
 }
 
+// TestEmptyTenantSeesNoRowsWithoutError checks that existing rows are hidden
+// when app.current_tenant_id is the empty string, which is what a pooled
+// session holds after a tenant transaction ends.
 func TestEmptyTenantSeesNoRowsWithoutError(t *testing.T) {
 	pool := appPool(t)
 
@@ -241,46 +233,69 @@ func TestEmptyTenantSeesNoRowsWithoutError(t *testing.T) {
 	}
 }
 
-func TestUnsetTenantSeesNoRowsWithoutError(t *testing.T) {
+// TestUnsetTenantIsMissingOK checks the policies' current_setting(..., true)
+// (missing_ok) on a session that never set app.current_tenant_id: reads
+// return no error, and writes are rejected because the policy's WITH CHECK
+// evaluates to NULL. Hiding real rows is covered by
+// TestEmptyTenantSeesNoRowsWithoutError, since seeding needs a tenant.
+func TestUnsetTenantIsMissingOK(t *testing.T) {
 	pool := appPool(t)
 
 	for _, tt := range tenantTables {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(tt.name+" read", func(t *testing.T) {
 			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				if got := countRows(ctx, t, tx, tt.countAll); got != 0 {
-					t.Errorf("rows visible with no tenant set = %d, want 0", got)
-				}
+				countRows(ctx, t, tx, tt.countAll)
 			})
 		})
 	}
+
+	t.Run("tenants write", func(t *testing.T) {
+		inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			_, err := store.New(tx).CreateTenant(ctx, store.CreateTenantParams{
+				ID: uuid.New(), Nit: "900999999", LegalName: "No Tenant SAS", TaxRegime: "no_responsable",
+			})
+			requirePgError(t, err, pgInsufficientAccess)
+		})
+	})
 }
 
 func TestMalformedTenantFailsClosed(t *testing.T) {
 	pool := appPool(t)
 
-	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-		if _, err := tx.Exec(ctx, "SELECT set_config('app.current_tenant_id', 'not-a-uuid', true)"); err != nil {
-			t.Fatalf("set tenant: %v", err)
-		}
+	for _, tt := range tenantTables {
+		t.Run(tt.name, func(t *testing.T) {
+			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				seedTwoTenants(ctx, t, tx)
+				if _, err := tx.Exec(ctx, "SELECT set_config('app.current_tenant_id', 'not-a-uuid', true)"); err != nil {
+					t.Fatalf("set tenant: %v", err)
+				}
 
-		_, err := tx.Exec(ctx, "SELECT count(*) FROM users")
-		requirePgError(t, err, pgInvalidTextRepr)
-	})
+				_, err := tx.Exec(ctx, tt.countAll)
+				requirePgError(t, err, pgInvalidTextRepr)
+			})
+		})
+	}
 }
 
 // TestEveryTableHasTenantIsolation guards future migrations: every table in
-// the public schema must enable and force row-level security and carry a
-// policy with an explicit WITH CHECK. auth_identities is the one documented
-// exception to FORCE (see AGENTS.md), and goose_db_version is not app data.
+// the public schema must be in tenantTables, enable and force row-level
+// security, and carry a policy whose writes have an explicit WITH CHECK.
+// auth_identities is the one documented exception to FORCE (see AGENTS.md),
+// and goose_db_version is not app data.
 func TestEveryTableHasTenantIsolation(t *testing.T) {
 	pool := appPool(t)
 
+	// WITH CHECK only applies to ALL ('*'), INSERT ('a'), and UPDATE ('w')
+	// policies; Postgres rejects it on SELECT and DELETE policies.
 	const query = `
 SELECT c.relname,
        c.relrowsecurity,
        c.relforcerowsecurity,
        EXISTS (SELECT 1 FROM pg_policy AS p WHERE p.polrelid = c.oid),
-       NOT EXISTS (SELECT 1 FROM pg_policy AS p WHERE p.polrelid = c.oid AND p.polwithcheck IS NULL)
+       NOT EXISTS (
+           SELECT 1 FROM pg_policy AS p
+           WHERE p.polrelid = c.oid AND p.polcmd IN ('*', 'a', 'w') AND p.polwithcheck IS NULL
+       )
 FROM pg_class AS c
 JOIN pg_namespace AS n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public'
@@ -290,13 +305,17 @@ ORDER BY c.relname`
 
 	notForced := map[string]bool{"auth_identities": true}
 
+	inMatrix := make(map[string]bool, len(tenantTables))
+	for _, tt := range tenantTables {
+		inMatrix[tt.name] = true
+	}
+
 	rows, err := pool.Query(t.Context(), query)
 	if err != nil {
 		t.Fatalf("list tables: %v", err)
 	}
 	defer rows.Close()
 
-	seen := 0
 	for rows.Next() {
 		var (
 			name                                     string
@@ -305,7 +324,11 @@ ORDER BY c.relname`
 		if err := rows.Scan(&name, &enabled, &forced, &hasPolicy, &allWithCheck); err != nil {
 			t.Fatalf("scan: %v", err)
 		}
-		seen++
+
+		if !inMatrix[name] {
+			t.Errorf("%s: missing from tenantTables; add it to the cross-tenant leak matrix", name)
+		}
+		delete(inMatrix, name)
 
 		if !enabled {
 			t.Errorf("%s: row-level security is not enabled", name)
@@ -317,13 +340,19 @@ ORDER BY c.relname`
 			t.Errorf("%s: has no row-level security policy", name)
 		}
 		if !allWithCheck {
-			t.Errorf("%s: a policy has no explicit WITH CHECK", name)
+			t.Errorf("%s: a write policy has no explicit WITH CHECK", name)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("rows: %v", err)
 	}
-	if seen < len(tenantTables) {
-		t.Fatalf("found %d tables in public, want at least %d", seen, len(tenantTables))
+
+	stale := make([]string, 0, len(inMatrix))
+	for name := range inMatrix {
+		stale = append(stale, name)
+	}
+	sort.Strings(stale)
+	for _, name := range stale {
+		t.Errorf("%s: in tenantTables but not a table in public; remove the stale entry", name)
 	}
 }
