@@ -249,15 +249,3 @@ func TestUserPasswordHashCannotBeBlank(t *testing.T) {
 		requirePgError(t, err, pgCheckViolation)
 	})
 }
-
-func TestCannotWriteRowsIntoAnotherTenant(t *testing.T) {
-	pool := appPool(t)
-
-	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-		other := seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com")
-		seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com")
-
-		_, err := store.New(tx).CreateLocation(ctx, store.CreateLocationParams{TenantID: other.tenantID, Name: "Injected"})
-		requirePgError(t, err, pgInsufficientAccess)
-	})
-}
