@@ -22,6 +22,11 @@ const (
 // Huma also serves the generated spec at /openapi.json and /openapi.yaml,
 // which the frontend consumes through `pnpm api:types`.
 func New(db auth.DB, sessions *scs.SessionManager) http.Handler {
+	_, handler := newAPI(db, sessions)
+	return handler
+}
+
+func newAPI(db auth.DB, sessions *scs.SessionManager) (huma.API, http.Handler) {
 	mux := http.NewServeMux()
 
 	cfg := huma.DefaultConfig(apiTitle, apiVersion)
@@ -40,5 +45,5 @@ func New(db auth.DB, sessions *scs.SessionManager) http.Handler {
 	registerAuth(api, db, sessions)
 	registerPIN(api, db, sessions)
 
-	return http.NewCrossOriginProtection().Handler(sessions.LoadAndSave(mux))
+	return api, http.NewCrossOriginProtection().Handler(sessions.LoadAndSave(mux))
 }
