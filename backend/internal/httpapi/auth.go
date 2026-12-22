@@ -44,24 +44,47 @@ func principalOutput(p auth.Principal) *PrincipalOutput {
 	}
 }
 
-func requiresSession(op *huma.Operation) bool {
-	if op == nil {
-		return false
-	}
-	for _, req := range op.Security {
-		if _, ok := req[sessionSecurityScheme]; ok {
-			return true
-		}
-	}
-	return false
+// sessionSecurity declares that a Huma operation requires any authenticated
+// session. Use requireRoles when the operation is restricted to specific roles.
+func sessionSecurity() []map[string][]string {
+	return []map[string][]string{{sessionSecurityScheme: {}}}
 }
 
-// requireSession enforces session authentication on every operation that
-// declares the "session" security scheme. Tenant and user IDs are read
-// exclusively from the server-side session and verified live against Postgres.
+// requireRoles declares that a Huma operation requires an authenticated session
+// whose user holds one of the listed fixed roles (at least one role required).
+func requireRoles(role string, more ...string) []map[string][]string {
+	roles := append([]string{role}, more...)
+	return []map[string][]string{{sessionSecurityScheme: roles}}
+}
+
+// allowedRoles reports whether op requires a session and, if so, which roles
+// are permitted (nil/empty slice means any authenticated role).
+func allowedRoles(op *huma.Operation) (needsSession bool, roles []string) {
+	if op == nil {
+		return false, nil
+	}
+	for _, req := range op.Security {
+		scopes, ok := req[sessionSecurityScheme]
+		if !ok {
+			continue
+		}
+		needsSession = true
+		if len(scopes) == 0 {
+			return true, nil
+		}
+		roles = append(roles, scopes...)
+	}
+	return needsSession, roles
+}
+
+// requireSession enforces session authentication and optional role scopes on
+// every operation that declares the "session" security scheme. Tenant and user
+// IDs are read exclusively from the server-side session and verified live
+// against Postgres.
 func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func(ctx huma.Context, next func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
-		if !requiresSession(ctx.Operation()) {
+		needsSession, roles := allowedRoles(ctx.Operation())
+		if !needsSession {
 			next(ctx)
 			return
 		}
@@ -84,6 +107,11 @@ func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func
 			default:
 				_ = huma.WriteErr(api, ctx, http.StatusInternalServerError, "Internal server error.")
 			}
+			return
+		}
+
+		if len(roles) > 0 && !auth.HasRole(principal.Role, roles...) {
+			_ = huma.WriteErr(api, ctx, http.StatusForbidden, "Insufficient permissions.")
 			return
 		}
 
@@ -141,7 +169,7 @@ func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		Summary:     "Get current authenticated user",
 		Description: "Returns the authenticated user and tenant resolved from the session cookie.",
 		Tags:        []string{"Auth"},
-		Security:    []map[string][]string{{sessionSecurityScheme: {}}},
+		Security:    sessionSecurity(),
 	}, func(ctx context.Context, _ *struct{}) (*PrincipalOutput, error) {
 		principal, ok := auth.PrincipalFromContext(ctx)
 		if !ok {

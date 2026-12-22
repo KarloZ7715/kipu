@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"github.com/alexedwards/scs/v2"
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/KarloZ7715/kipu/backend/internal/auth"
 )
 
 func serve(t *testing.T, method, path string) *httptest.ResponseRecorder {
@@ -110,9 +113,15 @@ func TestEveryNonPublicOperationRequiresSession(t *testing.T) {
 
 			hasSession := false
 			for _, req := range op.Security {
-				if _, ok := req[sessionSecurityScheme]; ok {
-					hasSession = true
-					break
+				scopes, ok := req[sessionSecurityScheme]
+				if !ok {
+					continue
+				}
+				hasSession = true
+				for _, scope := range scopes {
+					if !auth.IsValidRole(scope) {
+						t.Errorf("%s: unknown role scope %q in %q security", key, scope, sessionSecurityScheme)
+					}
 				}
 			}
 			if !hasSession {
@@ -123,5 +132,41 @@ func TestEveryNonPublicOperationRequiresSession(t *testing.T) {
 
 	for stale := range publicOps {
 		t.Errorf("%s: listed in publicOps but not present in OpenAPI spec", stale)
+	}
+}
+
+func TestAllowedRoles(t *testing.T) {
+	tests := []struct {
+		name      string
+		op        *huma.Operation
+		wantAuth  bool
+		wantRoles []string
+	}{
+		{name: "nil operation", op: nil, wantAuth: false},
+		{name: "public operation", op: &huma.Operation{}, wantAuth: false},
+		{name: "any authenticated role", op: &huma.Operation{Security: sessionSecurity()}, wantAuth: true},
+		{
+			name:      "restricted to owner and admin",
+			op:        &huma.Operation{Security: requireRoles(auth.RoleOwner, auth.RoleAdmin)},
+			wantAuth:  true,
+			wantRoles: []string{auth.RoleOwner, auth.RoleAdmin},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotAuth, gotRoles := allowedRoles(tt.op)
+			if gotAuth != tt.wantAuth {
+				t.Fatalf("allowedRoles() needsSession = %t, want %t", gotAuth, tt.wantAuth)
+			}
+			if len(gotRoles) != len(tt.wantRoles) {
+				t.Fatalf("allowedRoles() roles = %v, want %v", gotRoles, tt.wantRoles)
+			}
+			for i := range gotRoles {
+				if gotRoles[i] != tt.wantRoles[i] {
+					t.Fatalf("allowedRoles() roles[%d] = %q, want %q", i, gotRoles[i], tt.wantRoles[i])
+				}
+			}
+		})
 	}
 }
