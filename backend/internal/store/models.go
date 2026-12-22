@@ -47,13 +47,15 @@ type Tenant struct {
 }
 
 type User struct {
-	TenantID     uuid.UUID
-	ID           uuid.UUID
-	FullName     string
-	Role         string
-	PasswordHash string
-	PinHash      *string
-	IsActive     bool
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	TenantID          uuid.UUID
+	ID                uuid.UUID
+	FullName          string
+	Role              string
+	PasswordHash      string
+	PinHash           *string
+	IsActive          bool
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	PinFailedAttempts int32
+	PinLockedUntil    *time.Time
 }
