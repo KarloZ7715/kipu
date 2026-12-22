@@ -249,7 +249,7 @@ export interface components {
              */
             readonly $schema?: string;
             /** @description Active cashiers with a PIN, ordered by name. */
-            users: components["schemas"]["PINUserBody"][] | null;
+            users: components["schemas"]["PINUserBody"][];
         };
         PrincipalBody: {
             /**
@@ -400,6 +400,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
             /** @description Forbidden */
             403: {
                 headers: {
@@ -449,6 +458,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrincipalBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
                 };
             };
             /** @description Forbidden */

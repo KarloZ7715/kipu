@@ -3,8 +3,8 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
-	"strconv"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/danielgtaylor/huma/v2"
@@ -38,15 +38,12 @@ type PINUserBody struct {
 // PINUsersOutput is the response of GET /auth/pin-users.
 type PINUsersOutput struct {
 	Body struct {
-		Users []PINUserBody `json:"users" doc:"Active cashiers with a PIN, ordered by name."`
+		Users []PINUserBody `json:"users" nullable:"false" doc:"Active cashiers with a PIN, ordered by name."`
 	}
 }
 
-// pinMaxAttemptsText keeps the OpenAPI description in sync with auth.PINMaxAttempts.
-var pinMaxAttemptsText = strconv.Itoa(auth.PINMaxAttempts)
-
 func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
-	sessionOnly := []map[string][]string{{sessionSecurityScheme: {}}}
+	posRoles := requireRoles(auth.RoleOwner, auth.RoleAdmin, auth.RoleCashier)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "list-pin-users",
@@ -55,7 +52,7 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		Summary:     "List cashiers available for PIN switching",
 		Description: "Returns the active cashiers of the session's tenant that have a PIN set, for the POS cashier picker.",
 		Tags:        []string{"Auth"},
-		Security:    sessionOnly,
+		Security:    posRoles,
 	}, func(ctx context.Context, _ *struct{}) (*PINUsersOutput, error) {
 		principal, ok := auth.PrincipalFromContext(ctx)
 		if !ok {
@@ -80,11 +77,13 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		Method:      http.MethodPost,
 		Path:        "/auth/pin-switch",
 		Summary:     "Switch the active cashier with a PIN",
-		Description: "Makes another cashier of the session's tenant the active user without a full logout, and rotates the session token. " +
-			"After " + pinMaxAttemptsText + " wrong PINs in a row the cashier's PIN is locked for 15 minutes.",
+		Description: fmt.Sprintf(
+			"Makes another cashier of the session's tenant the active user without a full logout, and rotates the session token. After %d wrong PINs in a row the cashier's PIN is locked for %d minutes.",
+			auth.PINMaxAttempts, int(auth.PINLockout.Minutes()),
+		),
 		Tags:     []string{"Auth"},
-		Security: sessionOnly,
-		Errors:   []int{http.StatusForbidden, http.StatusTooManyRequests},
+		Security: posRoles,
+		Errors:   []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests},
 	}, func(ctx context.Context, input *PINSwitchInput) (*PrincipalOutput, error) {
 		current, ok := auth.PrincipalFromContext(ctx)
 		if !ok {
@@ -120,8 +119,8 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		Summary:       "Set my PIN",
 		Description:   "Sets the authenticated cashier's PIN after confirming their password, and clears any PIN lockout. Only cashiers can have a PIN.",
 		Tags:          []string{"Auth"},
-		Security:      sessionOnly,
-		Errors:        []int{http.StatusForbidden},
+		Security:      requireRoles(auth.RoleCashier),
+		Errors:        []int{http.StatusUnauthorized, http.StatusForbidden},
 	}, func(ctx context.Context, input *SetPINInput) (*struct{}, error) {
 		principal, ok := auth.PrincipalFromContext(ctx)
 		if !ok {

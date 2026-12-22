@@ -19,10 +19,6 @@ const (
 	PINMaxAttempts = 5
 	// PINLockout is how long a locked PIN stays locked.
 	PINLockout = 15 * time.Minute
-
-	// roleCashier is the only role that may use a PIN. Higher roles keep
-	// their full password, since a 4-digit PIN is too weak for their access.
-	roleCashier = "cashier"
 )
 
 var (
@@ -88,7 +84,7 @@ func SetPIN(ctx context.Context, db DB, p Principal, currentPassword, pin string
 		if !match {
 			return ErrInvalidCredentials
 		}
-		if row.Role != roleCashier {
+		if row.Role != RoleCashier {
 			return ErrPINNotAllowed
 		}
 
@@ -127,14 +123,14 @@ func SwitchByPIN(ctx context.Context, db DB, tenantID, userID uuid.UUID, pin str
 			return fmt.Errorf("auth: get PIN candidate: %w", err)
 		}
 
+		if row.PinHash == nil || !row.IsActive || row.Role != RoleCashier {
+			_, _ = VerifyPassword(pin, dummyHash)
+			return ErrInvalidPIN
+		}
+
 		now := time.Now()
 		if row.PinLockedUntil != nil && now.Before(*row.PinLockedUntil) {
 			return ErrPINLocked
-		}
-
-		if row.PinHash == nil || !row.IsActive || row.Role != roleCashier {
-			_, _ = VerifyPassword(pin, dummyHash)
-			return ErrInvalidPIN
 		}
 
 		match, err := VerifyPassword(pin, *row.PinHash)

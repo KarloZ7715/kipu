@@ -310,6 +310,16 @@ func TestSetMyPIN(t *testing.T) {
 		if rec := pinSwitch(t, h, ownerSession, cashier.userID, "4821"); rec.Code != http.StatusOK {
 			t.Fatalf("POST /auth/pin-switch with the new PIN = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 		}
+
+		// Warehouse users cannot list PIN cashiers or switch into a cashier session.
+		warehouse := seedUserInTenant(ctx, t, tx, owner.tenantID, auth.RoleWarehouse, "Diego Bodega", "")
+		warehouseSession := login(t, h, warehouse.email, cashierPassword)
+		if rec := doJSON(t, h, http.MethodGet, "/auth/pin-users", nil, []*http.Cookie{warehouseSession}, nil); rec.Code != http.StatusForbidden {
+			t.Errorf("warehouse GET /auth/pin-users = %d, want 403", rec.Code)
+		}
+		if rec := pinSwitch(t, h, warehouseSession, cashier.userID, "4821"); rec.Code != http.StatusForbidden {
+			t.Errorf("warehouse POST /auth/pin-switch = %d, want 403", rec.Code)
+		}
 	})
 }
 
