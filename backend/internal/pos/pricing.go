@@ -162,7 +162,7 @@ func calculateLine(regime TaxRegime, line LineInput) (LineTotals, error) {
 	if line.UnitPriceCents < 0 {
 		return LineTotals{}, ErrInvalidAmount
 	}
-	if err := validateTax(line.TaxType, line.TaxRateBps); err != nil {
+	if err := ValidateTax(line.TaxType, line.TaxRateBps); err != nil {
 		return LineTotals{}, err
 	}
 
@@ -303,7 +303,17 @@ var fixedTaxRates = map[TaxType]int64{
 	TaxIVA19:    1900,
 }
 
-func validateTax(t TaxType, rateBps int64) error {
+// IsValidTaxType reports whether t is one of Kipu's supported Colombian tax types.
+func IsValidTaxType(t TaxType) bool {
+	if _, ok := fixedTaxRates[t]; ok {
+		return true
+	}
+	return t == TaxINC
+}
+
+// ValidateTax checks that t is a valid Colombian tax type and rateBps matches
+// its allowed rate in basis points (1900 = 19.00%).
+func ValidateTax(t TaxType, rateBps int64) error {
 	if want, ok := fixedTaxRates[t]; ok {
 		if rateBps != want {
 			return fmt.Errorf("%w: %s requires rate %d, got %d", ErrInvalidTaxRate, t, want, rateBps)
