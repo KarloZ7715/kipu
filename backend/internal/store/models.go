@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type AuthIdentity struct {
@@ -18,6 +19,14 @@ type AuthIdentity struct {
 	CreatedAt       time.Time
 }
 
+type Category struct {
+	TenantID  uuid.UUID
+	ID        uuid.UUID
+	Name      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type Location struct {
 	TenantID  uuid.UUID
 	ID        uuid.UUID
@@ -25,6 +34,35 @@ type Location struct {
 	Address   *string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+type Product struct {
+	TenantID           uuid.UUID
+	ID                 uuid.UUID
+	CategoryID         *uuid.UUID
+	Name               string
+	BaseUnit           string
+	MinStock           pgtype.Numeric
+	AllowNegativeStock *bool
+	IsActive           bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+type ProductPresentation struct {
+	TenantID         uuid.UUID
+	ID               uuid.UUID
+	ProductID        uuid.UUID
+	Name             string
+	ConversionFactor pgtype.Numeric
+	Barcode          *string
+	SalePriceCents   int64
+	PriceIncludesTax bool
+	TaxType          string
+	TaxRate          pgtype.Numeric
+	IsActive         bool
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type Session struct {
