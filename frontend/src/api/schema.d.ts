@@ -124,6 +124,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/catalog/barcode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Look up a presentation by barcode
+         * @description Resolves an exact barcode within the tenant to its presentation and product. Includes inactive rows with sellable=false so back-office users can inspect reserved barcodes.
+         */
+        get: operations["lookup-barcode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fast POS search for sellable presentations
+         * @description Searches active presentations of active products by exact barcode or case-insensitive product/presentation name.
+         */
+        get: operations["search-catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List categories */
+        get: operations["list-categories"];
+        put?: never;
+        /** Create a category */
+        post: operations["create-category"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/categories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a category */
+        get: operations["get-category"];
+        /** Update a category */
+        put: operations["update-category"];
+        post?: never;
+        /**
+         * Delete a category
+         * @description Deletes a category and sets category_id to null on any products that belonged to it.
+         */
+        delete: operations["delete-category"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -144,10 +224,202 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/presentations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a presentation */
+        get: operations["get-presentation"];
+        /** Update a presentation */
+        put: operations["update-presentation"];
+        post?: never;
+        /**
+         * Delete a presentation
+         * @description Deletes a presentation. Returns 409 if referenced by sales; deactivate it instead.
+         */
+        delete: operations["delete-presentation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List and search products */
+        get: operations["list-products"];
+        put?: never;
+        /** Create a product */
+        post: operations["create-product"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/products/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a product with its presentations */
+        get: operations["get-product"];
+        /** Update a product */
+        put: operations["update-product"];
+        post?: never;
+        /**
+         * Delete a product
+         * @description Deletes a product and its presentations. Returns 409 if referenced by sales or inventory movements; deactivate it instead.
+         */
+        delete: operations["delete-product"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/products/{product_id}/presentations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List presentations for a product */
+        get: operations["list-product-presentations"];
+        put?: never;
+        /** Create a presentation for a product */
+        post: operations["create-presentation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CategoryBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CategoryBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Category ID. */
+            id: string;
+            /** @description Category name. */
+            name: string;
+            /**
+             * Format: date-time
+             * @description Last update timestamp.
+             */
+            updated_at: string;
+        };
+        CategoryListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CategoryListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Categories ordered by name. */
+            items: components["schemas"]["CategoryBody"][];
+            /**
+             * Format: int64
+             * @description Total number of categories.
+             */
+            total: number;
+        };
+        CategoryUpdateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CategoryUpdateInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Category name. */
+            name: string;
+        };
+        CategoryWriteInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CategoryWriteInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Category name. */
+            name: string;
+        };
+        CreatePresentationInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreatePresentationInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional barcode unique within the tenant. */
+            barcode?: string;
+            /** @description Base units per presentation (must be > 0). */
+            conversion_factor: string;
+            /** @description Presentation name. */
+            name: string;
+            /**
+             * @description Whether sale_price_cents already includes tax (defaults to true).
+             * @default true
+             */
+            price_includes_tax: boolean;
+            /**
+             * Format: int64
+             * @description Unit sale price in cents.
+             */
+            sale_price_cents: number;
+            /** @description Tax rate percentage matching tax_type. */
+            tax_rate: string;
+            /**
+             * @description Colombian tax classification.
+             * @enum {string}
+             */
+            tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
+        };
+        CreateProductInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreateProductInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional override of the tenant's negative stock policy. */
+            allow_negative_stock?: boolean;
+            /**
+             * @description Base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Optional category ID. */
+            category_id?: string;
+            /**
+             * @description Minimum stock threshold as a decimal string.
+             * @default 0
+             */
+            min_stock: string;
+            /** @description Product name. */
+            name: string;
+        };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
             location?: string;
@@ -223,6 +495,51 @@ export interface components {
             /** @description User password. */
             password: string;
         };
+        LookupResultBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/LookupResultBody.json
+             */
+            readonly $schema?: string;
+            /** @description Presentation barcode. */
+            barcode: string | null;
+            /**
+             * @description Product base unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Base units per presentation as a 3-decimal string. */
+            conversion_factor: string;
+            /** @description Presentation ID. */
+            presentation_id: string;
+            /** @description Whether the presentation is active. */
+            presentation_is_active: boolean;
+            /** @description Presentation name. */
+            presentation_name: string;
+            /** @description Whether sale_price_cents already includes tax. */
+            price_includes_tax: boolean;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Whether the product is active. */
+            product_is_active: boolean;
+            /** @description Product name. */
+            product_name: string;
+            /**
+             * Format: int64
+             * @description Unit sale price in minor currency units (cents).
+             */
+            sale_price_cents: number;
+            /** @description True when both the product and presentation are active. */
+            sellable: boolean;
+            /** @description Tax rate percentage as a 2-decimal string. */
+            tax_rate: string;
+            /**
+             * @description Colombian tax classification.
+             * @enum {string}
+             */
+            tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
+        };
         PINSwitchInputBody: {
             /**
              * Format: uri
@@ -251,6 +568,65 @@ export interface components {
             /** @description Active cashiers with a PIN, ordered by name. */
             users: components["schemas"]["PINUserBody"][];
         };
+        PresentationBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PresentationBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional barcode unique within the tenant. */
+            barcode: string | null;
+            /** @description Base units per presentation as a 3-decimal string. */
+            conversion_factor: string;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Presentation ID. */
+            id: string;
+            /** @description Whether the presentation is active. */
+            is_active: boolean;
+            /** @description Presentation name (e.g. Box x100, Tablet x1). */
+            name: string;
+            /** @description Whether sale_price_cents already includes tax. */
+            price_includes_tax: boolean;
+            /** @description Parent product ID. */
+            product_id: string;
+            /**
+             * Format: int64
+             * @description Unit sale price in minor currency units (cents).
+             */
+            sale_price_cents: number;
+            /** @description Tax rate percentage as a 2-decimal string (e.g. 19.00). */
+            tax_rate: string;
+            /**
+             * @description Colombian tax classification.
+             * @enum {string}
+             */
+            tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
+            /**
+             * Format: date-time
+             * @description Last update timestamp.
+             */
+            updated_at: string;
+        };
+        PresentationListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PresentationListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Presentations ordered by conversion factor descending. */
+            items: components["schemas"]["PresentationBody"][];
+            /**
+             * Format: int64
+             * @description Total number of presentations.
+             */
+            total: number;
+        };
         PrincipalBody: {
             /**
              * Format: uri
@@ -270,6 +646,108 @@ export interface components {
             /** @description Authenticated user ID. */
             user_id: string;
         };
+        ProductBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ProductBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional override of the tenant's negative stock policy. */
+            allow_negative_stock: boolean | null;
+            /**
+             * @description Base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Optional category ID. */
+            category_id: string | null;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Product ID. */
+            id: string;
+            /** @description Whether the product is active. */
+            is_active: boolean;
+            /** @description Minimum stock threshold as a 3-decimal string. */
+            min_stock: string;
+            /** @description Product name. */
+            name: string;
+            /**
+             * Format: date-time
+             * @description Last update timestamp.
+             */
+            updated_at: string;
+        };
+        ProductDetailBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ProductDetailBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional override of the tenant's negative stock policy. */
+            allow_negative_stock: boolean | null;
+            /**
+             * @description Base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Optional category ID. */
+            category_id: string | null;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Product ID. */
+            id: string;
+            /** @description Whether the product is active. */
+            is_active: boolean;
+            /** @description Minimum stock threshold as a 3-decimal string. */
+            min_stock: string;
+            /** @description Product name. */
+            name: string;
+            /** @description Presentations belonging to this product. */
+            presentations: components["schemas"]["PresentationBody"][];
+            /**
+             * Format: date-time
+             * @description Last update timestamp.
+             */
+            updated_at: string;
+        };
+        ProductListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ProductListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Products matching the filter. */
+            items: components["schemas"]["ProductBody"][];
+            /**
+             * Format: int64
+             * @description Total number of matching products.
+             */
+            total: number;
+        };
+        SearchCatalogOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SearchCatalogOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Sellable presentations matching the query. */
+            items: components["schemas"]["LookupResultBody"][];
+            /**
+             * Format: int64
+             * @description Number of returned matches.
+             */
+            total: number;
+        };
         SetPINInputBody: {
             /**
              * Format: uri
@@ -281,6 +759,59 @@ export interface components {
             current_password: string;
             /** @description New 4 to 6 digit PIN. */
             pin: string;
+        };
+        UpdatePresentationInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UpdatePresentationInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Barcode unique within the tenant, or null to clear. */
+            barcode: string | null;
+            /** @description Base units per presentation (must be > 0). */
+            conversion_factor: string;
+            /** @description Whether the presentation is active. */
+            is_active: boolean;
+            /** @description Presentation name. */
+            name: string;
+            /** @description Whether sale_price_cents already includes tax. */
+            price_includes_tax: boolean;
+            /**
+             * Format: int64
+             * @description Unit sale price in cents.
+             */
+            sale_price_cents: number;
+            /** @description Tax rate percentage matching tax_type. */
+            tax_rate: string;
+            /**
+             * @description Colombian tax classification.
+             * @enum {string}
+             */
+            tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
+        };
+        UpdateProductInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UpdateProductInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Override of negative stock policy, or null to inherit from tenant. */
+            allow_negative_stock: boolean | null;
+            /**
+             * @description Base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Category ID or null to uncategorize. */
+            category_id: string | null;
+            /** @description Whether the product is active. */
+            is_active: boolean;
+            /** @description Minimum stock threshold as a decimal string. */
+            min_stock: string;
+            /** @description Product name. */
+            name: string;
         };
     };
     responses: never;
@@ -536,6 +1067,232 @@ export interface operations {
             };
         };
     };
+    "lookup-barcode": {
+        parameters: {
+            query: {
+                /** @description Scanned barcode to resolve. */
+                code: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookupResultBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "search-catalog": {
+        parameters: {
+            query: {
+                /** @description Product name, presentation name, or exact barcode. */
+                q: string;
+                /** @description Maximum matches to return. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchCatalogOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryListOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-category": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryWriteInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-category": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-category": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Category ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryUpdateInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-category": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-health": {
         parameters: {
             query?: never;
@@ -552,6 +1309,343 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-presentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresentationBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-presentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Presentation ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePresentationInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresentationBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-presentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-products": {
+        parameters: {
+            query?: {
+                /** @description Search by product name or exact presentation barcode. */
+                q?: string;
+                /** @description Filter by category UUID. */
+                category_id?: string;
+                /** @description Filter by active status (true or false). */
+                is_active?: "true" | "false";
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductListOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-product": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProductInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-product": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductDetailBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-product": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Product ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProductInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-product": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-product-presentations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Product ID. */
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresentationListOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-presentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Product ID. */
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePresentationInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresentationBody"];
                 };
             };
             /** @description Error */

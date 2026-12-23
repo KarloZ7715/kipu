@@ -12,6 +12,44 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countProductsFiltered = `-- name: CountProductsFiltered :one
+SELECT COUNT(*) FROM products AS p
+WHERE p.tenant_id = $1
+  AND ($2::uuid IS NULL OR p.category_id = $2::uuid)
+  AND ($3::boolean IS NULL OR p.is_active = $3::boolean)
+  AND (
+      $4::text IS NULL
+      OR p.name ILIKE $4::text ESCAPE '\'
+      OR EXISTS (
+          SELECT 1 FROM product_presentations AS pp
+          WHERE pp.tenant_id = p.tenant_id
+            AND pp.product_id = p.id
+            AND pp.barcode = $5::text
+      )
+  )
+`
+
+type CountProductsFilteredParams struct {
+	TenantID   uuid.UUID
+	CategoryID *uuid.UUID
+	IsActive   *bool
+	QLike      *string
+	QExact     *string
+}
+
+func (q *Queries) CountProductsFiltered(ctx context.Context, arg CountProductsFilteredParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProductsFiltered,
+		arg.TenantID,
+		arg.CategoryID,
+		arg.IsActive,
+		arg.QLike,
+		arg.QExact,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createCategory = `-- name: CreateCategory :one
 
 
@@ -188,6 +226,60 @@ func (q *Queries) DeleteProduct(ctx context.Context, arg DeleteProductParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getCategory = `-- name: GetCategory :one
+SELECT tenant_id, id, name, created_at, updated_at FROM categories
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetCategoryParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetCategory(ctx context.Context, arg GetCategoryParams) (Category, error) {
+	row := q.db.QueryRow(ctx, getCategory, arg.TenantID, arg.ID)
+	var i Category
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getPresentation = `-- name: GetPresentation :one
+SELECT tenant_id, id, product_id, name, conversion_factor, barcode, sale_price_cents, price_includes_tax, tax_type, tax_rate, is_active, created_at, updated_at FROM product_presentations
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetPresentationParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetPresentation(ctx context.Context, arg GetPresentationParams) (ProductPresentation, error) {
+	row := q.db.QueryRow(ctx, getPresentation, arg.TenantID, arg.ID)
+	var i ProductPresentation
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.ProductID,
+		&i.Name,
+		&i.ConversionFactor,
+		&i.Barcode,
+		&i.SalePriceCents,
+		&i.PriceIncludesTax,
+		&i.TaxType,
+		&i.TaxRate,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const getPresentationByBarcode = `-- name: GetPresentationByBarcode :one
@@ -384,6 +476,166 @@ func (q *Queries) ListProducts(ctx context.Context, tenantID uuid.UUID) ([]Produ
 			&i.IsActive,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductsFiltered = `-- name: ListProductsFiltered :many
+SELECT p.tenant_id, p.id, p.category_id, p.name, p.base_unit, p.min_stock, p.allow_negative_stock, p.is_active, p.created_at, p.updated_at FROM products AS p
+WHERE p.tenant_id = $1
+  AND ($2::uuid IS NULL OR p.category_id = $2::uuid)
+  AND ($3::boolean IS NULL OR p.is_active = $3::boolean)
+  AND (
+      $4::text IS NULL
+      OR p.name ILIKE $4::text ESCAPE '\'
+      OR EXISTS (
+          SELECT 1 FROM product_presentations AS pp
+          WHERE pp.tenant_id = p.tenant_id
+            AND pp.product_id = p.id
+            AND pp.barcode = $5::text
+      )
+  )
+ORDER BY p.name, p.id
+LIMIT $7 OFFSET $6
+`
+
+type ListProductsFilteredParams struct {
+	TenantID   uuid.UUID
+	CategoryID *uuid.UUID
+	IsActive   *bool
+	QLike      *string
+	QExact     *string
+	PageOffset int32
+	PageLimit  int32
+}
+
+func (q *Queries) ListProductsFiltered(ctx context.Context, arg ListProductsFilteredParams) ([]Product, error) {
+	rows, err := q.db.Query(ctx, listProductsFiltered,
+		arg.TenantID,
+		arg.CategoryID,
+		arg.IsActive,
+		arg.QLike,
+		arg.QExact,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Product{}
+	for rows.Next() {
+		var i Product
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.CategoryID,
+			&i.Name,
+			&i.BaseUnit,
+			&i.MinStock,
+			&i.AllowNegativeStock,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchSellablePresentations = `-- name: SearchSellablePresentations :many
+SELECT
+    pp.id AS presentation_id,
+    pp.product_id,
+    p.name AS product_name,
+    p.base_unit,
+    p.is_active AS product_is_active,
+    pp.name AS presentation_name,
+    pp.conversion_factor,
+    pp.barcode,
+    pp.sale_price_cents,
+    pp.price_includes_tax,
+    pp.tax_type,
+    pp.tax_rate,
+    pp.is_active AS presentation_is_active
+FROM product_presentations AS pp
+JOIN products AS p ON p.tenant_id = pp.tenant_id AND p.id = pp.product_id
+WHERE pp.tenant_id = $1
+  AND p.is_active = true
+  AND pp.is_active = true
+  AND (
+      pp.barcode = $2::text
+      OR p.name ILIKE $3::text ESCAPE '\'
+      OR pp.name ILIKE $3::text ESCAPE '\'
+  )
+ORDER BY COALESCE(pp.barcode = $2::text, false) DESC, p.name, pp.conversion_factor DESC, pp.name, pp.id
+LIMIT $4
+`
+
+type SearchSellablePresentationsParams struct {
+	TenantID  uuid.UUID
+	QExact    string
+	QLike     string
+	PageLimit int32
+}
+
+type SearchSellablePresentationsRow struct {
+	PresentationID       uuid.UUID
+	ProductID            uuid.UUID
+	ProductName          string
+	BaseUnit             string
+	ProductIsActive      bool
+	PresentationName     string
+	ConversionFactor     pgtype.Numeric
+	Barcode              *string
+	SalePriceCents       int64
+	PriceIncludesTax     bool
+	TaxType              string
+	TaxRate              pgtype.Numeric
+	PresentationIsActive bool
+}
+
+// Fast POS search across active products and active presentations by name or barcode.
+func (q *Queries) SearchSellablePresentations(ctx context.Context, arg SearchSellablePresentationsParams) ([]SearchSellablePresentationsRow, error) {
+	rows, err := q.db.Query(ctx, searchSellablePresentations,
+		arg.TenantID,
+		arg.QExact,
+		arg.QLike,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchSellablePresentationsRow{}
+	for rows.Next() {
+		var i SearchSellablePresentationsRow
+		if err := rows.Scan(
+			&i.PresentationID,
+			&i.ProductID,
+			&i.ProductName,
+			&i.BaseUnit,
+			&i.ProductIsActive,
+			&i.PresentationName,
+			&i.ConversionFactor,
+			&i.Barcode,
+			&i.SalePriceCents,
+			&i.PriceIncludesTax,
+			&i.TaxType,
+			&i.TaxRate,
+			&i.PresentationIsActive,
 		); err != nil {
 			return nil, err
 		}
