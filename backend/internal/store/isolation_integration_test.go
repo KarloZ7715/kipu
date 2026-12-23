@@ -95,6 +95,44 @@ var tenantTables = []tenantTable{
 			})
 		},
 	},
+	{
+		name:     "categories",
+		countAll: "SELECT count(*) FROM categories",
+		countOf:  "SELECT count(*) FROM categories WHERE tenant_id = $1",
+		updateOf: "UPDATE categories SET name = 'Hijacked' WHERE tenant_id = $1",
+		deleteOf: "DELETE FROM categories WHERE tenant_id = $1",
+		moveAll:  "UPDATE categories SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateCategory(ctx, store.CreateCategoryParams{TenantID: victim.tenantID, Name: "Injected"})
+			return err
+		},
+	},
+	{
+		name:     "products",
+		countAll: "SELECT count(*) FROM products",
+		countOf:  "SELECT count(*) FROM products WHERE tenant_id = $1",
+		updateOf: "UPDATE products SET name = 'Hijacked' WHERE tenant_id = $1",
+		deleteOf: "DELETE FROM products WHERE tenant_id = $1",
+		moveAll:  "UPDATE products SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateProduct(ctx, store.CreateProductParams{
+				TenantID: victim.tenantID, Name: "Injected", BaseUnit: "unit", MinStock: zeroQty,
+			})
+			return err
+		},
+	},
+	{
+		name:     "product_presentations",
+		countAll: "SELECT count(*) FROM product_presentations",
+		countOf:  "SELECT count(*) FROM product_presentations WHERE tenant_id = $1",
+		updateOf: "UPDATE product_presentations SET sale_price_cents = 1 WHERE tenant_id = $1",
+		deleteOf: "DELETE FROM product_presentations WHERE tenant_id = $1",
+		moveAll:  "UPDATE product_presentations SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreatePresentation(ctx, presentationParams(victim, "Injected", nil))
+			return err
+		},
+	},
 }
 
 // seedTwoTenants seeds a victim and an attacker and leaves the transaction
@@ -102,8 +140,8 @@ var tenantTables = []tenantTable{
 func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, victim seededUser) {
 	t.Helper()
 
-	victim = seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com")
-	attacker = seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com")
+	victim = seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com"))
+	attacker = seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com"))
 	return attacker, victim
 }
 

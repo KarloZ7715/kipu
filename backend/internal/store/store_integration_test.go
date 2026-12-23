@@ -74,6 +74,9 @@ func setTenant(ctx context.Context, t *testing.T, tx pgx.Tx, tenantID uuid.UUID)
 type seededUser struct {
 	tenantID uuid.UUID
 	userID   uuid.UUID
+	// categoryID and productID are set only after seedCatalog.
+	categoryID uuid.UUID
+	productID  uuid.UUID
 }
 
 // seedUser creates a tenant, a location, and an owner with the given email,
