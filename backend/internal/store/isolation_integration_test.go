@@ -133,6 +133,33 @@ var tenantTables = []tenantTable{
 			return err
 		},
 	},
+	{
+		name:     "inventory_movements",
+		countAll: "SELECT count(*) FROM inventory_movements",
+		countOf:  "SELECT count(*) FROM inventory_movements WHERE tenant_id = $1",
+		// kipu_app cannot update or delete movements at all, so moveAll is
+		// rejected by the missing privilege before row-level security.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE inventory_movements SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateMovement(ctx, movementParams(victim, "initial_stock", "5"))
+			return err
+		},
+	},
+	{
+		name:     "stock_balances",
+		countAll: "SELECT count(*) FROM stock_balances",
+		countOf:  "SELECT count(*) FROM stock_balances WHERE tenant_id = $1",
+		updateOf: "UPDATE stock_balances SET quantity = 999 WHERE tenant_id = $1",
+		deleteOf: "DELETE FROM stock_balances WHERE tenant_id = $1",
+		moveAll:  "UPDATE stock_balances SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			return q.EnsureStockBalance(ctx, store.EnsureStockBalanceParams{
+				TenantID: victim.tenantID, LocationID: victim.locationID, ProductID: victim.productID, BatchID: ptr(uuid.New()),
+			})
+		},
+	},
 }
 
 // seedTwoTenants seeds a victim and an attacker and leaves the transaction
@@ -140,8 +167,8 @@ var tenantTables = []tenantTable{
 func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, victim seededUser) {
 	t.Helper()
 
-	victim = seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com"))
-	attacker = seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com"))
+	victim = seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com")))
+	attacker = seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com")))
 	return attacker, victim
 }
 

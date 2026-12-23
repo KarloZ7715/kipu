@@ -27,6 +27,19 @@ type Category struct {
 	UpdatedAt time.Time
 }
 
+type InventoryMovement struct {
+	TenantID      uuid.UUID
+	ID            uuid.UUID
+	LocationID    uuid.UUID
+	ProductID     uuid.UUID
+	BatchID       *uuid.UUID
+	MovementType  string
+	QuantityDelta pgtype.Numeric
+	UnitCost      pgtype.Numeric
+	CreatedBy     uuid.UUID
+	CreatedAt     time.Time
+}
+
 type Location struct {
 	TenantID  uuid.UUID
 	ID        uuid.UUID
@@ -69,6 +82,18 @@ type Session struct {
 	Token  string
 	Data   []byte
 	Expiry time.Time
+}
+
+type StockBalance struct {
+	TenantID   uuid.UUID
+	ID         uuid.UUID
+	LocationID uuid.UUID
+	ProductID  uuid.UUID
+	BatchID    *uuid.UUID
+	Quantity   pgtype.Numeric
+	AvgCost    pgtype.Numeric
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 type Tenant struct {
