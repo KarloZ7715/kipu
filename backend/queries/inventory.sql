@@ -51,3 +51,14 @@ RETURNING *;
 SELECT * FROM stock_balances
 WHERE tenant_id = $1 AND product_id = $2
 ORDER BY location_id, batch_id NULLS FIRST;
+
+-- Negative-stock rules --------------------------------------------------------
+
+-- ListNegativeStockRules resolves each product's rule: the product's
+-- allow_negative_stock when set, otherwise its tenant's.
+-- name: ListNegativeStockRules :many
+SELECT p.id AS product_id,
+       COALESCE(p.allow_negative_stock, t.allow_negative_stock)::boolean AS allow_negative_stock
+FROM products AS p
+JOIN tenants AS t ON t.id = p.tenant_id
+WHERE p.tenant_id = sqlc.arg(tenant_id) AND p.id = ANY(sqlc.arg(product_ids)::uuid[]);

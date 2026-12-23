@@ -1,0 +1,381 @@
+package inventory_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/big"
+	"math/rand/v2"
+	"os"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/KarloZ7715/kipu/backend/internal/auth"
+	"github.com/KarloZ7715/kipu/backend/internal/database"
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
+	"github.com/KarloZ7715/kipu/backend/internal/store"
+)
+
+// These tests need a migrated database and connect as the application role
+// (kipu_app), so row-level security applies. They are skipped unless
+// KIPU_TEST_DATABASE_URL is set. Most run in a transaction that is rolled
+// back; the concurrency test must commit, so it leaves one test tenant behind.
+const testDatabaseURLEnv = "KIPU_TEST_DATABASE_URL"
+
+func appPool(t *testing.T, maxConns int32) *pgxpool.Pool {
+	t.Helper()
+
+	url := os.Getenv(testDatabaseURLEnv)
+	if url == "" {
+		t.Skipf("%s is not set; skipping database integration test", testDatabaseURLEnv)
+	}
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	if maxConns > 0 {
+		cfg.MaxConns = maxConns
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// rolledBack returns a transaction that is rolled back when the test ends.
+// database.WithTenant opens savepoints inside it.
+func rolledBack(t *testing.T, pool *pgxpool.Pool) pgx.Tx {
+	t.Helper()
+
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	return tx
+}
+
+type fixture struct {
+	tenantID   uuid.UUID
+	userID     uuid.UUID
+	locationID uuid.UUID
+	products   []uuid.UUID
+}
+
+// seed creates a tenant with a location, an owner, and one product per entry
+// of productRules (nil follows the tenant's allow_negative_stock).
+func seed(t *testing.T, db database.Beginner, tenantAllowsNegative bool, productRules ...*bool) fixture {
+	t.Helper()
+
+	ctx := t.Context()
+	f := fixture{tenantID: uuid.New()}
+	err := database.WithTenant(ctx, db, f.tenantID, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		if _, err := q.CreateTenant(ctx, store.CreateTenantParams{
+			ID: f.tenantID, Nit: "900123456", LegalName: "Test Store SAS", TaxRegime: "responsable_iva",
+		}); err != nil {
+			return fmt.Errorf("create tenant: %w", err)
+		}
+		if _, err := tx.Exec(ctx, "UPDATE tenants SET allow_negative_stock = $1 WHERE id = $2",
+			tenantAllowsNegative, f.tenantID); err != nil {
+			return fmt.Errorf("set tenant rule: %w", err)
+		}
+		location, err := q.CreateLocation(ctx, store.CreateLocationParams{TenantID: f.tenantID, Name: "Main"})
+		if err != nil {
+			return fmt.Errorf("create location: %w", err)
+		}
+		f.locationID = location.ID
+		user, err := q.CreateUser(ctx, store.CreateUserParams{ //nolint:gosec // G101: fixture value, not a credential.
+			TenantID: f.tenantID, FullName: "Test Owner", Role: "owner", PasswordHash: "not-a-real-hash",
+		})
+		if err != nil {
+			return fmt.Errorf("create user: %w", err)
+		}
+		f.userID = user.ID
+		for i, rule := range productRules {
+			product, err := q.CreateProduct(ctx, store.CreateProductParams{
+				TenantID:           f.tenantID,
+				Name:               fmt.Sprintf("Product %d", i),
+				BaseUnit:           "unit",
+				MinStock:           pgtype.Numeric{Int: big.NewInt(0), Valid: true},
+				AllowNegativeStock: rule,
+			})
+			if err != nil {
+				return fmt.Errorf("create product: %w", err)
+			}
+			f.products = append(f.products, product.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	return f
+}
+
+func (f fixture) ctx(t *testing.T) context.Context {
+	return auth.WithPrincipal(t.Context(), auth.Principal{TenantID: f.tenantID, UserID: f.userID, Role: "owner"})
+}
+
+func (f fixture) apply(t *testing.T, db database.Beginner, movements ...inventory.Movement) ([]store.InventoryMovement, error) {
+	t.Helper()
+
+	ctx := f.ctx(t)
+	var rows []store.InventoryMovement
+	err := database.WithTenant(ctx, db, f.tenantID, func(tx pgx.Tx) error {
+		var err error
+		rows, err = inventory.ApplyMovements(ctx, tx, movements)
+		return err
+	})
+	return rows, err
+}
+
+func (f fixture) movement(product int, batchID *uuid.UUID, typ inventory.MovementType, qtyMilli int64) inventory.Movement {
+	return inventory.Movement{
+		LocationID:     f.locationID,
+		ProductID:      f.products[product],
+		BatchID:        batchID,
+		Type:           typ,
+		QtyMilli:       qtyMilli,
+		UnitCostMicros: 1_250_500_000,
+	}
+}
+
+// balance returns the stock balance of one key in thousandths and fails the
+// test unless it equals the sum of that key's movements. ok is false when the
+// balance row does not exist.
+func (f fixture) balance(t *testing.T, db database.Beginner, product int, batchID *uuid.UUID) (qtyMilli int64, ok bool) {
+	t.Helper()
+
+	var sum int64
+	err := database.WithTenant(t.Context(), db, f.tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(t.Context(), `
+SELECT (quantity * 1000)::bigint FROM stock_balances
+WHERE tenant_id = $1 AND location_id = $2 AND product_id = $3 AND batch_id IS NOT DISTINCT FROM $4`,
+			f.tenantID, f.locationID, f.products[product], batchID).Scan(&qtyMilli)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ok = true
+		return tx.QueryRow(t.Context(), `
+SELECT (COALESCE(sum(quantity_delta), 0) * 1000)::bigint FROM inventory_movements
+WHERE tenant_id = $1 AND location_id = $2 AND product_id = $3 AND batch_id IS NOT DISTINCT FROM $4`,
+			f.tenantID, f.locationID, f.products[product], batchID).Scan(&sum)
+	})
+	if err != nil {
+		t.Fatalf("read balance: %v", err)
+	}
+	if ok && sum != qtyMilli {
+		t.Fatalf("product %d batch %v: SUM(quantity_delta) = %d, stock_balances.quantity = %d", product, batchID, sum, qtyMilli)
+	}
+	return qtyMilli, ok
+}
+
+func (f fixture) requireBalance(t *testing.T, db database.Beginner, product int, batchID *uuid.UUID, want int64) {
+	t.Helper()
+
+	got, ok := f.balance(t, db, product, batchID)
+	if !ok {
+		t.Fatalf("product %d batch %v: no stock balance", product, batchID)
+	}
+	if got != want {
+		t.Fatalf("product %d batch %v: quantity = %d, want %d", product, batchID, got, want)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func TestApplyMovementsRecordsKardexAndBalances(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	f := seed(t, tx, true, nil, nil)
+	lot := ptr(uuid.New())
+
+	// Product 1 comes first so the input order differs from the lock order.
+	input := []inventory.Movement{
+		f.movement(1, lot, inventory.MovementPurchaseIn, 3000),
+		f.movement(0, nil, inventory.MovementInitialStock, 10000),
+		f.movement(0, nil, inventory.MovementSaleOut, -2500),
+		f.movement(1, nil, inventory.MovementAdjustmentIn, 1250),
+	}
+	rows, err := f.apply(t, tx, input...)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	if len(rows) != len(input) {
+		t.Fatalf("got %d rows, want %d", len(rows), len(input))
+	}
+	for i, row := range rows {
+		m := input[i]
+		if row.ProductID != m.ProductID || row.MovementType != string(m.Type) || row.CreatedBy != f.userID ||
+			(row.BatchID == nil) != (m.BatchID == nil) {
+			t.Fatalf("row %d = %+v, want movement %+v by %s", i, row, m, f.userID)
+		}
+	}
+
+	f.requireBalance(t, tx, 0, nil, 7500)
+	f.requireBalance(t, tx, 1, lot, 3000)
+	f.requireBalance(t, tx, 1, nil, 1250)
+
+	// A later call adds to the same balances.
+	if _, err := f.apply(t, tx, f.movement(0, nil, inventory.MovementWriteoff, -500)); err != nil {
+		t.Fatalf("second apply: %v", err)
+	}
+	f.requireBalance(t, tx, 0, nil, 7000)
+}
+
+func TestApplyMovementsNegativeStockRule(t *testing.T) {
+	pool := appPool(t, 0)
+
+	tests := []struct {
+		name        string
+		tenant      bool
+		product     *bool
+		wantAllowed bool
+	}{
+		{"tenant allows by default", true, nil, true},
+		{"tenant forbids", false, nil, false},
+		{"product allows over tenant", false, ptr(true), true},
+		{"product forbids over tenant", true, ptr(false), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tx := rolledBack(t, pool)
+			f := seed(t, tx, tt.tenant, tt.product)
+			if _, err := f.apply(t, tx, f.movement(0, nil, inventory.MovementInitialStock, 2000)); err != nil {
+				t.Fatalf("seed stock: %v", err)
+			}
+
+			// The first sale fits; the second takes the balance below zero.
+			_, err := f.apply(t, tx,
+				f.movement(0, nil, inventory.MovementSaleOut, -1500),
+				f.movement(0, nil, inventory.MovementSaleOut, -1000),
+			)
+
+			if tt.wantAllowed {
+				if err != nil {
+					t.Fatalf("apply: %v", err)
+				}
+				f.requireBalance(t, tx, 0, nil, -500)
+				return
+			}
+
+			var insufficient *inventory.InsufficientStockError
+			if !errors.As(err, &insufficient) || !errors.Is(err, inventory.ErrInsufficientStock) {
+				t.Fatalf("err = %v, want *InsufficientStockError", err)
+			}
+			if insufficient.ProductID != f.products[0] || insufficient.LocationID != f.locationID ||
+				insufficient.AvailableMilli != 500 || insufficient.RequestedMilli != 1000 {
+				t.Fatalf("error = %+v, want 500 available and 1000 requested", insufficient)
+			}
+			// The failed call left nothing behind, not even the first sale.
+			f.requireBalance(t, tx, 0, nil, 2000)
+		})
+	}
+}
+
+func TestApplyMovementsAllowsInboundOntoNegativeBalance(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	f := seed(t, tx, true, nil)
+
+	if _, err := f.apply(t, tx, f.movement(0, nil, inventory.MovementSaleOut, -5000)); err != nil {
+		t.Fatalf("sale: %v", err)
+	}
+	// The tenant later forbids negative stock: entries still fit, sales do not.
+	if _, err := tx.Exec(t.Context(), "UPDATE tenants SET allow_negative_stock = false WHERE id = $1", f.tenantID); err != nil {
+		t.Fatalf("forbid negative stock: %v", err)
+	}
+	if _, err := f.apply(t, tx, f.movement(0, nil, inventory.MovementPurchaseIn, 2000)); err != nil {
+		t.Fatalf("purchase onto negative balance: %v", err)
+	}
+	f.requireBalance(t, tx, 0, nil, -3000)
+
+	if _, err := f.apply(t, tx, f.movement(0, nil, inventory.MovementSaleOut, -1)); !errors.Is(err, inventory.ErrInsufficientStock) {
+		t.Fatalf("sale from negative balance: err = %v, want ErrInsufficientStock", err)
+	}
+}
+
+func TestApplyMovementsRejectsAnotherTenantsProduct(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	victim := seed(t, tx, true, nil)
+	attacker := seed(t, tx, true, nil)
+
+	m := attacker.movement(0, nil, inventory.MovementInitialStock, 1000)
+	m.ProductID = victim.products[0]
+	if _, err := attacker.apply(t, tx, m); !errors.Is(err, inventory.ErrProductNotFound) {
+		t.Fatalf("err = %v, want ErrProductNotFound", err)
+	}
+	if _, ok := victim.balance(t, tx, 0, nil); ok {
+		t.Fatal("victim got a stock balance")
+	}
+}
+
+// TestConcurrentApplyMovementsDoNotDeadlock runs 20 goroutines that each
+// remove stock from the same balances, listed in a different random order on
+// every call. Without the lock ordering in ApplyMovements, PostgreSQL detects
+// deadlocks (40P01) and some calls fail.
+func TestConcurrentApplyMovementsDoNotDeadlock(t *testing.T) {
+	const (
+		workers   = 20
+		rounds    = 10
+		saleMilli = 1500
+		products  = 4
+	)
+	pool := appPool(t, workers+2)
+	f := seed(t, pool, true, nil, nil, nil, nil)
+	lot := ptr(uuid.New())
+
+	// Products 0-3 start with stock; the lot of product 0 has no balance yet,
+	// so the workers also race to create it.
+	initial := make([]inventory.Movement, 0, products)
+	for p := range products {
+		initial = append(initial, f.movement(p, nil, inventory.MovementInitialStock, 1_000_000))
+	}
+	if _, err := f.apply(t, pool, initial...); err != nil {
+		t.Fatalf("seed stock: %v", err)
+	}
+
+	start := make(chan struct{})
+	errs := make(chan error, workers*rounds)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rng := rand.New(rand.NewPCG(uint64(w), 7)) //nolint:gosec // G404: test shuffling, not security.
+			<-start
+			for range rounds {
+				sale := []inventory.Movement{f.movement(0, lot, inventory.MovementSaleOut, -saleMilli)}
+				for p := range products {
+					sale = append(sale, f.movement(p, nil, inventory.MovementSaleOut, -saleMilli))
+				}
+				rng.Shuffle(len(sale), func(i, j int) { sale[i], sale[j] = sale[j], sale[i] })
+				if _, err := f.apply(t, pool, sale...); err != nil {
+					errs <- err
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Errorf("apply: %v", err)
+	}
+	sold := int64(workers * rounds * saleMilli)
+	for p := range products {
+		f.requireBalance(t, pool, p, nil, 1_000_000-sold)
+	}
+	f.requireBalance(t, pool, 0, lot, -sold)
+}
