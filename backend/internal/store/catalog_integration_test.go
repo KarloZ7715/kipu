@@ -332,8 +332,8 @@ func TestDeletingProductRemovesItsPresentations(t *testing.T) {
 	pool := appPool(t)
 
 	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-		_, owner := seedTwoTenants(ctx, t, tx)
-		setTenant(ctx, t, tx, owner.tenantID)
+		// Catalog only: a product with stock movements cannot be deleted.
+		owner := seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "delete-"+uuid.NewString()+"@example.com"))
 
 		n, err := store.New(tx).DeleteProduct(ctx, store.DeleteProductParams{TenantID: owner.tenantID, ID: owner.productID})
 		if err != nil || n != 1 {
