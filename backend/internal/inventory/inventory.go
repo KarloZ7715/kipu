@@ -112,6 +112,8 @@ func (m Movement) validate() error {
 		return fmt.Errorf("%w: unknown type %q", ErrInvalidMovement, m.Type)
 	case m.LocationID == uuid.Nil || m.ProductID == uuid.Nil:
 		return fmt.Errorf("%w: location and product are required", ErrInvalidMovement)
+	case m.BatchID != nil && *m.BatchID == uuid.Nil:
+		return fmt.Errorf("%w: batch_id must be nil or non-zero", ErrInvalidMovement)
 	case in && m.QtyMilli <= 0:
 		return fmt.Errorf("%w: %s quantity must be positive", ErrInvalidMovement, m.Type)
 	case !in && m.QtyMilli >= 0:
@@ -140,7 +142,7 @@ func (m Movement) validate() error {
 // The returned rows are in the same order as movements.
 func ApplyMovements(ctx context.Context, tx pgx.Tx, movements []Movement) ([]store.InventoryMovement, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
-	if !ok {
+	if !ok || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil {
 		return nil, ErrNoPrincipal
 	}
 	for i, m := range movements {
@@ -256,6 +258,9 @@ func applyToBalance(ctx context.Context, q *store.Queries, p auth.Principal, all
 	for _, i := range group {
 		m := movements[i]
 		next := qty + m.QtyMilli
+		if next > maxQtyMilli || next < -maxQtyMilli {
+			return fmt.Errorf("%w: resulting balance out of range", ErrInvalidMovement)
+		}
 		if m.QtyMilli < 0 && next < 0 && !allowNegative {
 			return &InsufficientStockError{
 				LocationID:     m.LocationID,

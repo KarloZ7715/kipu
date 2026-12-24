@@ -12,9 +12,12 @@ import (
 )
 
 func TestApplyMovementsRequiresPrincipal(t *testing.T) {
-	_, err := ApplyMovements(t.Context(), nil, []Movement{validMovement()})
-	if !errors.Is(err, ErrNoPrincipal) {
-		t.Fatalf("err = %v, want ErrNoPrincipal", err)
+	if _, err := ApplyMovements(t.Context(), nil, []Movement{validMovement()}); !errors.Is(err, ErrNoPrincipal) {
+		t.Fatalf("missing principal: err = %v, want ErrNoPrincipal", err)
+	}
+	zeroCtx := auth.WithPrincipal(t.Context(), auth.Principal{})
+	if _, err := ApplyMovements(zeroCtx, nil, []Movement{validMovement()}); !errors.Is(err, ErrNoPrincipal) {
+		t.Fatalf("zero principal: err = %v, want ErrNoPrincipal", err)
 	}
 }
 
@@ -35,6 +38,7 @@ func TestApplyMovementsRejectsInvalidMovementsBeforeTouchingTheDatabase(t *testi
 		"unknown type":             func(m *Movement) { m.Type = "transfer" },
 		"missing location":         func(m *Movement) { m.LocationID = uuid.Nil },
 		"missing product":          func(m *Movement) { m.ProductID = uuid.Nil },
+		"zero batch pointer":       func(m *Movement) { z := uuid.Nil; m.BatchID = &z },
 		"outbound with positive":   func(m *Movement) { m.QtyMilli = 1500 },
 		"outbound with zero":       func(m *Movement) { m.QtyMilli = 0 },
 		"inbound with negative":    func(m *Movement) { m.Type = MovementPurchaseIn },
@@ -112,6 +116,7 @@ func TestNumericRoundTrip(t *testing.T) {
 		{"positive exponent", pgtype.Numeric{Int: big.NewInt(12), Exp: 2, Valid: true}, 3, 1_200_000},
 		{"extra zero decimals", pgtype.Numeric{Int: big.NewInt(-6_500_000), Exp: -6, Valid: true}, 3, -6500},
 		{"zero without Int", pgtype.Numeric{Valid: true}, 3, 0},
+		{"zero with huge exp", pgtype.Numeric{Int: big.NewInt(0), Exp: 100000, Valid: true}, 3, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -137,6 +142,7 @@ func TestNumericRejectsLossyOrInvalidValues(t *testing.T) {
 		"infinite":      {pgtype.Numeric{InfinityModifier: pgtype.Infinity, Valid: true}, errNotFinite},
 		"extra decimal": {pgtype.Numeric{Int: big.NewInt(65001), Exp: -4, Valid: true}, errPrecision},
 		"too large":     {pgtype.Numeric{Int: big.NewInt(1), Exp: 30, Valid: true}, errOutOfRange},
+		"huge exponent": {pgtype.Numeric{Int: big.NewInt(1), Exp: 100000, Valid: true}, errOutOfRange},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
