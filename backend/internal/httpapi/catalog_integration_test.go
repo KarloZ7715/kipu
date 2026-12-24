@@ -8,11 +8,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
 	"github.com/KarloZ7715/kipu/backend/internal/database"
@@ -20,9 +22,12 @@ import (
 )
 
 type catalogTestEnv struct {
-	t       *testing.T
-	ctx     context.Context
-	handler http.Handler
+	t        *testing.T
+	ctx      context.Context
+	tx       pgx.Tx
+	tenantA  uuid.UUID
+	ownerAID uuid.UUID
+	handler  http.Handler
 }
 
 func setupCatalogTest(t *testing.T) (*catalogTestEnv, map[string]*http.Cookie, *http.Cookie) {
@@ -55,21 +60,26 @@ func setupCatalogTest(t *testing.T) (*catalogTestEnv, map[string]*http.Cookie, *
 	roles := []string{auth.RoleOwner, auth.RoleAdmin, auth.RoleCashier, auth.RoleWarehouse}
 	tenantA := uuid.New()
 	emailsA := make(map[string]string, len(roles))
-	if err := seedTenantUsers(ctx, tx, tenantA, "900111222", "Tenant A SAS", hash, roles, emailsA); err != nil {
+	userIDsA := make(map[string]uuid.UUID, len(roles))
+	if err := seedTenantUsers(ctx, tx, tenantA, "900111222", "Tenant A SAS", hash, roles, emailsA, userIDsA); err != nil {
 		t.Fatalf("seed tenant A: %v", err)
 	}
 
 	tenantB := uuid.New()
 	emailsB := make(map[string]string, 1)
-	if err := seedTenantUsers(ctx, tx, tenantB, "900333444", "Tenant B SAS", hash, []string{auth.RoleOwner}, emailsB); err != nil {
+	userIDsB := make(map[string]uuid.UUID, 1)
+	if err := seedTenantUsers(ctx, tx, tenantB, "900333444", "Tenant B SAS", hash, []string{auth.RoleOwner}, emailsB, userIDsB); err != nil {
 		t.Fatalf("seed tenant B: %v", err)
 	}
 
 	sm := auth.NewSessionManager(scs.New().Store, true)
 	env := &catalogTestEnv{
-		t:       t,
-		ctx:     ctx,
-		handler: New(tx, sm),
+		t:        t,
+		ctx:      ctx,
+		tx:       tx,
+		tenantA:  tenantA,
+		ownerAID: userIDsA[auth.RoleOwner],
+		handler:  New(tx, sm),
 	}
 
 	cookiesA := make(map[string]*http.Cookie, len(roles))
@@ -81,7 +91,7 @@ func setupCatalogTest(t *testing.T) (*catalogTestEnv, map[string]*http.Cookie, *
 	return env, cookiesA, cookieB
 }
 
-func seedTenantUsers(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, nit, legalName, hash string, roles []string, emails map[string]string) error {
+func seedTenantUsers(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, nit, legalName, hash string, roles []string, emails map[string]string, userIDs map[string]uuid.UUID) error {
 	return database.WithTenant(ctx, tx, tenantID, func(sub pgx.Tx) error {
 		q := store.New(sub)
 		if _, err := q.CreateTenant(ctx, store.CreateTenantParams{
@@ -102,6 +112,7 @@ func seedTenantUsers(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, nit, le
 			if err != nil {
 				return err
 			}
+			userIDs[role] = u.ID
 			email := role + "-" + uuid.NewString() + "@example.com"
 			emails[role] = email
 			if err := q.CreateAuthIdentity(ctx, store.CreateAuthIdentityParams{
@@ -661,5 +672,304 @@ func TestCatalogSearchOrderingUpdatesFiltersAndFullRoleMatrix(t *testing.T) {
 				t.Errorf("role=%s %s %s = %d, want 403", role, call.method, call.path, rec.Code)
 			}
 		}
+	}
+}
+
+func TestCatalogBatchPresentationsAtomicCreateCountsSearchAndBaseUnitLock(t *testing.T) {
+	env, cookiesA, cookieB := setupCatalogTest(t)
+	owner := cookiesA[auth.RoleOwner]
+
+	// 1. Category product_count starts at 0 and counts active + inactive products.
+	cat := decodeJSON[CategoryBody](t, env.do(http.MethodPost, "/categories", owner, map[string]any{"name": "Droguería"}))
+	if cat.ProductCount != 0 {
+		t.Fatalf("new category product_count = %d, want 0", cat.ProductCount)
+	}
+	emptyCat := decodeJSON[CategoryBody](t, env.do(http.MethodPost, "/categories", owner, map[string]any{"name": "Vacía"}))
+
+	// 2. Atomic POST /products with initial presentations (defaults price_includes_tax=true when omitted).
+	rec := env.do(http.MethodPost, "/products", owner, map[string]any{
+		"category_id": cat.ID,
+		"name":        "Acetaminofén 500 mg",
+		"base_unit":   "unit",
+		"min_stock":   "10",
+		"presentations": []map[string]any{
+			{
+				"name":              "Tableta ×1",
+				"conversion_factor": "1",
+				"sale_price_cents":  20000,
+				"tax_type":          "excluido",
+				"tax_rate":          "0",
+			},
+			{
+				"name":               "Caja ×100",
+				"conversion_factor":  "100",
+				"barcode":            "770ATOMIC001",
+				"sale_price_cents":   1250000,
+				"price_includes_tax": false,
+				"tax_type":           "excluido",
+				"tax_rate":           "0",
+			},
+		},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("atomic POST /products = %d: %s", rec.Code, rec.Body.String())
+	}
+	acet := decodeJSON[ProductDetailBody](t, rec)
+	if len(acet.Presentations) != 2 {
+		t.Fatalf("atomic presentations len = %d, want 2", len(acet.Presentations))
+	}
+	// Ordered by conversion_factor DESC: Caja x100 first, Tableta x1 second.
+	if acet.Presentations[0].Name != "Caja ×100" || acet.Presentations[0].PriceIncludesTax {
+		t.Errorf("first presentation = %+v, want Caja ×100 price_includes_tax=false", acet.Presentations[0])
+	}
+	if acet.Presentations[1].Name != "Tableta ×1" || !acet.Presentations[1].PriceIncludesTax {
+		t.Errorf("second presentation = %+v, want Tableta ×1 price_includes_tax=true", acet.Presentations[1])
+	}
+
+	// Deactivate Tableta x1 to verify GET /products still returns inactive presentations.
+	rec = env.do(http.MethodPut, "/presentations/"+acet.Presentations[1].ID.String(), owner, map[string]any{
+		"name":               "Tableta ×1",
+		"conversion_factor":  "1",
+		"barcode":            nil,
+		"sale_price_cents":   20000,
+		"price_includes_tax": true,
+		"tax_type":           "excluido",
+		"tax_rate":           "0",
+		"is_active":          false,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("deactivate presentation = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Product without presentations returns empty slice [] (never null), and is inactive to test category product_count.
+	noPres := decodeJSON[ProductDetailBody](t, env.do(http.MethodPost, "/products", owner, map[string]any{
+		"category_id": cat.ID,
+		"name":        "Arroz Diana Premium",
+		"base_unit":   "kg",
+	}))
+	if noPres.Presentations == nil || len(noPres.Presentations) != 0 {
+		t.Fatalf("product without presentations = %#v, want empty non-nil slice", noPres.Presentations)
+	}
+	rec = env.do(http.MethodPut, "/products/"+noPres.ID.String(), owner, map[string]any{
+		"category_id":          cat.ID,
+		"name":                 "Arroz Diana Premium",
+		"base_unit":            "unit", // allowed because no presentations or stock exist!
+		"min_stock":            "0",
+		"allow_negative_stock": nil,
+		"is_active":            false,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT base_unit on product without dependencies = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Tenant B creates a product to make sure Tenant A counts and batch lists stay isolated.
+	catB := decodeJSON[CategoryBody](t, env.do(http.MethodPost, "/categories", cookieB, map[string]any{"name": "Droguería"}))
+	if rec = env.do(http.MethodPost, "/products", cookieB, map[string]any{
+		"category_id": catB.ID,
+		"name":        "Acetaminofén Tenant B",
+		"base_unit":   "unit",
+		"presentations": []map[string]any{
+			{"name": "Caja", "conversion_factor": "1", "barcode": "770ATOMIC001", "sale_price_cents": 100, "tax_type": "excluido", "tax_rate": "0"},
+		},
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("tenant B create = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify category product_count on GET list, GET one, and PUT rename (counts both active + inactive).
+	catsList := decodeJSON[struct {
+		Items []CategoryBody `json:"items"`
+	}](t, env.do(http.MethodGet, "/categories", owner, nil))
+	counts := map[uuid.UUID]int64{}
+	for _, c := range catsList.Items {
+		counts[c.ID] = c.ProductCount
+	}
+	if counts[cat.ID] != 2 || counts[emptyCat.ID] != 0 {
+		t.Fatalf("category counts = %+v, want {cat:2, emptyCat:0}", counts)
+	}
+	gotCat := decodeJSON[CategoryBody](t, env.do(http.MethodGet, "/categories/"+cat.ID.String(), owner, nil))
+	if gotCat.ProductCount != 2 {
+		t.Errorf("GET /categories/{id} product_count = %d, want 2", gotCat.ProductCount)
+	}
+	renamedCat := decodeJSON[CategoryBody](t, env.do(http.MethodPut, "/categories/"+cat.ID.String(), owner, map[string]any{"name": "Salud y Droguería"}))
+	if renamedCat.ProductCount != 2 {
+		t.Errorf("PUT /categories/{id} product_count = %d, want 2", renamedCat.ProductCount)
+	}
+
+	// 3. Atomic rollback tests: validation failure, in-payload duplicates, and DB 409 barcode conflict leave zero orphan rows.
+	expectErrorLocation := func(rec *httptest.ResponseRecorder, wantCode int, wantLoc string) {
+		t.Helper()
+		if rec.Code != wantCode {
+			t.Fatalf("status = %d, want %d: %s", rec.Code, wantCode, rec.Body.String())
+		}
+		var errBody struct {
+			Errors []struct {
+				Location string `json:"location"`
+			} `json:"errors"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
+			t.Fatalf("decode error body: %v", err)
+		}
+		if len(errBody.Errors) == 0 || errBody.Errors[0].Location != wantLoc {
+			t.Errorf("error locations = %+v, want %q", errBody.Errors, wantLoc)
+		}
+	}
+
+	// Invalid tax_rate on presentation[1] -> 422 at body.presentations[1].tax_rate.
+	rec = env.do(http.MethodPost, "/products", owner, map[string]any{
+		"name":      "Orphan Invalid Tax",
+		"base_unit": "unit",
+		"presentations": []map[string]any{
+			{"name": "P0", "conversion_factor": "1", "sale_price_cents": 100, "tax_type": "excluido", "tax_rate": "0"},
+			{"name": "P1", "conversion_factor": "2", "sale_price_cents": 200, "tax_type": "iva_19", "tax_rate": "5"},
+		},
+	})
+	expectErrorLocation(rec, http.StatusUnprocessableEntity, "body.presentations[1].tax_rate")
+
+	// Duplicate barcode inside payload -> 422 at body.presentations[1].barcode.
+	rec = env.do(http.MethodPost, "/products", owner, map[string]any{
+		"name":      "Orphan Dup Barcode Payload",
+		"base_unit": "unit",
+		"presentations": []map[string]any{
+			{"name": "P0", "conversion_factor": "1", "barcode": "770DUPINTRA", "sale_price_cents": 100, "tax_type": "excluido", "tax_rate": "0"},
+			{"name": "P1", "conversion_factor": "2", "barcode": " 770DUPINTRA ", "sale_price_cents": 200, "tax_type": "excluido", "tax_rate": "0"},
+		},
+	})
+	expectErrorLocation(rec, http.StatusUnprocessableEntity, "body.presentations[1].barcode")
+
+	// Duplicate presentation name inside payload -> 422 at body.presentations[1].name.
+	rec = env.do(http.MethodPost, "/products", owner, map[string]any{
+		"name":      "Orphan Dup Name Payload",
+		"base_unit": "unit",
+		"presentations": []map[string]any{
+			{"name": "Caja", "conversion_factor": "1", "sale_price_cents": 100, "tax_type": "excluido", "tax_rate": "0"},
+			{"name": " Caja ", "conversion_factor": "2", "sale_price_cents": 200, "tax_type": "excluido", "tax_rate": "0"},
+		},
+	})
+	expectErrorLocation(rec, http.StatusUnprocessableEntity, "body.presentations[1].name")
+
+	// DB 409 conflict on existing barcode -> 409 at body.presentations[0].barcode and no orphan product created.
+	rec = env.do(http.MethodPost, "/products", owner, map[string]any{
+		"name":      "Orphan DB Conflict",
+		"base_unit": "unit",
+		"presentations": []map[string]any{
+			{"name": "Caja", "conversion_factor": "1", "barcode": "770ATOMIC001", "sale_price_cents": 100, "tax_type": "excluido", "tax_rate": "0"},
+		},
+	})
+	expectErrorLocation(rec, http.StatusConflict, "body.presentations[0].barcode")
+
+	// 4. GET /products batch returns embedded presentations (ordered, including inactive, [] when empty) and zero orphans.
+	listResp := decodeJSON[struct {
+		Items []ProductDetailBody `json:"items"`
+		Total int64               `json:"total"`
+	}](t, env.do(http.MethodGet, "/products", owner, nil))
+	if listResp.Total != 2 || len(listResp.Items) != 2 {
+		t.Fatalf("GET /products total=%d len=%d, want 2 (no orphans)", listResp.Total, len(listResp.Items))
+	}
+	if listResp.Items[0].ID != acet.ID || len(listResp.Items[0].Presentations) != 2 || listResp.Items[0].Presentations[1].IsActive {
+		t.Errorf("batch presentations for Acetaminofén = %+v, want 2 with second inactive", listResp.Items[0].Presentations)
+	}
+	if listResp.Items[1].ID != noPres.ID || listResp.Items[1].Presentations == nil || len(listResp.Items[1].Presentations) != 0 {
+		t.Errorf("batch presentations for Arroz = %#v, want non-nil empty slice", listResp.Items[1].Presentations)
+	}
+
+	// 5. Forgiving search: accent-insensitive (incl. NFD combining mark) + any word order + cross-field POS search.
+	for _, query := range []string{"acetaminofen", "ACETAMINOFÉN", "Acetaminofe\u0301n", "500 acetaminofen"} {
+		res := decodeJSON[struct {
+			Items []ProductDetailBody `json:"items"`
+			Total int64               `json:"total"`
+		}](t, env.do(http.MethodGet, "/products?q="+url.QueryEscape(query), owner, nil))
+		if res.Total != 1 || len(res.Items) != 1 || res.Items[0].ID != acet.ID {
+			t.Errorf("GET /products?q=%q = total:%d len:%d, want [Acetaminofén]", query, res.Total, len(res.Items))
+		}
+	}
+	resOrder := decodeJSON[struct {
+		Items []ProductDetailBody `json:"items"`
+		Total int64               `json:"total"`
+	}](t, env.do(http.MethodGet, "/products?q="+url.QueryEscape("diana arroz"), owner, nil))
+	if resOrder.Total != 1 || len(resOrder.Items) != 1 || resOrder.Items[0].ID != noPres.ID {
+		t.Errorf("word-order GET /products?q='diana arroz' = %+v, want [Arroz Diana Premium]", resOrder)
+	}
+
+	// POS /catalog/search spans product name + presentation name without accents.
+	posSearch := decodeJSON[struct {
+		Items []LookupResultBody `json:"items"`
+		Total int                `json:"total"`
+	}](t, env.do(http.MethodGet, "/catalog/search?q="+url.QueryEscape("caja acetaminofen"), owner, nil))
+	if posSearch.Total != 1 || posSearch.Items[0].PresentationID != acet.Presentations[0].ID {
+		t.Errorf("POS search 'caja acetaminofen' = %+v, want [Caja ×100]", posSearch)
+	}
+
+	// Literal LIKE wildcard check (% must not match arbitrary names).
+	wildRes := decodeJSON[struct {
+		Total int64 `json:"total"`
+	}](t, env.do(http.MethodGet, "/products?q="+url.QueryEscape("%"), owner, nil))
+	if wildRes.Total != 0 {
+		t.Errorf("GET /products?q=%% matched %d rows, want 0", wildRes.Total)
+	}
+
+	// 6. base_unit protection: locked while presentations exist, allowed when unchanged, 404 across tenants, locked by inventory movements.
+	rec = env.do(http.MethodPut, "/products/"+acet.ID.String(), owner, map[string]any{
+		"category_id": cat.ID, "name": "Acetaminofén 500 mg", "base_unit": "kg",
+		"min_stock": "10", "allow_negative_stock": nil, "is_active": true,
+	})
+	expectErrorLocation(rec, http.StatusConflict, "body.base_unit")
+
+	// Same base_unit stays allowed even with presentations.
+	if rec = env.do(http.MethodPut, "/products/"+acet.ID.String(), owner, map[string]any{
+		"category_id": cat.ID, "name": "Acetaminofén 500 mg Forte", "base_unit": "unit",
+		"min_stock": "10", "allow_negative_stock": nil, "is_active": true,
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT keeping same base_unit = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Cross-tenant PUT changing base_unit returns 404 (not 409).
+	if rec = env.do(http.MethodPut, "/products/"+acet.ID.String(), cookieB, map[string]any{
+		"category_id": nil, "name": "Hijack", "base_unit": "kg",
+		"min_stock": "0", "allow_negative_stock": nil, "is_active": true,
+	}); rec.Code != http.StatusNotFound {
+		t.Errorf("cross-tenant PUT base_unit = %d, want 404", rec.Code)
+	}
+
+	// Inventory movement locks base_unit even when the product has zero presentations.
+	err := database.WithTenant(env.ctx, env.tx, env.tenantA, func(sub pgx.Tx) error {
+		q := store.New(sub)
+		loc, err := q.CreateLocation(env.ctx, store.CreateLocationParams{
+			TenantID: env.tenantA,
+			Name:     "Bodega Test",
+		})
+		if err != nil {
+			return err
+		}
+		var qty, cost pgtype.Numeric
+		if err := qty.Scan("5.000"); err != nil {
+			return err
+		}
+		if err := cost.Scan("1000.000000"); err != nil {
+			return err
+		}
+		_, err = q.CreateMovement(env.ctx, store.CreateMovementParams{
+			TenantID:      env.tenantA,
+			LocationID:    loc.ID,
+			ProductID:     noPres.ID,
+			MovementType:  "initial_stock",
+			QuantityDelta: qty,
+			UnitCost:      cost,
+			CreatedBy:     env.ownerAID,
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed inventory movement: %v", err)
+	}
+	rec = env.do(http.MethodPut, "/products/"+noPres.ID.String(), owner, map[string]any{
+		"category_id": cat.ID, "name": "Arroz Diana Premium", "base_unit": "kg",
+		"min_stock": "0", "allow_negative_stock": nil, "is_active": false,
+	})
+	expectErrorLocation(rec, http.StatusConflict, "body.base_unit")
+
+	// Confirm raw JSON for product without presentations serializes "presentations":[] (not null).
+	rawList := env.do(http.MethodGet, "/products?q=diana", owner, nil)
+	if !strings.Contains(rawList.Body.String(), `"presentations":[]`) {
+		t.Errorf("expected non-null empty presentations array in JSON, got: %s", rawList.Body.String())
 	}
 }

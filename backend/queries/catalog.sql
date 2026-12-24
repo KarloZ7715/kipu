@@ -8,19 +8,33 @@ VALUES ($1, $2)
 RETURNING *;
 
 -- name: GetCategory :one
-SELECT * FROM categories
-WHERE tenant_id = $1 AND id = $2;
+SELECT c.tenant_id, c.id, c.name, c.created_at, c.updated_at,
+       COUNT(p.id)::bigint AS product_count
+FROM categories AS c
+LEFT JOIN products AS p
+       ON p.tenant_id = c.tenant_id AND p.category_id = c.id
+WHERE c.tenant_id = $1 AND c.id = $2
+GROUP BY c.tenant_id, c.id, c.name, c.created_at, c.updated_at;
 
 -- name: ListCategories :many
-SELECT * FROM categories
-WHERE tenant_id = $1
-ORDER BY name, id;
+SELECT c.tenant_id, c.id, c.name, c.created_at, c.updated_at,
+       COUNT(p.id)::bigint AS product_count
+FROM categories AS c
+LEFT JOIN products AS p
+       ON p.tenant_id = c.tenant_id AND p.category_id = c.id
+WHERE c.tenant_id = $1
+GROUP BY c.tenant_id, c.id, c.name, c.created_at, c.updated_at
+ORDER BY c.name, c.id;
 
 -- name: UpdateCategory :one
 UPDATE categories
 SET name = sqlc.arg(name)
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
 RETURNING *;
+
+-- name: CountProductsByCategory :one
+SELECT COUNT(*)::bigint FROM products
+WHERE tenant_id = $1 AND category_id = $2;
 
 -- name: DeleteCategory :execrows
 DELETE FROM categories
@@ -37,6 +51,27 @@ RETURNING *;
 SELECT * FROM products
 WHERE tenant_id = $1 AND id = $2;
 
+-- name: GetProductBaseUnitForUpdate :one
+SELECT base_unit FROM products
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE;
+
+-- name: ProductHasBaseUnitDependencies :one
+SELECT (
+    EXISTS (
+        SELECT 1 FROM product_presentations AS pp
+        WHERE pp.tenant_id = sqlc.arg(tenant_id) AND pp.product_id = sqlc.arg(product_id)
+    )
+    OR EXISTS (
+        SELECT 1 FROM inventory_movements AS im
+        WHERE im.tenant_id = sqlc.arg(tenant_id) AND im.product_id = sqlc.arg(product_id)
+    )
+    OR EXISTS (
+        SELECT 1 FROM stock_balances AS sb
+        WHERE sb.tenant_id = sqlc.arg(tenant_id) AND sb.product_id = sqlc.arg(product_id)
+    )
+)::boolean AS has_dependencies;
+
 -- name: ListProducts :many
 SELECT * FROM products
 WHERE tenant_id = $1
@@ -48,8 +83,12 @@ WHERE p.tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.narg(category_id)::uuid IS NULL OR p.category_id = sqlc.narg(category_id)::uuid)
   AND (sqlc.narg(is_active)::boolean IS NULL OR p.is_active = sqlc.narg(is_active)::boolean)
   AND (
-      sqlc.narg(q_like)::text IS NULL
-      OR p.name ILIKE sqlc.narg(q_like)::text ESCAPE '\'
+      cardinality(sqlc.arg(q_patterns)::text[]) = 0
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest(sqlc.arg(q_patterns)::text[]) AS tok(pat)
+          WHERE public.f_unaccent(p.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+      )
       OR EXISTS (
           SELECT 1 FROM product_presentations AS pp
           WHERE pp.tenant_id = p.tenant_id
@@ -66,8 +105,12 @@ WHERE p.tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.narg(category_id)::uuid IS NULL OR p.category_id = sqlc.narg(category_id)::uuid)
   AND (sqlc.narg(is_active)::boolean IS NULL OR p.is_active = sqlc.narg(is_active)::boolean)
   AND (
-      sqlc.narg(q_like)::text IS NULL
-      OR p.name ILIKE sqlc.narg(q_like)::text ESCAPE '\'
+      cardinality(sqlc.arg(q_patterns)::text[]) = 0
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest(sqlc.arg(q_patterns)::text[]) AS tok(pat)
+          WHERE public.f_unaccent(p.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+      )
       OR EXISTS (
           SELECT 1 FROM product_presentations AS pp
           WHERE pp.tenant_id = p.tenant_id
@@ -109,6 +152,12 @@ WHERE tenant_id = $1 AND id = $2;
 SELECT * FROM product_presentations
 WHERE tenant_id = $1 AND product_id = $2
 ORDER BY conversion_factor DESC, name, id;
+
+-- name: ListPresentationsByProductIDs :many
+SELECT * FROM product_presentations
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND product_id = ANY(sqlc.arg(product_ids)::uuid[])
+ORDER BY product_id, conversion_factor DESC, name, id;
 
 -- name: UpdatePresentation :one
 UPDATE product_presentations
@@ -170,8 +219,11 @@ WHERE pp.tenant_id = sqlc.arg(tenant_id)
   AND pp.is_active = true
   AND (
       pp.barcode = sqlc.arg(q_exact)::text
-      OR p.name ILIKE sqlc.arg(q_like)::text ESCAPE '\'
-      OR pp.name ILIKE sqlc.arg(q_like)::text ESCAPE '\'
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest(sqlc.arg(q_patterns)::text[]) AS tok(pat)
+          WHERE public.f_unaccent(p.name || ' ' || pp.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+      )
   )
 ORDER BY COALESCE(pp.barcode = sqlc.arg(q_exact)::text, false) DESC, p.name, pp.conversion_factor DESC, pp.name, pp.id
 LIMIT sqlc.arg(page_limit);

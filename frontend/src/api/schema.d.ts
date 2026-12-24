@@ -256,7 +256,10 @@ export interface paths {
         /** List and search products */
         get: operations["list-products"];
         put?: never;
-        /** Create a product */
+        /**
+         * Create a product
+         * @description Creates a product and any optional initial presentations atomically in one transaction.
+         */
         post: operations["create-product"];
         delete?: never;
         options?: never;
@@ -325,6 +328,11 @@ export interface components {
             /** @description Category name. */
             name: string;
             /**
+             * Format: int64
+             * @description Number of products assigned to this category.
+             */
+            product_count: number;
+            /**
              * Format: date-time
              * @description Last update timestamp.
              */
@@ -365,37 +373,6 @@ export interface components {
             /** @description Category name. */
             name: string;
         };
-        CreatePresentationInputBody: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             * @example https://example.com/schemas/CreatePresentationInputBody.json
-             */
-            readonly $schema?: string;
-            /** @description Optional barcode unique within the tenant. */
-            barcode?: string;
-            /** @description Base units per presentation (must be > 0). */
-            conversion_factor: string;
-            /** @description Presentation name. */
-            name: string;
-            /**
-             * @description Whether sale_price_cents already includes tax (defaults to true).
-             * @default true
-             */
-            price_includes_tax: boolean;
-            /**
-             * Format: int64
-             * @description Unit sale price in cents.
-             */
-            sale_price_cents: number;
-            /** @description Tax rate percentage matching tax_type. */
-            tax_rate: string;
-            /**
-             * @description Colombian tax classification.
-             * @enum {string}
-             */
-            tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
-        };
         CreateProductInputBody: {
             /**
              * Format: uri
@@ -419,6 +396,8 @@ export interface components {
             min_stock: string;
             /** @description Product name. */
             name: string;
+            /** @description Optional initial presentations created atomically with the product. */
+            presentations?: components["schemas"]["PresentationCreateFields"][] | null;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -612,6 +591,37 @@ export interface components {
              */
             updated_at: string;
         };
+        PresentationCreateFields: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PresentationCreateFields.json
+             */
+            readonly $schema?: string;
+            /** @description Optional barcode unique within the tenant. */
+            barcode?: string;
+            /** @description Base units per presentation (must be > 0). */
+            conversion_factor: string;
+            /** @description Presentation name. */
+            name: string;
+            /**
+             * @description Whether sale_price_cents already includes tax (defaults to true).
+             * @default true
+             */
+            price_includes_tax: boolean;
+            /**
+             * Format: int64
+             * @description Unit sale price in cents.
+             */
+            sale_price_cents: number;
+            /** @description Tax rate percentage matching tax_type. */
+            tax_rate: string;
+            /**
+             * @description Colombian tax classification.
+             * @enum {string}
+             */
+            tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
+        };
         PresentationListOutputBody: {
             /**
              * Format: uri
@@ -725,8 +735,8 @@ export interface components {
              * @example https://example.com/schemas/ProductListOutputBody.json
              */
             readonly $schema?: string;
-            /** @description Products matching the filter. */
-            items: components["schemas"]["ProductBody"][];
+            /** @description Products matching the filter, each with its presentations. */
+            items: components["schemas"]["ProductDetailBody"][];
             /**
              * Format: int64
              * @description Total number of matching products.
@@ -1479,7 +1489,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductBody"];
+                    "application/json": components["schemas"]["ProductDetailBody"];
                 };
             };
             /** @description Error */
@@ -1635,7 +1645,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreatePresentationInputBody"];
+                "application/json": components["schemas"]["PresentationCreateFields"];
             };
         };
         responses: {
