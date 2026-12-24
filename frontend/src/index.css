@@ -1,130 +1,660 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/caveat";
+@import "@fontsource-variable/jetbrains-mono";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
-    --color-sidebar-ring: var(--sidebar-ring);
-    --color-sidebar-border: var(--sidebar-border);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-    --color-sidebar-primary: var(--sidebar-primary);
-    --color-sidebar-foreground: var(--sidebar-foreground);
-    --color-sidebar: var(--sidebar);
-    --color-chart-5: var(--chart-5);
-    --color-chart-4: var(--chart-4);
-    --color-chart-3: var(--chart-3);
-    --color-chart-2: var(--chart-2);
-    --color-chart-1: var(--chart-1);
-    --color-ring: var(--ring);
-    --color-input: var(--input);
-    --color-border: var(--border);
-    --color-destructive: var(--destructive);
-    --color-accent-foreground: var(--accent-foreground);
-    --color-accent: var(--accent);
-    --color-muted-foreground: var(--muted-foreground);
-    --color-muted: var(--muted);
-    --color-secondary-foreground: var(--secondary-foreground);
-    --color-secondary: var(--secondary);
-    --color-primary-foreground: var(--primary-foreground);
-    --color-primary: var(--primary);
-    --color-popover-foreground: var(--popover-foreground);
-    --color-popover: var(--popover);
-    --color-card-foreground: var(--card-foreground);
-    --color-card: var(--card);
-    --color-foreground: var(--foreground);
-    --color-background: var(--background);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
+  --font-heading: var(--font-sans);
+  --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-hand: 'Caveat Variable', 'Caveat', cursive;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --color-monte: var(--monte);
+  --color-monte-tint: var(--monte-tint);
+  --color-anil: var(--anil);
+  --color-anil-tint: var(--anil-tint);
+  --color-maiz: var(--maiz);
+  --color-maiz-ink: var(--maiz-ink);
+  --color-paper-note: var(--paper-note);
+  --color-destructive-tint: var(--destructive-tint);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
 }
 
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+  /* Monte y Maiz color system (WCAG AA) */
+  --monte: #1F5C43;
+  --monte-tint: #E6EFE9;
+  --anil: #2F4A7A;
+  --anil-tint: #EBF0F8;
+  --maiz: #F2B632;
+  --maiz-ink: #7A4B00;
+  --paper-note: #FFF8E1;
+  --destructive-tint: #FDECEA;
+
+  --background: #F8F5EF;
+  --foreground: #1C1B18;
+  --foreground-secondary: #4B4740;
+  --card: #FFFFFF;
+  --card-foreground: #1C1B18;
+  --popover: #FFFFFF;
+  --popover-foreground: #1C1B18;
+  --primary: #1F5C43;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EFECE5;
+  --secondary-foreground: #1C1B18;
+  --muted: #EFECE5;
+  --muted-foreground: #6B665D;
+  --accent: #E6EFE9;
+  --accent-foreground: #1F5C43;
+  --destructive: #B42318;
+  --destructive-foreground: #FFFFFF;
+  --border: #DCD6CA;
+  --border-strong: #8A8377;
+  --input: #DCD6CA;
+  --ring: #1F5C43;
+  --radius: 0.5rem;
+
+  --sidebar: #FBF9F5;
+  --sidebar-foreground: #4B4740;
+  --sidebar-primary: #1F5C43;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #E6EFE9;
+  --sidebar-accent-foreground: #1F5C43;
+  --sidebar-border: #DCD6CA;
+  --sidebar-ring: #1F5C43;
+
+  --ease-stroke: cubic-bezier(.22, 1, .36, 1);
+  --ease-tie: cubic-bezier(.45, 0, .2, 1);
+  --ease-knot: cubic-bezier(.34, 1.56, .64, 1);
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+  --monte: #4DA87F;
+  --monte-tint: #1B3328;
+  --anil: #7CA2E0;
+  --anil-tint: #1B273C;
+  --maiz: #F2B632;
+  --maiz-ink: #F7D174;
+  --paper-note: #2B261C;
+  --destructive-tint: #3A1B1A;
+
+  --background: #171613;
+  --foreground: #F8F5EF;
+  --foreground-secondary: #CFC9BE;
+  --card: #211F1B;
+  --card-foreground: #F8F5EF;
+  --popover: #262420;
+  --popover-foreground: #F8F5EF;
+  --primary: #4DA87F;
+  --primary-foreground: #121F19;
+  --secondary: #2B2823;
+  --secondary-foreground: #F8F5EF;
+  --muted: #2B2823;
+  --muted-foreground: #A69F93;
+  --accent: #1B3328;
+  --accent-foreground: #E6EFE9;
+  --destructive: #F07167;
+  --destructive-foreground: #1C1B18;
+  --border: #36322C;
+  --border-strong: #6B665D;
+  --input: #36322C;
+  --ring: #4DA87F;
+
+  --sidebar: #1B1916;
+  --sidebar-foreground: #CFC9BE;
+  --sidebar-primary: #4DA87F;
+  --sidebar-primary-foreground: #121F19;
+  --sidebar-accent: #1B3328;
+  --sidebar-accent-foreground: #E6EFE9;
+  --sidebar-border: #36322C;
+  --sidebar-ring: #4DA87F;
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    }
+  }
+  html {
+    @apply font-sans antialiased;
+  }
   body {
     @apply bg-background text-foreground;
-    }
-  html {
-    @apply font-sans;
-    }
+  }
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+}
+
+/* ==========================================================================
+   Pita y Nudo — Pure CSS + SVG pathLength="1" micro-animations
+   ========================================================================== */
+
+/* Every .stroke path needs pathLength="1" (never vector-effect: non-scaling-stroke) */
+.stroke {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 2;
+  animation: kipu-draw var(--dur, 240ms) var(--ease-stroke) var(--delay, 0ms) both;
+}
+
+@keyframes kipu-draw {
+  from {
+    stroke-dashoffset: 1.1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.knot {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* 1. Product table row: loose cord on hover -> tied cord with Maiz knot on selected */
+.k-row {
+  position: relative;
+  z-index: 0;
+  transition: background-color 120ms ease-out;
+}
+.k-row > td {
+  background: transparent;
+}
+.row-rope {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.rope-loose,
+.rope-tied {
+  stroke-dasharray: 1 2;
+}
+.rope-loose {
+  stroke-dashoffset: 1.1;
+  transition: stroke-dashoffset 140ms cubic-bezier(.4, 0, 1, 1), opacity 120ms ease-out;
+}
+.rope-fill {
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+.rope-tied {
+  opacity: 0;
+  stroke-dashoffset: .53; /* Bottom edge is already drawn */
+  transition: opacity 140ms ease-out, stroke-dashoffset 0s 140ms;
+}
+.k-row .knot {
+  opacity: 0;
+  transform: rotate(-35deg) scale(.4);
+  transition: opacity 100ms ease-out, transform 140ms ease-out;
+}
+
+@media (hover: hover) {
+  .k-row:hover {
+    background: var(--background);
+  }
+  .k-row:hover .rope-loose {
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 320ms var(--ease-stroke) 40ms, opacity 120ms ease-out;
+  }
+}
+.k-row:focus-visible .rope-loose {
+  stroke-dashoffset: 0;
+}
+
+.k-row[data-selected] {
+  background: transparent;
+}
+.k-row[data-selected] .rope-loose {
+  opacity: 0;
+}
+.k-row[data-selected] .rope-fill {
+  opacity: 1;
+}
+.k-row[data-selected] .rope-tied {
+  opacity: 1;
+  stroke-dashoffset: 0;
+  transition: opacity 60ms linear, stroke-dashoffset 300ms var(--ease-tie);
+}
+.k-row[data-selected] .knot {
+  opacity: 1;
+  transform: none;
+  transition: opacity 80ms linear 240ms, transform 180ms var(--ease-knot) 240ms;
+}
+
+/* 2. Sidebar: hover lays the cord, activation wraps it and ties the knot */
+.nav-item {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 9px 20px 9px 14px;
+  color: var(--sidebar-foreground);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  transition: color 160ms ease-out;
+}
+.nav-cord {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: -1;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* Rest state; these transitions also play the release */
+.nav-cord-fill {
+  fill: var(--card);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.nav-cord-line {
+  stroke: var(--monte);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 1.1;
+  transform: translateY(1.5px);
+  transition:
+    stroke-dashoffset 160ms cubic-bezier(.4, 0, 1, 1),
+    transform 160ms ease-out;
+}
+.nav-item .knot {
+  stroke: var(--monte);
+  opacity: 0;
+  transform: rotate(-35deg) scale(.5);
+  transition: opacity 100ms ease-out, transform 140ms ease-out;
+}
+
+/* Hover / keyboard focus: loose cord */
+@media (hover: hover) {
+  .nav-item:hover {
+    color: var(--foreground);
+  }
+  .nav-item:hover .nav-cord-line {
+    stroke-dashoffset: .54;
+    transition: stroke-dashoffset 220ms var(--ease-stroke) 40ms;
+  }
+}
+.nav-item:focus-visible .nav-cord-line {
+  stroke-dashoffset: .54;
+  transition: stroke-dashoffset 220ms var(--ease-stroke);
+}
+
+/* Press: small tug */
+.nav-item:active .nav-cord-line {
+  stroke-dashoffset: .44;
+  transition: stroke-dashoffset 80ms ease-out;
+}
+
+/* Active: same specificity as the states above, so keep it after them */
+.nav-item[aria-current="page"] {
+  color: var(--monte);
+  font-weight: 700;
+}
+.nav-item[aria-current="page"] .nav-cord-fill {
+  opacity: 1;
+  transition: opacity 160ms ease-out 80ms;
+}
+.nav-item[aria-current="page"] .nav-cord-line {
+  stroke-dashoffset: 0;
+  transform: none;
+  transition:
+    stroke-dashoffset 240ms var(--ease-tie),
+    transform 200ms var(--ease-knot) 160ms;
+}
+.nav-item[aria-current="page"] .knot {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 80ms linear 160ms,
+    transform 200ms var(--ease-knot) 160ms;
+}
+
+.top-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 2px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--foreground-secondary);
+  transition: color 140ms ease-out;
+}
+.top-link:hover {
+  color: var(--foreground);
+}
+.top-link[aria-current="page"] {
+  color: var(--foreground);
+  font-weight: 700;
+}
+.top-link svg {
+  position: absolute;
+  inset: auto 0 -8px;
+  width: 100%;
+  height: 8px;
+  pointer-events: none;
+}
+.top-link path {
+  fill: none;
+  stroke: var(--maiz);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 1.1;
+  transition: stroke-dashoffset 120ms cubic-bezier(.4, 0, 1, 1);
+}
+.top-link[aria-current="page"] path {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 280ms var(--ease-stroke) 60ms;
+}
+
+/* 3. Dog-eared HelpNote Popover (?) */
+.note {
+  position: relative;
+  width: 290px;
+  height: 92px;
+  outline: none;
+  transform-origin: 194px 100%;
+  transition: opacity 140ms ease-out, transform 180ms var(--ease-stroke);
+}
+.note > svg {
+  position: absolute;
+  inset: 0;
+}
+.note-title {
+  position: absolute;
+  left: 14px;
+  top: 6px;
+  font-family: var(--font-hand);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 22px;
+  color: #7A4B00;
+}
+.note-text {
+  position: absolute;
+  left: 14px;
+  top: 34px;
+  width: 262px;
+  font-size: 12px;
+  line-height: 16px;
+  color: #1C1B18;
+}
+.note[data-starting-style] {
+  opacity: 0;
+  transform: translateY(5px) rotate(-.8deg);
+}
+.note[data-ending-style] {
+  opacity: 0;
+  transition-duration: 100ms;
+}
+.note[data-side="bottom"] {
+  transform-origin: 194px 0;
+}
+.note[data-side="bottom"] :is(.note-paper, .note-title, .note-text) {
+  transform: translateY(18px);
+}
+.note[data-side="bottom"] .note-arrow {
+  transform-origin: center;
+  transform: scaleY(-1);
+}
+
+/* 4. Hybrid Dark/Light Toast with 8s countdown */
+.toasts {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  z-index: 60;
+  display: grid;
+  gap: 10px;
+  transform: translateX(-50%);
+}
+.toast {
+  --bg: #1C1B18;
+  --fg: #FFFFFF;
+  --muted-fg: #B8B1A4;
+  --accent-fg: var(--maiz);
+  position: relative;
+  width: min(420px, calc(100vw - 32px));
+  color: var(--fg);
+  background: var(--bg);
+  border: 1.5px solid #1C1B18;
+  border-radius: 14px 10px 16px 9px / 10px 15px 9px 16px;
+  box-shadow: 2.5px 3px 0 rgb(28 27 24 / .16);
+  transition: opacity 180ms ease-out, transform 220ms var(--ease-stroke);
+}
+.dark .toast {
+  --bg: #F8F5EF;
+  --fg: #1C1B18;
+  --muted-fg: #6B665D;
+  --accent-fg: #1F5C43;
+}
+.toast[data-variant="error"] {
+  --bg: #B42318;
+  --fg: #FFFFFF;
+  --muted-fg: #FDECEA;
+  --accent-fg: #FFF8E1;
+  border-color: #7A150E;
+}
+.toast[data-starting-style] {
+  opacity: 0;
+  transform: translateY(12px);
+}
+.toast[data-ending-style] {
+  opacity: 0;
+  transform: translateY(8px);
+  transition-duration: 140ms;
+}
+
+.toast-content {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px 13px;
+}
+.toast-check {
+  width: 24px;
+  height: 24px;
+  stroke: var(--accent-fg);
+  stroke-width: 2.5;
+}
+.toast-title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.toast-title[data-has-prices="true"] {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--muted-fg);
+}
+.toast-prices {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.toast-before {
+  position: relative;
+  font-size: 14px;
+  color: var(--muted-fg);
+}
+.toast-before svg {
+  position: absolute;
+  inset: 4px -2px auto;
+  width: calc(100% + 4px);
+  height: 12px;
+  stroke: var(--maiz);
+  stroke-width: 2;
+}
+.toast-after {
+  font-size: 16px;
+  font-weight: 800;
+  animation: kipu-price-in 160ms ease-out 460ms both;
+}
+@keyframes kipu-price-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+.toast-action {
+  padding: 5px 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 9px 7px 10px 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-fg);
+  cursor: pointer;
+  transition: transform 120ms ease-out, opacity 120ms ease-out;
+}
+.toast-action:active {
+  transform: scale(0.96);
+}
+
+.toast-timer {
+  position: absolute;
+  inset: auto 14px 4px;
+  width: calc(100% - 28px);
+  height: 4px;
+}
+.toast-timer path {
+  fill: none;
+  stroke: var(--maiz);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1 2;
+  animation: kipu-countdown var(--toast-ms, 8000ms) linear both;
+}
+@keyframes kipu-countdown {
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+.toast:is([data-expanded], [data-window="inactive"]) .toast-timer path {
+  animation-play-state: paused;
+}
+
+/* 5. Brand mark: pull the cord, tighten the knot */
+.logo-stem,
+.logo-arms,
+.logo-knot {
+  transform-box: view-box;
+  transition: transform 240ms var(--ease-knot);
+}
+.logo-stem {
+  transform-origin: 10.6px 18px;
+}
+.logo-arms {
+  transform-origin: 13px 18px;
+}
+.logo-knot {
+  transform-origin: 12.6px 18px;
+}
+.logo-wrap {
+  stroke-dasharray: 1 .35;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 200ms var(--ease-tie);
+}
+
+@media (hover: hover) {
+  .brand-link:hover .logo-stem {
+    transform: scaleY(1.04);
+  }
+  .brand-link:hover .logo-arms {
+    transform: scaleX(1.06);
+  }
+  .brand-link:hover .logo-knot {
+    transform: rotate(-6deg) scale(1.03, .92);
+    transition: transform 260ms var(--ease-knot) 40ms;
+  }
+  .brand-link:hover .logo-wrap {
+    stroke-dashoffset: -1.35;
+    transition: stroke-dashoffset 280ms var(--ease-tie);
+  }
+  .brand-link:hover .logo-wrap + .logo-wrap {
+    transition-delay: 40ms;
+  }
+}
+.brand-link:active .logo-knot {
+  transform: rotate(-8deg) scale(.88);
+  transition: transform 80ms ease-out;
+}
+
+/* Always keep reduced-motion overrides last */
+@media (prefers-reduced-motion: reduce) {
+  .stroke,
+  .toast-after {
+    animation: none;
+  }
+  .k-row,
+  .k-row *,
+  .nav-item,
+  .nav-item *,
+  .top-link path,
+  .note,
+  .toast {
+    transition: none !important;
+  }
+  .brand-link :is(.logo-stem, .logo-arms, .logo-knot, .logo-wrap) {
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
+    transition: none !important;
+  }
+  .note[data-starting-style],
+  .toast[data-starting-style],
+  .toast[data-ending-style] {
+    transform: none;
+  }
+  .toast-timer {
+    display: none;
+  }
 }
