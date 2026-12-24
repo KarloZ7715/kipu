@@ -88,6 +88,48 @@ func (q *Queries) EnsureStockBalance(ctx context.Context, arg EnsureStockBalance
 	return err
 }
 
+const listNegativeStockRules = `-- name: ListNegativeStockRules :many
+
+SELECT p.id AS product_id,
+       COALESCE(p.allow_negative_stock, t.allow_negative_stock)::boolean AS allow_negative_stock
+FROM products AS p
+JOIN tenants AS t ON t.id = p.tenant_id
+WHERE p.tenant_id = $1 AND p.id = ANY($2::uuid[])
+`
+
+type ListNegativeStockRulesParams struct {
+	TenantID   uuid.UUID
+	ProductIds []uuid.UUID
+}
+
+type ListNegativeStockRulesRow struct {
+	ProductID          uuid.UUID
+	AllowNegativeStock bool
+}
+
+// Negative-stock rules --------------------------------------------------------
+// ListNegativeStockRules resolves each product's rule: the product's
+// allow_negative_stock when set, otherwise its tenant's.
+func (q *Queries) ListNegativeStockRules(ctx context.Context, arg ListNegativeStockRulesParams) ([]ListNegativeStockRulesRow, error) {
+	rows, err := q.db.Query(ctx, listNegativeStockRules, arg.TenantID, arg.ProductIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNegativeStockRulesRow{}
+	for rows.Next() {
+		var i ListNegativeStockRulesRow
+		if err := rows.Scan(&i.ProductID, &i.AllowNegativeStock); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductMovements = `-- name: ListProductMovements :many
 SELECT tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at FROM inventory_movements
 WHERE tenant_id = $1 AND product_id = $2
