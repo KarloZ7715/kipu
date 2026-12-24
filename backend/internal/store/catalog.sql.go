@@ -7,10 +7,28 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const countProductsByCategory = `-- name: CountProductsByCategory :one
+SELECT COUNT(*)::bigint FROM products
+WHERE tenant_id = $1 AND category_id = $2
+`
+
+type CountProductsByCategoryParams struct {
+	TenantID   uuid.UUID
+	CategoryID *uuid.UUID
+}
+
+func (q *Queries) CountProductsByCategory(ctx context.Context, arg CountProductsByCategoryParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProductsByCategory, arg.TenantID, arg.CategoryID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
 
 const countProductsFiltered = `-- name: CountProductsFiltered :one
 SELECT COUNT(*) FROM products AS p
@@ -18,8 +36,12 @@ WHERE p.tenant_id = $1
   AND ($2::uuid IS NULL OR p.category_id = $2::uuid)
   AND ($3::boolean IS NULL OR p.is_active = $3::boolean)
   AND (
-      $4::text IS NULL
-      OR p.name ILIKE $4::text ESCAPE '\'
+      cardinality($4::text[]) = 0
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest($4::text[]) AS tok(pat)
+          WHERE public.f_unaccent(p.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+      )
       OR EXISTS (
           SELECT 1 FROM product_presentations AS pp
           WHERE pp.tenant_id = p.tenant_id
@@ -33,7 +55,7 @@ type CountProductsFilteredParams struct {
 	TenantID   uuid.UUID
 	CategoryID *uuid.UUID
 	IsActive   *bool
-	QLike      *string
+	QPatterns  []string
 	QExact     *string
 }
 
@@ -42,7 +64,7 @@ func (q *Queries) CountProductsFiltered(ctx context.Context, arg CountProductsFi
 		arg.TenantID,
 		arg.CategoryID,
 		arg.IsActive,
-		arg.QLike,
+		arg.QPatterns,
 		arg.QExact,
 	)
 	var count int64
@@ -229,8 +251,13 @@ func (q *Queries) DeleteProduct(ctx context.Context, arg DeleteProductParams) (i
 }
 
 const getCategory = `-- name: GetCategory :one
-SELECT tenant_id, id, name, created_at, updated_at FROM categories
-WHERE tenant_id = $1 AND id = $2
+SELECT c.tenant_id, c.id, c.name, c.created_at, c.updated_at,
+       COUNT(p.id)::bigint AS product_count
+FROM categories AS c
+LEFT JOIN products AS p
+       ON p.tenant_id = c.tenant_id AND p.category_id = c.id
+WHERE c.tenant_id = $1 AND c.id = $2
+GROUP BY c.tenant_id, c.id, c.name, c.created_at, c.updated_at
 `
 
 type GetCategoryParams struct {
@@ -238,15 +265,25 @@ type GetCategoryParams struct {
 	ID       uuid.UUID
 }
 
-func (q *Queries) GetCategory(ctx context.Context, arg GetCategoryParams) (Category, error) {
+type GetCategoryRow struct {
+	TenantID     uuid.UUID
+	ID           uuid.UUID
+	Name         string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	ProductCount int64
+}
+
+func (q *Queries) GetCategory(ctx context.Context, arg GetCategoryParams) (GetCategoryRow, error) {
 	row := q.db.QueryRow(ctx, getCategory, arg.TenantID, arg.ID)
-	var i Category
+	var i GetCategoryRow
 	err := row.Scan(
 		&i.TenantID,
 		&i.ID,
 		&i.Name,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProductCount,
 	)
 	return i, err
 }
@@ -373,27 +410,60 @@ func (q *Queries) GetProduct(ctx context.Context, arg GetProductParams) (Product
 	return i, err
 }
 
-const listCategories = `-- name: ListCategories :many
-SELECT tenant_id, id, name, created_at, updated_at FROM categories
-WHERE tenant_id = $1
-ORDER BY name, id
+const getProductBaseUnitForUpdate = `-- name: GetProductBaseUnitForUpdate :one
+SELECT base_unit FROM products
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE
 `
 
-func (q *Queries) ListCategories(ctx context.Context, tenantID uuid.UUID) ([]Category, error) {
+type GetProductBaseUnitForUpdateParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetProductBaseUnitForUpdate(ctx context.Context, arg GetProductBaseUnitForUpdateParams) (string, error) {
+	row := q.db.QueryRow(ctx, getProductBaseUnitForUpdate, arg.TenantID, arg.ID)
+	var base_unit string
+	err := row.Scan(&base_unit)
+	return base_unit, err
+}
+
+const listCategories = `-- name: ListCategories :many
+SELECT c.tenant_id, c.id, c.name, c.created_at, c.updated_at,
+       COUNT(p.id)::bigint AS product_count
+FROM categories AS c
+LEFT JOIN products AS p
+       ON p.tenant_id = c.tenant_id AND p.category_id = c.id
+WHERE c.tenant_id = $1
+GROUP BY c.tenant_id, c.id, c.name, c.created_at, c.updated_at
+ORDER BY c.name, c.id
+`
+
+type ListCategoriesRow struct {
+	TenantID     uuid.UUID
+	ID           uuid.UUID
+	Name         string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	ProductCount int64
+}
+
+func (q *Queries) ListCategories(ctx context.Context, tenantID uuid.UUID) ([]ListCategoriesRow, error) {
 	rows, err := q.db.Query(ctx, listCategories, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Category{}
+	items := []ListCategoriesRow{}
 	for rows.Next() {
-		var i Category
+		var i ListCategoriesRow
 		if err := rows.Scan(
 			&i.TenantID,
 			&i.ID,
 			&i.Name,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProductCount,
 		); err != nil {
 			return nil, err
 		}
@@ -418,6 +488,52 @@ type ListPresentationsByProductParams struct {
 
 func (q *Queries) ListPresentationsByProduct(ctx context.Context, arg ListPresentationsByProductParams) ([]ProductPresentation, error) {
 	rows, err := q.db.Query(ctx, listPresentationsByProduct, arg.TenantID, arg.ProductID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProductPresentation{}
+	for rows.Next() {
+		var i ProductPresentation
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.ProductID,
+			&i.Name,
+			&i.ConversionFactor,
+			&i.Barcode,
+			&i.SalePriceCents,
+			&i.PriceIncludesTax,
+			&i.TaxType,
+			&i.TaxRate,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPresentationsByProductIDs = `-- name: ListPresentationsByProductIDs :many
+SELECT tenant_id, id, product_id, name, conversion_factor, barcode, sale_price_cents, price_includes_tax, tax_type, tax_rate, is_active, created_at, updated_at FROM product_presentations
+WHERE tenant_id = $1
+  AND product_id = ANY($2::uuid[])
+ORDER BY product_id, conversion_factor DESC, name, id
+`
+
+type ListPresentationsByProductIDsParams struct {
+	TenantID   uuid.UUID
+	ProductIds []uuid.UUID
+}
+
+func (q *Queries) ListPresentationsByProductIDs(ctx context.Context, arg ListPresentationsByProductIDsParams) ([]ProductPresentation, error) {
+	rows, err := q.db.Query(ctx, listPresentationsByProductIDs, arg.TenantID, arg.ProductIds)
 	if err != nil {
 		return nil, err
 	}
@@ -493,8 +609,12 @@ WHERE p.tenant_id = $1
   AND ($2::uuid IS NULL OR p.category_id = $2::uuid)
   AND ($3::boolean IS NULL OR p.is_active = $3::boolean)
   AND (
-      $4::text IS NULL
-      OR p.name ILIKE $4::text ESCAPE '\'
+      cardinality($4::text[]) = 0
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest($4::text[]) AS tok(pat)
+          WHERE public.f_unaccent(p.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+      )
       OR EXISTS (
           SELECT 1 FROM product_presentations AS pp
           WHERE pp.tenant_id = p.tenant_id
@@ -510,7 +630,7 @@ type ListProductsFilteredParams struct {
 	TenantID   uuid.UUID
 	CategoryID *uuid.UUID
 	IsActive   *bool
-	QLike      *string
+	QPatterns  []string
 	QExact     *string
 	PageOffset int32
 	PageLimit  int32
@@ -521,7 +641,7 @@ func (q *Queries) ListProductsFiltered(ctx context.Context, arg ListProductsFilt
 		arg.TenantID,
 		arg.CategoryID,
 		arg.IsActive,
-		arg.QLike,
+		arg.QPatterns,
 		arg.QExact,
 		arg.PageOffset,
 		arg.PageLimit,
@@ -555,6 +675,35 @@ func (q *Queries) ListProductsFiltered(ctx context.Context, arg ListProductsFilt
 	return items, nil
 }
 
+const productHasBaseUnitDependencies = `-- name: ProductHasBaseUnitDependencies :one
+SELECT (
+    EXISTS (
+        SELECT 1 FROM product_presentations AS pp
+        WHERE pp.tenant_id = $1 AND pp.product_id = $2
+    )
+    OR EXISTS (
+        SELECT 1 FROM inventory_movements AS im
+        WHERE im.tenant_id = $1 AND im.product_id = $2
+    )
+    OR EXISTS (
+        SELECT 1 FROM stock_balances AS sb
+        WHERE sb.tenant_id = $1 AND sb.product_id = $2
+    )
+)::boolean AS has_dependencies
+`
+
+type ProductHasBaseUnitDependenciesParams struct {
+	TenantID  uuid.UUID
+	ProductID uuid.UUID
+}
+
+func (q *Queries) ProductHasBaseUnitDependencies(ctx context.Context, arg ProductHasBaseUnitDependenciesParams) (bool, error) {
+	row := q.db.QueryRow(ctx, productHasBaseUnitDependencies, arg.TenantID, arg.ProductID)
+	var has_dependencies bool
+	err := row.Scan(&has_dependencies)
+	return has_dependencies, err
+}
+
 const searchSellablePresentations = `-- name: SearchSellablePresentations :many
 SELECT
     pp.id AS presentation_id,
@@ -577,8 +726,11 @@ WHERE pp.tenant_id = $1
   AND pp.is_active = true
   AND (
       pp.barcode = $2::text
-      OR p.name ILIKE $3::text ESCAPE '\'
-      OR pp.name ILIKE $3::text ESCAPE '\'
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest($3::text[]) AS tok(pat)
+          WHERE public.f_unaccent(p.name || ' ' || pp.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+      )
   )
 ORDER BY COALESCE(pp.barcode = $2::text, false) DESC, p.name, pp.conversion_factor DESC, pp.name, pp.id
 LIMIT $4
@@ -587,7 +739,7 @@ LIMIT $4
 type SearchSellablePresentationsParams struct {
 	TenantID  uuid.UUID
 	QExact    string
-	QLike     string
+	QPatterns []string
 	PageLimit int32
 }
 
@@ -612,7 +764,7 @@ func (q *Queries) SearchSellablePresentations(ctx context.Context, arg SearchSel
 	rows, err := q.db.Query(ctx, searchSellablePresentations,
 		arg.TenantID,
 		arg.QExact,
-		arg.QLike,
+		arg.QPatterns,
 		arg.PageLimit,
 	)
 	if err != nil {

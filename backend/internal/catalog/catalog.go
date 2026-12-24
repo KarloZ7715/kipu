@@ -24,10 +24,12 @@ const (
 	MaxNameLength    = 120
 	MaxBarcodeLength = 64
 
-	DefaultProductLimit = 50
-	MaxProductLimit     = 200
-	DefaultSearchLimit  = 20
-	MaxSearchLimit      = 50
+	DefaultProductLimit     = 50
+	MaxProductLimit         = 200
+	DefaultSearchLimit      = 20
+	MaxSearchLimit          = 50
+	MaxSearchTokens         = 10
+	MaxInitialPresentations = 50
 
 	qtyIntDigits  = 11
 	qtyScale      = 3
@@ -51,6 +53,7 @@ var (
 	ErrCategoryNotFound = errors.New("catalog: category not found")
 	ErrProductNotFound  = errors.New("catalog: product not found")
 	ErrInUse            = errors.New("catalog: resource is in use and cannot be deleted")
+	ErrBaseUnitLocked   = errors.New("catalog: base_unit cannot be changed while presentations or stock records exist")
 	ErrInvalidInput     = errors.New("catalog: invalid input")
 )
 
@@ -66,16 +69,30 @@ func (e *ValidationError) Error() string {
 
 func (e *ValidationError) Unwrap() error { return ErrInvalidInput }
 
+// FieldConflictError wraps a conflict sentinel error (such as ErrDuplicateBarcode
+// or ErrDuplicateName) with the specific request field path that caused it.
+type FieldConflictError struct {
+	Field string
+	Err   error
+}
+
+func (e *FieldConflictError) Error() string {
+	return fmt.Sprintf("catalog: %s: %v", e.Field, e.Err)
+}
+
+func (e *FieldConflictError) Unwrap() error { return e.Err }
+
 func invalid(field, msg string) error {
 	return &ValidationError{Field: field, Message: msg}
 }
 
 // Category is a tenant-scoped product category.
 type Category struct {
-	ID        uuid.UUID
-	Name      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID           uuid.UUID
+	Name         string
+	ProductCount int64
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Product is a tenant-scoped catalog item tracked in BaseUnit.
@@ -140,9 +157,9 @@ type ListProductsFilter struct {
 	Offset     int32
 }
 
-// ProductPage is a paginated list of products with total count.
+// ProductPage is a paginated list of products (with their presentations) and total count.
 type ProductPage struct {
-	Items []Product
+	Items []ProductDetail
 	Total int64
 }
 
@@ -188,7 +205,13 @@ func ListCategories(ctx context.Context, db database.Beginner, tenantID uuid.UUI
 		}
 		out = make([]Category, 0, len(rows))
 		for _, r := range rows {
-			out = append(out, categoryFromStore(r))
+			out = append(out, Category{
+				ID:           r.ID,
+				Name:         r.Name,
+				ProductCount: r.ProductCount,
+				CreatedAt:    r.CreatedAt,
+				UpdatedAt:    r.UpdatedAt,
+			})
 		}
 		return nil
 	})
@@ -203,7 +226,13 @@ func GetCategory(ctx context.Context, db database.Beginner, tenantID, id uuid.UU
 		if err != nil {
 			return mapReadError("get category", err)
 		}
-		out = categoryFromStore(row)
+		out = Category{
+			ID:           row.ID,
+			Name:         row.Name,
+			ProductCount: row.ProductCount,
+			CreatedAt:    row.CreatedAt,
+			UpdatedAt:    row.UpdatedAt,
+		}
 		return nil
 	})
 	return out, err
@@ -225,7 +254,7 @@ func CreateCategory(ctx context.Context, db database.Beginner, tenantID uuid.UUI
 		if err != nil {
 			return mapWriteError("create category", err)
 		}
-		out = categoryFromStore(row)
+		out = categoryFromStore(row, 0)
 		return nil
 	})
 	return out, err
@@ -240,7 +269,8 @@ func UpdateCategory(ctx context.Context, db database.Beginner, tenantID, id uuid
 
 	var out Category
 	err = database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		row, err := store.New(tx).UpdateCategory(ctx, store.UpdateCategoryParams{
+		q := store.New(tx)
+		row, err := q.UpdateCategory(ctx, store.UpdateCategoryParams{
 			TenantID: tenantID,
 			ID:       id,
 			Name:     cleanName,
@@ -248,7 +278,14 @@ func UpdateCategory(ctx context.Context, db database.Beginner, tenantID, id uuid
 		if err != nil {
 			return mapWriteError("update category", err)
 		}
-		out = categoryFromStore(row)
+		count, err := q.CountProductsByCategory(ctx, store.CountProductsByCategoryParams{
+			TenantID:   tenantID,
+			CategoryID: &id,
+		})
+		if err != nil {
+			return fmt.Errorf("catalog: count category products: %w", err)
+		}
+		out = categoryFromStore(row, count)
 		return nil
 	})
 	return out, err
@@ -268,7 +305,8 @@ func DeleteCategory(ctx context.Context, db database.Beginner, tenantID, id uuid
 	})
 }
 
-// ListProducts returns a filtered, paginated page of products and its total count.
+// ListProducts returns a filtered, paginated page of products (each with its
+// presentations loaded in a single batch query) and the total matching count.
 func ListProducts(ctx context.Context, db database.Beginner, tenantID uuid.UUID, f ListProductsFilter) (ProductPage, error) {
 	limit := f.Limit
 	if limit <= 0 {
@@ -281,13 +319,14 @@ func ListProducts(ctx context.Context, db database.Beginner, tenantID uuid.UUID,
 		return ProductPage{}, invalid("offset", "must be non-negative")
 	}
 
-	var qLike, qExact *string
+	// Always pass a non-nil slice so pgx encodes an empty array, never SQL NULL.
+	qPatterns := []string{}
+	var qExact *string
 	if trimmed := strings.TrimSpace(f.Query); trimmed != "" {
 		if !isValidText(trimmed) {
 			return ProductPage{}, invalid("q", "must be valid UTF-8 without NUL bytes")
 		}
-		like := "%" + escapeLike(trimmed) + "%"
-		qLike = &like
+		qPatterns = buildSearchPatterns(trimmed)
 		qExact = &trimmed
 	}
 
@@ -298,7 +337,7 @@ func ListProducts(ctx context.Context, db database.Beginner, tenantID uuid.UUID,
 			TenantID:   tenantID,
 			CategoryID: f.CategoryID,
 			IsActive:   f.IsActive,
-			QLike:      qLike,
+			QPatterns:  qPatterns,
 			QExact:     qExact,
 		})
 		if err != nil {
@@ -309,7 +348,7 @@ func ListProducts(ctx context.Context, db database.Beginner, tenantID uuid.UUID,
 			TenantID:   tenantID,
 			CategoryID: f.CategoryID,
 			IsActive:   f.IsActive,
-			QLike:      qLike,
+			QPatterns:  qPatterns,
 			QExact:     qExact,
 			PageLimit:  limit,
 			PageOffset: f.Offset,
@@ -318,13 +357,42 @@ func ListProducts(ctx context.Context, db database.Beginner, tenantID uuid.UUID,
 			return fmt.Errorf("catalog: list products: %w", err)
 		}
 
-		items := make([]Product, 0, len(rows))
+		presByProduct := make(map[uuid.UUID][]Presentation, len(rows))
+		if len(rows) > 0 {
+			ids := make([]uuid.UUID, 0, len(rows))
+			for _, r := range rows {
+				ids = append(ids, r.ID)
+			}
+			presRows, err := q.ListPresentationsByProductIDs(ctx, store.ListPresentationsByProductIDsParams{
+				TenantID:   tenantID,
+				ProductIds: ids,
+			})
+			if err != nil {
+				return fmt.Errorf("catalog: list presentations batch: %w", err)
+			}
+			for _, pr := range presRows {
+				pres, err := presentationFromStore(pr)
+				if err != nil {
+					return err
+				}
+				presByProduct[pres.ProductID] = append(presByProduct[pres.ProductID], pres)
+			}
+		}
+
+		items := make([]ProductDetail, 0, len(rows))
 		for _, r := range rows {
 			p, err := productFromStore(r)
 			if err != nil {
 				return err
 			}
-			items = append(items, p)
+			presentations := presByProduct[p.ID]
+			if presentations == nil {
+				presentations = []Presentation{}
+			}
+			items = append(items, ProductDetail{
+				Product:       p,
+				Presentations: presentations,
+			})
 		}
 		page = ProductPage{Items: items, Total: total}
 		return nil
@@ -368,16 +436,46 @@ func GetProduct(ctx context.Context, db database.Beginner, tenantID, id uuid.UUI
 	return detail, err
 }
 
-// CreateProduct validates and inserts a new product within tenantID.
-func CreateProduct(ctx context.Context, db database.Beginner, tenantID uuid.UUID, in ProductInput) (Product, error) {
+// CreateProduct validates and inserts a new product together with any optional
+// initial presentations inside a single transaction within tenantID.
+func CreateProduct(ctx context.Context, db database.Beginner, tenantID uuid.UUID, in ProductInput, initialPresentations []PresentationInput) (ProductDetail, error) {
 	cleanName, minStock, err := validateProductInput(in)
 	if err != nil {
-		return Product{}, err
+		return ProductDetail{}, err
+	}
+	if len(initialPresentations) > MaxInitialPresentations {
+		return ProductDetail{}, invalid("presentations", fmt.Sprintf("must contain at most %d items", MaxInitialPresentations))
 	}
 
-	var out Product
+	validatedPres := make([]validatedPresentation, 0, len(initialPresentations))
+	seenNames := make(map[string]struct{}, len(initialPresentations))
+	seenBarcodes := make(map[string]struct{}, len(initialPresentations))
+	for i, presIn := range initialPresentations {
+		vp, err := validatePresentationInput(presIn)
+		if err != nil {
+			var ve *ValidationError
+			if errors.As(err, &ve) {
+				return ProductDetail{}, invalid(fmt.Sprintf("presentations[%d].%s", i, ve.Field), ve.Message)
+			}
+			return ProductDetail{}, err
+		}
+		if _, dup := seenNames[vp.name]; dup {
+			return ProductDetail{}, invalid(fmt.Sprintf("presentations[%d].name", i), "duplicate presentation name in request")
+		}
+		seenNames[vp.name] = struct{}{}
+		if vp.barcode != nil {
+			if _, dup := seenBarcodes[*vp.barcode]; dup {
+				return ProductDetail{}, invalid(fmt.Sprintf("presentations[%d].barcode", i), "duplicate barcode in request")
+			}
+			seenBarcodes[*vp.barcode] = struct{}{}
+		}
+		validatedPres = append(validatedPres, vp)
+	}
+
+	var out ProductDetail
 	err = database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		row, err := store.New(tx).CreateProduct(ctx, store.CreateProductParams{
+		q := store.New(tx)
+		row, err := q.CreateProduct(ctx, store.CreateProductParams{
 			TenantID:           tenantID,
 			CategoryID:         in.CategoryID,
 			Name:               cleanName,
@@ -388,13 +486,64 @@ func CreateProduct(ctx context.Context, db database.Beginner, tenantID uuid.UUID
 		if err != nil {
 			return mapWriteError("create product", err)
 		}
-		out, err = productFromStore(row)
-		return err
+		prod, err := productFromStore(row)
+		if err != nil {
+			return err
+		}
+
+		presentations := make([]Presentation, 0, len(validatedPres))
+		for i, vp := range validatedPres {
+			prRow, err := q.CreatePresentation(ctx, store.CreatePresentationParams{
+				TenantID:         tenantID,
+				ProductID:        prod.ID,
+				Name:             vp.name,
+				ConversionFactor: vp.conversionFactor,
+				Barcode:          vp.barcode,
+				SalePriceCents:   initialPresentations[i].SalePriceCents,
+				PriceIncludesTax: initialPresentations[i].PriceIncludesTax,
+				TaxType:          initialPresentations[i].TaxType,
+				TaxRate:          vp.taxRate,
+			})
+			if err != nil {
+				return mapIndexedPresentationWriteError(i, err)
+			}
+			pres, err := presentationFromStore(prRow)
+			if err != nil {
+				return err
+			}
+			presentations = append(presentations, pres)
+		}
+
+		if len(presentations) > 1 {
+			orderedRows, err := q.ListPresentationsByProduct(ctx, store.ListPresentationsByProductParams{
+				TenantID:  tenantID,
+				ProductID: prod.ID,
+			})
+			if err != nil {
+				return fmt.Errorf("catalog: list created presentations: %w", err)
+			}
+			presentations = make([]Presentation, 0, len(orderedRows))
+			for _, pr := range orderedRows {
+				pres, err := presentationFromStore(pr)
+				if err != nil {
+					return err
+				}
+				presentations = append(presentations, pres)
+			}
+		}
+
+		out = ProductDetail{
+			Product:       prod,
+			Presentations: presentations,
+		}
+		return nil
 	})
 	return out, err
 }
 
-// UpdateProduct validates and replaces a product within tenantID.
+// UpdateProduct validates and replaces a product within tenantID. Changing
+// base_unit is rejected with ErrBaseUnitLocked while any presentation,
+// inventory movement, or stock balance references the product.
 func UpdateProduct(ctx context.Context, db database.Beginner, tenantID, id uuid.UUID, in ProductInput) (Product, error) {
 	cleanName, minStock, err := validateProductInput(in)
 	if err != nil {
@@ -403,7 +552,32 @@ func UpdateProduct(ctx context.Context, db database.Beginner, tenantID, id uuid.
 
 	var out Product
 	err = database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		row, err := store.New(tx).UpdateProduct(ctx, store.UpdateProductParams{
+		q := store.New(tx)
+		// Lock the product row FOR UPDATE so a concurrent presentation or
+		// movement insert (which takes FOR KEY SHARE on products) cannot race
+		// with a base_unit change.
+		existingBaseUnit, err := q.GetProductBaseUnitForUpdate(ctx, store.GetProductBaseUnitForUpdateParams{
+			TenantID: tenantID,
+			ID:       id,
+		})
+		if err != nil {
+			return mapReadError("update product", err)
+		}
+
+		if existingBaseUnit != in.BaseUnit {
+			hasDeps, err := q.ProductHasBaseUnitDependencies(ctx, store.ProductHasBaseUnitDependenciesParams{
+				TenantID:  tenantID,
+				ProductID: id,
+			})
+			if err != nil {
+				return fmt.Errorf("catalog: check base_unit dependencies: %w", err)
+			}
+			if hasDeps {
+				return ErrBaseUnitLocked
+			}
+		}
+
+		row, err := q.UpdateProduct(ctx, store.UpdateProductParams{
 			TenantID:           tenantID,
 			ID:                 id,
 			CategoryID:         in.CategoryID,
@@ -594,13 +768,13 @@ func SearchSellable(ctx context.Context, db database.Beginner, tenantID uuid.UUI
 		return nil, invalid("limit", fmt.Sprintf("must be at most %d", MaxSearchLimit))
 	}
 
-	like := "%" + escapeLike(trimmed) + "%"
+	qPatterns := buildSearchPatterns(trimmed)
 	var out []LookupResult
 	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
 		rows, err := store.New(tx).SearchSellablePresentations(ctx, store.SearchSellablePresentationsParams{
 			TenantID:  tenantID,
 			QExact:    trimmed,
-			QLike:     like,
+			QPatterns: qPatterns,
 			PageLimit: limit,
 		})
 		if err != nil {
@@ -734,6 +908,33 @@ func escapeLike(s string) string {
 	return likeEscaper.Replace(s)
 }
 
+func buildSearchPatterns(trimmed string) []string {
+	tokens := strings.Fields(trimmed)
+	if len(tokens) == 0 {
+		return []string{}
+	}
+	if len(tokens) > MaxSearchTokens {
+		tokens = tokens[:MaxSearchTokens]
+	}
+	patterns := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		patterns = append(patterns, "%"+escapeLike(tok)+"%")
+	}
+	return patterns
+}
+
+func mapIndexedPresentationWriteError(index int, err error) error {
+	mapped := mapWriteError("create presentation", err)
+	switch {
+	case errors.Is(mapped, ErrDuplicateBarcode):
+		return &FieldConflictError{Field: fmt.Sprintf("presentations[%d].barcode", index), Err: ErrDuplicateBarcode}
+	case errors.Is(mapped, ErrDuplicateName):
+		return &FieldConflictError{Field: fmt.Sprintf("presentations[%d].name", index), Err: ErrDuplicateName}
+	default:
+		return mapped
+	}
+}
+
 func mapReadError(op string, err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -775,12 +976,13 @@ func mapDeleteError(op string, err error) error {
 	return fmt.Errorf("catalog: %s: %w", op, err)
 }
 
-func categoryFromStore(r store.Category) Category {
+func categoryFromStore(r store.Category, productCount int64) Category {
 	return Category{
-		ID:        r.ID,
-		Name:      r.Name,
-		CreatedAt: r.CreatedAt,
-		UpdatedAt: r.UpdatedAt,
+		ID:           r.ID,
+		Name:         r.Name,
+		ProductCount: productCount,
+		CreatedAt:    r.CreatedAt,
+		UpdatedAt:    r.UpdatedAt,
 	}
 }
 

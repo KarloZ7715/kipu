@@ -143,3 +143,32 @@ func TestMapPgErrors(t *testing.T) {
 		t.Errorf("NUL name -> %v, want ErrInvalidInput", err)
 	}
 }
+
+func TestBuildSearchPatterns(t *testing.T) {
+	if got := buildSearchPatterns("   "); got == nil || len(got) != 0 {
+		t.Fatalf("blank query = %#v, want non-nil empty slice", got)
+	}
+
+	got := buildSearchPatterns(`  diana   50%_arroz  `)
+	if len(got) != 2 || got[0] != "%diana%" || got[1] != `%50\%\_arroz%` {
+		t.Fatalf("buildSearchPatterns = %#v, want [%%diana%%, %%50\\%%\\_arroz%%]", got)
+	}
+
+	many := buildSearchPatterns("a b c d e f g h i j k l")
+	if len(many) != MaxSearchTokens {
+		t.Fatalf("token cap len = %d, want %d", len(many), MaxSearchTokens)
+	}
+}
+
+func TestMapIndexedPresentationWriteError(t *testing.T) {
+	err := mapIndexedPresentationWriteError(2, &pgconn.PgError{Code: pgUniqueViolation, ConstraintName: constraintBarcode})
+	var fc *FieldConflictError
+	if !errors.As(err, &fc) || !errors.Is(err, ErrDuplicateBarcode) || fc.Field != "presentations[2].barcode" {
+		t.Fatalf("indexed barcode error = %v, want FieldConflictError(presentations[2].barcode, ErrDuplicateBarcode)", err)
+	}
+
+	err = mapIndexedPresentationWriteError(1, &pgconn.PgError{Code: pgUniqueViolation, ConstraintName: constraintPresentationName})
+	if !errors.As(err, &fc) || !errors.Is(err, ErrDuplicateName) || fc.Field != "presentations[1].name" {
+		t.Fatalf("indexed name error = %v, want FieldConflictError(presentations[1].name, ErrDuplicateName)", err)
+	}
+}

@@ -15,10 +15,11 @@ import (
 
 // CategoryBody is the JSON representation of a catalog category.
 type CategoryBody struct {
-	ID        uuid.UUID `json:"id" doc:"Category ID."`
-	Name      string    `json:"name" doc:"Category name."`
-	CreatedAt time.Time `json:"created_at" doc:"Creation timestamp."`
-	UpdatedAt time.Time `json:"updated_at" doc:"Last update timestamp."`
+	ID           uuid.UUID `json:"id" doc:"Category ID."`
+	Name         string    `json:"name" doc:"Category name."`
+	ProductCount int64     `json:"product_count" doc:"Number of products assigned to this category."`
+	CreatedAt    time.Time `json:"created_at" doc:"Creation timestamp."`
+	UpdatedAt    time.Time `json:"updated_at" doc:"Last update timestamp."`
 }
 
 // CategoryOutput wraps a single CategoryBody.
@@ -63,11 +64,11 @@ type ProductDetailOutput struct {
 	Body ProductDetailBody
 }
 
-// ProductListOutput wraps a paginated list of products.
+// ProductListOutput wraps a paginated list of products with their presentations.
 type ProductListOutput struct {
 	Body struct {
-		Items []ProductBody `json:"items" nullable:"false" doc:"Products matching the filter."`
-		Total int64         `json:"total" doc:"Total number of matching products."`
+		Items []ProductDetailBody `json:"items" nullable:"false" doc:"Products matching the filter, each with its presentations."`
+		Total int64               `json:"total" doc:"Total number of matching products."`
 	}
 }
 
@@ -160,13 +161,24 @@ type listProductsInput struct {
 	Offset     int32  `query:"offset" default:"0" minimum:"0" doc:"Number of items to skip."`
 }
 
+type presentationCreateFields struct {
+	Name             string  `json:"name" minLength:"1" maxLength:"120" doc:"Presentation name."`
+	ConversionFactor string  `json:"conversion_factor" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Base units per presentation (must be > 0)."`
+	Barcode          *string `json:"barcode,omitempty" maxLength:"64" doc:"Optional barcode unique within the tenant."`
+	SalePriceCents   int64   `json:"sale_price_cents" minimum:"0" maximum:"9007199254740991" doc:"Unit sale price in cents."`
+	PriceIncludesTax *bool   `json:"price_includes_tax,omitempty" required:"false" default:"true" doc:"Whether sale_price_cents already includes tax (defaults to true)."`
+	TaxType          string  `json:"tax_type" enum:"excluido,exento,iva_5,iva_19,inc" doc:"Colombian tax classification."`
+	TaxRate          string  `json:"tax_rate" pattern:"^[0-9]{1,3}(\\.[0-9]{1,2})?$" doc:"Tax rate percentage matching tax_type."`
+}
+
 type createProductInput struct {
 	Body struct {
-		CategoryID         *uuid.UUID `json:"category_id,omitempty" doc:"Optional category ID."`
-		Name               string     `json:"name" minLength:"1" maxLength:"120" doc:"Product name."`
-		BaseUnit           string     `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Base inventory unit."`
-		MinStock           string     `json:"min_stock,omitempty" required:"false" default:"0" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Minimum stock threshold as a decimal string."`
-		AllowNegativeStock *bool      `json:"allow_negative_stock,omitempty" doc:"Optional override of the tenant's negative stock policy."`
+		CategoryID         *uuid.UUID                 `json:"category_id,omitempty" doc:"Optional category ID."`
+		Name               string                     `json:"name" minLength:"1" maxLength:"120" doc:"Product name."`
+		BaseUnit           string                     `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Base inventory unit."`
+		MinStock           string                     `json:"min_stock,omitempty" required:"false" default:"0" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Minimum stock threshold as a decimal string."`
+		AllowNegativeStock *bool                      `json:"allow_negative_stock,omitempty" doc:"Optional override of the tenant's negative stock policy."`
+		Presentations      []presentationCreateFields `json:"presentations,omitempty" maxItems:"50" doc:"Optional initial presentations created atomically with the product."`
 	}
 }
 
@@ -184,15 +196,7 @@ type updateProductInput struct {
 
 type createPresentationInput struct {
 	ProductID uuid.UUID `path:"product_id" doc:"Product ID."`
-	Body      struct {
-		Name             string  `json:"name" minLength:"1" maxLength:"120" doc:"Presentation name."`
-		ConversionFactor string  `json:"conversion_factor" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Base units per presentation (must be > 0)."`
-		Barcode          *string `json:"barcode,omitempty" maxLength:"64" doc:"Optional barcode unique within the tenant."`
-		SalePriceCents   int64   `json:"sale_price_cents" minimum:"0" maximum:"9007199254740991" doc:"Unit sale price in cents."`
-		PriceIncludesTax *bool   `json:"price_includes_tax,omitempty" required:"false" default:"true" doc:"Whether sale_price_cents already includes tax (defaults to true)."`
-		TaxType          string  `json:"tax_type" enum:"excluido,exento,iva_5,iva_19,inc" doc:"Colombian tax classification."`
-		TaxRate          string  `json:"tax_rate" pattern:"^[0-9]{1,3}(\\.[0-9]{1,2})?$" doc:"Tax rate percentage matching tax_type."`
-	}
+	Body      presentationCreateFields
 }
 
 type updatePresentationInput struct {
@@ -378,9 +382,9 @@ func registerProductOps(api huma.API, db auth.DB, tags []string, readRoles, writ
 		}
 
 		out := &ProductListOutput{}
-		out.Body.Items = make([]ProductBody, 0, len(page.Items))
+		out.Body.Items = make([]ProductDetailBody, 0, len(page.Items))
 		for _, prod := range page.Items {
-			out.Body.Items = append(out.Body.Items, productBody(prod))
+			out.Body.Items = append(out.Body.Items, productDetailBody(prod))
 		}
 		out.Body.Total = page.Total
 		return out, nil
@@ -392,25 +396,30 @@ func registerProductOps(api huma.API, db auth.DB, tags []string, readRoles, writ
 		Path:          "/products",
 		DefaultStatus: http.StatusCreated,
 		Summary:       "Create a product",
+		Description:   "Creates a product and any optional initial presentations atomically in one transaction.",
 		Tags:          tags,
 		Security:      writeRoles,
-	}, func(ctx context.Context, in *createProductInput) (*ProductOutput, error) {
+	}, func(ctx context.Context, in *createProductInput) (*ProductDetailOutput, error) {
 		p, err := mustPrincipal(ctx)
 		if err != nil {
 			return nil, err
 		}
-		prod, err := catalog.CreateProduct(ctx, db, p.TenantID, catalog.ProductInput{
+		initialPresentations := make([]catalog.PresentationInput, 0, len(in.Body.Presentations))
+		for _, pr := range in.Body.Presentations {
+			initialPresentations = append(initialPresentations, presentationInputFromCreate(pr))
+		}
+		detail, err := catalog.CreateProduct(ctx, db, p.TenantID, catalog.ProductInput{
 			CategoryID:         in.Body.CategoryID,
 			Name:               in.Body.Name,
 			BaseUnit:           in.Body.BaseUnit,
 			MinStock:           in.Body.MinStock,
 			AllowNegativeStock: in.Body.AllowNegativeStock,
 			IsActive:           true,
-		})
+		}, initialPresentations)
 		if err != nil {
 			return nil, mapCatalogError(err)
 		}
-		return &ProductOutput{Body: productBody(prod)}, nil
+		return &ProductDetailOutput{Body: productDetailBody(detail)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -429,16 +438,7 @@ func registerProductOps(api huma.API, db auth.DB, tags []string, readRoles, writ
 		if err != nil {
 			return nil, mapCatalogError(err)
 		}
-		presentations := make([]PresentationBody, 0, len(detail.Presentations))
-		for _, pr := range detail.Presentations {
-			presentations = append(presentations, presentationBody(pr))
-		}
-		return &ProductDetailOutput{
-			Body: ProductDetailBody{
-				ProductBody:   productBody(detail.Product),
-				Presentations: presentations,
-			},
-		}, nil
+		return &ProductDetailOutput{Body: productDetailBody(detail)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -527,20 +527,7 @@ func registerPresentationOps(api huma.API, db auth.DB, tags []string, readRoles,
 		if err != nil {
 			return nil, err
 		}
-		priceIncludesTax := true
-		if in.Body.PriceIncludesTax != nil {
-			priceIncludesTax = *in.Body.PriceIncludesTax
-		}
-		pr, err := catalog.CreatePresentation(ctx, db, p.TenantID, in.ProductID, catalog.PresentationInput{
-			Name:             in.Body.Name,
-			ConversionFactor: in.Body.ConversionFactor,
-			Barcode:          in.Body.Barcode,
-			SalePriceCents:   in.Body.SalePriceCents,
-			PriceIncludesTax: priceIncludesTax,
-			TaxType:          in.Body.TaxType,
-			TaxRate:          in.Body.TaxRate,
-			IsActive:         true,
-		})
+		pr, err := catalog.CreatePresentation(ctx, db, p.TenantID, in.ProductID, presentationInputFromCreate(in.Body))
 		if err != nil {
 			return nil, mapCatalogError(err)
 		}
@@ -685,6 +672,24 @@ func mapCatalogError(err error) error {
 		})
 	}
 
+	var fcErr *catalog.FieldConflictError
+	if errors.As(err, &fcErr) {
+		title := "A conflicting record already exists."
+		msg := "conflict"
+		switch {
+		case errors.Is(fcErr, catalog.ErrDuplicateBarcode):
+			title = "A presentation with this barcode already exists."
+			msg = "duplicate barcode"
+		case errors.Is(fcErr, catalog.ErrDuplicateName):
+			title = "A record with this name already exists."
+			msg = "duplicate name"
+		}
+		return huma.Error409Conflict(title, &huma.ErrorDetail{
+			Location: "body." + fcErr.Field,
+			Message:  msg,
+		})
+	}
+
 	switch {
 	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrProductNotFound):
 		return huma.Error404NotFound("Resource not found.")
@@ -703,6 +708,11 @@ func mapCatalogError(err error) error {
 			Location: "body.barcode",
 			Message:  "duplicate barcode",
 		})
+	case errors.Is(err, catalog.ErrBaseUnitLocked):
+		return huma.Error409Conflict("Base unit cannot be changed while presentations or stock records exist.", &huma.ErrorDetail{
+			Location: "body.base_unit",
+			Message:  "base_unit is locked while presentations or stock records exist",
+		})
 	case errors.Is(err, catalog.ErrInUse):
 		return huma.Error409Conflict("Resource is in use and cannot be deleted. Deactivate it instead.")
 	default:
@@ -710,12 +720,41 @@ func mapCatalogError(err error) error {
 	}
 }
 
+func presentationInputFromCreate(in presentationCreateFields) catalog.PresentationInput {
+	priceIncludesTax := true
+	if in.PriceIncludesTax != nil {
+		priceIncludesTax = *in.PriceIncludesTax
+	}
+	return catalog.PresentationInput{
+		Name:             in.Name,
+		ConversionFactor: in.ConversionFactor,
+		Barcode:          in.Barcode,
+		SalePriceCents:   in.SalePriceCents,
+		PriceIncludesTax: priceIncludesTax,
+		TaxType:          in.TaxType,
+		TaxRate:          in.TaxRate,
+		IsActive:         true,
+	}
+}
+
 func categoryBody(c catalog.Category) CategoryBody {
 	return CategoryBody{
-		ID:        c.ID,
-		Name:      c.Name,
-		CreatedAt: c.CreatedAt,
-		UpdatedAt: c.UpdatedAt,
+		ID:           c.ID,
+		Name:         c.Name,
+		ProductCount: c.ProductCount,
+		CreatedAt:    c.CreatedAt,
+		UpdatedAt:    c.UpdatedAt,
+	}
+}
+
+func productDetailBody(detail catalog.ProductDetail) ProductDetailBody {
+	presentations := make([]PresentationBody, 0, len(detail.Presentations))
+	for _, pr := range detail.Presentations {
+		presentations = append(presentations, presentationBody(pr))
+	}
+	return ProductDetailBody{
+		ProductBody:   productBody(detail.Product),
+		Presentations: presentations,
 	}
 }
 
