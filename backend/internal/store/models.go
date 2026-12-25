@@ -108,6 +108,59 @@ type PurchaseItem struct {
 	CreatedAt        time.Time
 }
 
+type Sale struct {
+	TenantID          uuid.UUID
+	ID                uuid.UUID
+	ClientSaleID      uuid.UUID
+	LocationID        uuid.UUID
+	BuyerIDType       *string
+	BuyerIDNumber     *string
+	BuyerName         *string
+	BuyerEmail        *string
+	SubtotalCents     int64
+	TaxTotalCents     int64
+	TotalCents        int64
+	CashRoundingCents int64
+	FiscalStatus      string
+	Cude              *string
+	QrUrl             *string
+	CreatedBy         uuid.UUID
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type SaleItem struct {
+	TenantID         uuid.UUID
+	ID               uuid.UUID
+	SaleID           uuid.UUID
+	LineNumber       int32
+	ProductID        uuid.UUID
+	PresentationID   uuid.UUID
+	ProductName      string
+	PresentationName string
+	ConversionFactor pgtype.Numeric
+	Quantity         pgtype.Numeric
+	UnitPriceCents   int64
+	PriceIncludesTax bool
+	UnitCost         pgtype.Numeric
+	TaxType          string
+	TaxRate          pgtype.Numeric
+	TaxBaseCents     int64
+	TaxAmountCents   int64
+	LineTotalCents   int64
+	CreatedAt        time.Time
+}
+
+type SalePayment struct {
+	TenantID      uuid.UUID
+	ID            uuid.UUID
+	SaleID        uuid.UUID
+	Method        string
+	AmountCents   int64
+	ReferenceCode *string
+	CreatedAt     time.Time
+}
+
 type Session struct {
 	Token  string
 	Data   []byte
