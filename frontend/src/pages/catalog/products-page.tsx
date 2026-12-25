@@ -1,5 +1,6 @@
 import { useGetIdentity, useList, useOnError } from '@refinedev/core'
 import {
+  ArrowUpDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   PlusIcon,
@@ -40,11 +41,47 @@ import {
   lookupBarcode,
   type Presentation,
   type ProductDetail,
+  type ProductSort,
 } from '@/providers/data-provider'
 
 type StatusFilter = 'all' | 'active' | 'inactive'
 
 const PAGE_SIZE = 25
+
+const PRODUCT_SORT_OPTIONS: ReadonlyArray<{
+  value: ProductSort
+  label: string
+  sorter: {
+    field: 'name' | 'created_at' | 'updated_at'
+    order: 'asc' | 'desc'
+  }
+}> = [
+  {
+    value: 'name_asc',
+    label: 'Nombre (A–Z)',
+    sorter: { field: 'name', order: 'asc' },
+  },
+  {
+    value: 'name_desc',
+    label: 'Nombre (Z–A)',
+    sorter: { field: 'name', order: 'desc' },
+  },
+  {
+    value: 'created_desc',
+    label: 'Más recientes',
+    sorter: { field: 'created_at', order: 'desc' },
+  },
+  {
+    value: 'created_asc',
+    label: 'Más antiguos',
+    sorter: { field: 'created_at', order: 'asc' },
+  },
+  {
+    value: 'updated_desc',
+    label: 'Última actualización',
+    sorter: { field: 'updated_at', order: 'desc' },
+  },
+]
 
 function pickAnchorPresentation(product: ProductDetail): Presentation | null {
   const active = product.presentations.filter((p) => p.is_active)
@@ -187,6 +224,7 @@ export function ProductsPage() {
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active')
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null)
+  const [sortOrder, setSortOrder] = useState<ProductSort>('name_asc')
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [scannedNotFoundCode, setScannedNotFoundCode] = useState<string | null>(
@@ -324,6 +362,11 @@ export function ProductsPage() {
     return list
   }, [debouncedSearch, categoryFilter, statusFilter])
 
+  const sorters = useMemo(() => {
+    const match = PRODUCT_SORT_OPTIONS.find((opt) => opt.value === sortOrder)
+    return match ? [match.sorter] : [PRODUCT_SORT_OPTIONS[0].sorter]
+  }, [sortOrder])
+
   const {
     result: productsResult,
     query: { isLoading, isFetching, isError, refetch },
@@ -334,6 +377,7 @@ export function ProductsPage() {
       pageSize: PAGE_SIZE,
     },
     filters,
+    sorters,
   })
 
   const products = productsResult.data ?? []
@@ -447,6 +491,37 @@ export function ProductsPage() {
               <SelectGroup>
                 {categoryFilterItems.map((item) => (
                   <SelectItem key={item.value ?? '__all__'} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            items={PRODUCT_SORT_OPTIONS}
+            value={sortOrder}
+            onValueChange={(val) => {
+              if (val) {
+                setSortOrder(val)
+                setPage(1)
+              }
+            }}
+          >
+            <SelectTrigger
+              aria-label="Ordenar productos"
+              className="w-48 bg-background/50"
+            >
+              <ArrowUpDownIcon
+                aria-hidden="true"
+                className="text-muted-foreground"
+              />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              <SelectGroup>
+                {PRODUCT_SORT_OPTIONS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
                     {item.label}
                   </SelectItem>
                 ))}
