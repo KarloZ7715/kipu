@@ -36,3 +36,36 @@ func (q *Queries) CreateLocation(ctx context.Context, arg CreateLocationParams) 
 	)
 	return i, err
 }
+
+const listLocations = `-- name: ListLocations :many
+SELECT tenant_id, id, name, address, created_at, updated_at FROM locations
+WHERE tenant_id = $1
+ORDER BY created_at, id
+`
+
+func (q *Queries) ListLocations(ctx context.Context, tenantID uuid.UUID) ([]Location, error) {
+	rows, err := q.db.Query(ctx, listLocations, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Location{}
+	for rows.Next() {
+		var i Location
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.Name,
+			&i.Address,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

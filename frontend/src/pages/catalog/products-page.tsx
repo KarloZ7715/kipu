@@ -5,9 +5,11 @@ import {
   ChevronRightIcon,
   PlusIcon,
   SearchIcon,
+  UploadIcon,
   XIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import {
   EmptyCatalogIllustration,
   EmptySearchIllustration,
@@ -409,16 +411,26 @@ export function ProductsPage() {
         </div>
 
         {canEdit ? (
-          <Button
-            onClick={() => setDrawerState({ open: true, mode: 'create' })}
-            className="active:scale-[0.96] transition-transform"
-          >
-            <PlusIcon data-icon="inline-start" />
-            Nuevo producto
-            <kbd className="ml-1.5 hidden rounded bg-primary-foreground/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold sm:inline-block">
-              Alt+N
-            </kbd>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              nativeButton={false}
+              render={<Link to="/catalogo/importar" />}
+            >
+              <UploadIcon data-icon="inline-start" />
+              Importar
+            </Button>
+            <Button
+              onClick={() => setDrawerState({ open: true, mode: 'create' })}
+              className="active:scale-[0.96] transition-transform"
+            >
+              <PlusIcon data-icon="inline-start" />
+              Nuevo producto
+              <kbd className="ml-1.5 hidden rounded bg-primary-foreground/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold sm:inline-block">
+                Alt+N
+              </kbd>
+            </Button>
+          </div>
         ) : (
           <Badge variant="outline" className="text-xs">
             Modo consulta
@@ -605,14 +617,24 @@ export function ProductsPage() {
                   </p>
                 </div>
                 {canEdit && (
-                  <Button
-                    onClick={() =>
-                      setDrawerState({ open: true, mode: 'create' })
-                    }
-                  >
-                    <PlusIcon data-icon="inline-start" />
-                    Crear primer producto
-                  </Button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      onClick={() =>
+                        setDrawerState({ open: true, mode: 'create' })
+                      }
+                    >
+                      <PlusIcon data-icon="inline-start" />
+                      Crear primer producto
+                    </Button>
+                    <Button
+                      variant="outline"
+                      nativeButton={false}
+                      render={<Link to="/catalogo/importar" />}
+                    >
+                      <UploadIcon data-icon="inline-start" />
+                      Importar Excel o CSV
+                    </Button>
+                  </div>
                 )}
               </>
             ) : (

@@ -144,6 +144,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/catalog/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import validated catalog products and initial stock atomically */
+        post: operations["commit-catalog-import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/import/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download bulk catalog import template */
+        get: operations["download-catalog-import-template"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/import/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate a bulk catalog import file without writing */
+        post: operations["validate-catalog-import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/catalog/search": {
         parameters: {
             query?: never;
@@ -458,6 +509,155 @@ export interface components {
              * @example ok
              */
             status: string;
+        };
+        ImportCommitBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ImportCommitBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Opening stock balances created.
+             */
+            balances_created: number;
+            /**
+             * Format: int64
+             * @description New categories created.
+             */
+            categories_created: number;
+            /**
+             * Format: int64
+             * @description Opening initial_stock kardex movements written.
+             */
+            movements_created: number;
+            /**
+             * Format: int64
+             * @description New presentations created.
+             */
+            presentations_created: number;
+            /**
+             * Format: int64
+             * @description New products created.
+             */
+            products_created: number;
+        };
+        ImportRowErrorBody: {
+            /** @description Stable error code for frontend translation. */
+            code: string;
+            /** @description Canonical column key where the error occurred. */
+            column: string;
+            /**
+             * Format: int64
+             * @description Earlier row number that conflicts with this row.
+             */
+            related_row?: number;
+            /**
+             * Format: int64
+             * @description 1-based spreadsheet row or CSV line number.
+             */
+            row: number;
+            /** @description Offending cell value, when applicable. */
+            value?: string;
+        };
+        ImportRowWarningBody: {
+            /** @description Stable warning code. */
+            code: string;
+            /** @description Canonical column key. */
+            column: string;
+            /**
+             * Format: int64
+             * @description 1-based spreadsheet row or CSV line number.
+             */
+            row: number;
+            /** @description Cell value that triggered the warning. */
+            value?: string;
+        };
+        ImportSampleRowBody: {
+            /** @description Normalized barcode. */
+            barcode?: string;
+            /** @description Canonical base inventory unit. */
+            base_unit: string;
+            /** @description Resolved category name. */
+            category?: string;
+            /** @description Base units per presentation. */
+            conversion_factor: string;
+            /**
+             * Format: int64
+             * @description Converted base-unit initial cost in millionths of a peso.
+             */
+            initial_cost_micros?: number;
+            /**
+             * Format: int64
+             * @description Converted base-unit initial stock in thousandths.
+             */
+            initial_stock_milli?: number;
+            /** @description Presentation name. */
+            presentation: string;
+            /** @description Normalized product name. */
+            product_name: string;
+            /**
+             * Format: int64
+             * @description 1-based row number.
+             */
+            row: number;
+            /**
+             * Format: int64
+             * @description Sale price in minor currency units (cents).
+             */
+            sale_price_cents: number;
+            /** @description Tax rate percentage. */
+            tax_rate: string;
+            /** @description Colombian tax classification. */
+            tax_type: string;
+        };
+        ImportSummaryBody: {
+            /** @description Category names that will be created. */
+            new_categories: string[];
+            /**
+             * Format: int64
+             * @description Presentations to create.
+             */
+            presentations: number;
+            /**
+             * Format: int64
+             * @description Distinct products to create.
+             */
+            products: number;
+            /**
+             * Format: int64
+             * @description Distinct products that include opening stock.
+             */
+            products_with_stock: number;
+            /**
+             * Format: int64
+             * @description Total non-empty data rows.
+             */
+            rows: number;
+        };
+        ImportValidationBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ImportValidationBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Total number of blocking errors found.
+             */
+            error_count: number;
+            /** @description Blocking row errors (capped at 500). */
+            errors: components["schemas"]["ImportRowErrorBody"][];
+            /** @description Up to 20 normalized rows for visual verification. */
+            sample: components["schemas"]["ImportSampleRowBody"][];
+            /** @description Aggregated counts for the uploaded file. */
+            summary: components["schemas"]["ImportSummaryBody"];
+            /** @description True when the file can be imported with zero blocking errors. */
+            valid: boolean;
+            /** @description Non-blocking warnings. */
+            warnings: components["schemas"]["ImportRowWarningBody"][];
         };
         LoginInputBody: {
             /**
@@ -1096,6 +1296,119 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LookupResultBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "commit-catalog-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description XLSX or CSV file to import (max 5 MB, 5,000 rows).
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportCommitBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "download-catalog-import-template": {
+        parameters: {
+            query?: {
+                /** @description Template format (xlsx or csv). */
+                format?: "xlsx" | "csv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Content-Disposition"?: string;
+                    "Content-Type"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "validate-catalog-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description XLSX or CSV file to import (max 5 MB, 5,000 rows).
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportValidationBody"];
                 };
             };
             /** @description Error */

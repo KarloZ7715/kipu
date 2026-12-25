@@ -7,6 +7,15 @@ INSERT INTO categories (tenant_id, name)
 VALUES ($1, $2)
 RETURNING *;
 
+-- name: BatchCreateCategories :batchexec
+INSERT INTO categories (tenant_id, id, name)
+VALUES ($1, $2, $3);
+
+-- name: ListCategoryNames :many
+SELECT id, name FROM categories
+WHERE tenant_id = $1
+ORDER BY name, id;
+
 -- name: GetCategory :one
 SELECT c.tenant_id, c.id, c.name, c.created_at, c.updated_at,
        COUNT(p.id)::bigint AS product_count
@@ -46,6 +55,14 @@ WHERE tenant_id = $1 AND id = $2;
 INSERT INTO products (tenant_id, category_id, name, base_unit, min_stock, allow_negative_stock)
 VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING *;
+
+-- name: BatchCreateProducts :batchexec
+INSERT INTO products (tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: ListProductNames :many
+SELECT id, name FROM products
+WHERE tenant_id = $1;
 
 -- name: GetProduct :one
 SELECT * FROM products
@@ -155,6 +172,18 @@ INSERT INTO product_presentations (
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
+
+-- name: BatchCreatePresentations :batchexec
+INSERT INTO product_presentations (
+    tenant_id, id, product_id, name, conversion_factor, barcode,
+    sale_price_cents, price_includes_tax, tax_type, tax_rate
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+
+-- name: ListExistingBarcodes :many
+SELECT barcode FROM product_presentations
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND barcode = ANY(sqlc.arg(barcodes)::text[]);
 
 -- name: GetPresentation :one
 SELECT * FROM product_presentations

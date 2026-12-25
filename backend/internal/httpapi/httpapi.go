@@ -45,6 +45,21 @@ func newAPI(db auth.DB, sessions *scs.SessionManager) (huma.API, http.Handler) {
 	registerAuth(api, db, sessions)
 	registerPIN(api, db, sessions)
 	registerCatalog(api, db)
+	registerCatalogImport(api, db)
 
-	return api, http.NewCrossOriginProtection().Handler(sessions.LoadAndSave(mux))
+	return api, http.NewCrossOriginProtection().Handler(sessions.LoadAndSave(cleanupMultipart(mux)))
+}
+
+// cleanupMultipart removes any spilled multipart temp files from the request
+// cloned by scs's LoadAndSave middleware, including when Huma rejects a request
+// with 422 before the operation handler runs.
+func cleanupMultipart(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if r.MultipartForm != nil {
+				_ = r.MultipartForm.RemoveAll()
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }

@@ -10,6 +10,12 @@ INSERT INTO inventory_movements (
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
+-- name: BatchCreateMovements :batchexec
+INSERT INTO inventory_movements (
+    tenant_id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+
 -- name: ListProductMovements :many
 SELECT * FROM inventory_movements
 WHERE tenant_id = sqlc.arg(tenant_id) AND product_id = sqlc.arg(product_id)
@@ -30,6 +36,10 @@ WHERE tenant_id = sqlc.arg(tenant_id)
 INSERT INTO stock_balances (tenant_id, location_id, product_id, batch_id)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT ON CONSTRAINT stock_balances_key DO NOTHING;
+
+-- name: BatchCreateStockBalances :batchexec
+INSERT INTO stock_balances (tenant_id, location_id, product_id, batch_id, quantity, avg_cost)
+VALUES ($1, $2, $3, $4, $5, $6);
 
 -- LockStockBalance locks one balance until the transaction ends. Callers that
 -- lock several must go in (product_id, batch_id) ascending order.

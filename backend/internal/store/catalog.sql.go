@@ -475,6 +475,68 @@ func (q *Queries) ListCategories(ctx context.Context, tenantID uuid.UUID) ([]Lis
 	return items, nil
 }
 
+const listCategoryNames = `-- name: ListCategoryNames :many
+SELECT id, name FROM categories
+WHERE tenant_id = $1
+ORDER BY name, id
+`
+
+type ListCategoryNamesRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) ListCategoryNames(ctx context.Context, tenantID uuid.UUID) ([]ListCategoryNamesRow, error) {
+	rows, err := q.db.Query(ctx, listCategoryNames, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCategoryNamesRow{}
+	for rows.Next() {
+		var i ListCategoryNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExistingBarcodes = `-- name: ListExistingBarcodes :many
+SELECT barcode FROM product_presentations
+WHERE tenant_id = $1
+  AND barcode = ANY($2::text[])
+`
+
+type ListExistingBarcodesParams struct {
+	TenantID uuid.UUID
+	Barcodes []string
+}
+
+func (q *Queries) ListExistingBarcodes(ctx context.Context, arg ListExistingBarcodesParams) ([]*string, error) {
+	rows, err := q.db.Query(ctx, listExistingBarcodes, arg.TenantID, arg.Barcodes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*string{}
+	for rows.Next() {
+		var barcode *string
+		if err := rows.Scan(&barcode); err != nil {
+			return nil, err
+		}
+		items = append(items, barcode)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPresentationsByProduct = `-- name: ListPresentationsByProduct :many
 SELECT tenant_id, id, product_id, name, conversion_factor, barcode, sale_price_cents, price_includes_tax, tax_type, tax_rate, is_active, created_at, updated_at FROM product_presentations
 WHERE tenant_id = $1 AND product_id = $2
@@ -556,6 +618,36 @@ func (q *Queries) ListPresentationsByProductIDs(ctx context.Context, arg ListPre
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductNames = `-- name: ListProductNames :many
+SELECT id, name FROM products
+WHERE tenant_id = $1
+`
+
+type ListProductNamesRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) ListProductNames(ctx context.Context, tenantID uuid.UUID) ([]ListProductNamesRow, error) {
+	rows, err := q.db.Query(ctx, listProductNames, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProductNamesRow{}
+	for rows.Next() {
+		var i ListProductNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
