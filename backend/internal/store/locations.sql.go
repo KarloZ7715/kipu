@@ -37,6 +37,30 @@ func (q *Queries) CreateLocation(ctx context.Context, arg CreateLocationParams) 
 	return i, err
 }
 
+const getLocation = `-- name: GetLocation :one
+SELECT tenant_id, id, name, address, created_at, updated_at FROM locations
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetLocationParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetLocation(ctx context.Context, arg GetLocationParams) (Location, error) {
+	row := q.db.QueryRow(ctx, getLocation, arg.TenantID, arg.ID)
+	var i Location
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.Name,
+		&i.Address,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listLocations = `-- name: ListLocations :many
 SELECT tenant_id, id, name, address, created_at, updated_at FROM locations
 WHERE tenant_id = $1

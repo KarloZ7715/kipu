@@ -75,9 +75,15 @@ type seededUser struct {
 	tenantID   uuid.UUID
 	userID     uuid.UUID
 	locationID uuid.UUID
-	// categoryID and productID are set only after seedCatalog.
-	categoryID uuid.UUID
-	productID  uuid.UUID
+	// categoryID, productID, and presentationID are set after seedCatalog.
+	categoryID     uuid.UUID
+	productID      uuid.UUID
+	presentationID uuid.UUID
+	// movementID is set after seedStock.
+	movementID uuid.UUID
+	// supplierID and purchaseID are set after seedPurchase.
+	supplierID uuid.UUID
+	purchaseID uuid.UUID
 }
 
 // seedUser creates a tenant, a location, and an owner with the given email,

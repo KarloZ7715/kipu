@@ -83,9 +83,11 @@ func seedCatalog(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser)
 	owner.productID = product.ID
 
 	barcode := sharedBarcode
-	if _, err := q.CreatePresentation(ctx, presentationParams(owner, "Tablet x1", &barcode)); err != nil {
+	pres, err := q.CreatePresentation(ctx, presentationParams(owner, "Tablet x1", &barcode))
+	if err != nil {
 		t.Fatalf("create presentation: %v", err)
 	}
+	owner.presentationID = pres.ID
 	return owner
 }
 

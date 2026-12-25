@@ -182,17 +182,3 @@ func execBatch(what string, br batchExecer) error {
 	}
 	return firstErr
 }
-
-// roundHalfUpDiv divides num by den (both non-negative, den > 0) with half-up
-// rounding and verifies the result fits maxCostMicros.
-func roundHalfUpDiv(num, den *big.Int) (int64, error) {
-	q, r := new(big.Int).QuoRem(num, den, new(big.Int))
-	twiceR := new(big.Int).Lsh(r, 1)
-	if twiceR.Cmp(den) >= 0 {
-		q.Add(q, big.NewInt(1))
-	}
-	if !q.IsInt64() || q.Int64() > maxCostMicros {
-		return 0, fmt.Errorf("%w: average cost out of range", ErrInvalidMovement)
-	}
-	return q.Int64(), nil
-}
