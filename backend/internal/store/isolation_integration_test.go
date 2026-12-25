@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
@@ -160,6 +161,64 @@ var tenantTables = []tenantTable{
 			})
 		},
 	},
+	{
+		name:     "suppliers",
+		countAll: "SELECT count(*) FROM suppliers",
+		countOf:  "SELECT count(*) FROM suppliers WHERE tenant_id = $1",
+		updateOf: "UPDATE suppliers SET name = 'Hijacked' WHERE tenant_id = $1",
+		deleteOf: "DELETE FROM suppliers WHERE tenant_id = $1",
+		moveAll:  "UPDATE suppliers SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateSupplier(ctx, store.CreateSupplierParams{TenantID: victim.tenantID, Name: "Injected Supplier"})
+			return err
+		},
+	},
+	{
+		name:     "purchases",
+		countAll: "SELECT count(*) FROM purchases",
+		countOf:  "SELECT count(*) FROM purchases WHERE tenant_id = $1",
+		// kipu_app cannot update or delete posted purchases, so moveAll fails
+		// with insufficient privilege (42501) before row-level security.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE purchases SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
+				TenantID:    victim.tenantID,
+				SupplierID:  victim.supplierID,
+				LocationID:  victim.locationID,
+				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true},
+				TotalCents:  100_000,
+				CreatedBy:   victim.userID,
+			})
+			return err
+		},
+	},
+	{
+		name:     "purchase_items",
+		countAll: "SELECT count(*) FROM purchase_items",
+		countOf:  "SELECT count(*) FROM purchase_items WHERE tenant_id = $1",
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE purchase_items SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreatePurchaseItem(ctx, store.CreatePurchaseItemParams{
+				TenantID:         victim.tenantID,
+				PurchaseID:       victim.purchaseID,
+				LineNumber:       2,
+				ProductID:        victim.productID,
+				PresentationID:   victim.presentationID,
+				MovementID:       victim.movementID,
+				Quantity:         numeric("1"),
+				ConversionFactor: numeric("1"),
+				BaseQuantity:     numeric("1"),
+				UnitCostCents:    100_000,
+				BaseUnitCost:     numeric("1000"),
+				LineTotalCents:   100_000,
+			})
+			return err
+		},
+	},
 }
 
 // seedTwoTenants seeds a victim and an attacker and leaves the transaction
@@ -167,8 +226,8 @@ var tenantTables = []tenantTable{
 func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, victim seededUser) {
 	t.Helper()
 
-	victim = seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com")))
-	attacker = seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com")))
+	victim = seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com"))))
+	attacker = seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com"))))
 	return attacker, victim
 }
 

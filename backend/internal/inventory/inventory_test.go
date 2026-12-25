@@ -152,3 +152,75 @@ func TestNumericRejectsLossyOrInvalidValues(t *testing.T) {
 		})
 	}
 }
+
+func TestMovingAverageCost(t *testing.T) {
+	tests := []struct {
+		name     string
+		qty      int64
+		avg      int64
+		inQty    int64
+		inCost   int64
+		wantCost int64
+	}{
+		{
+			name: "exact blend",
+			qty:  10 * QtyScale, avg: 100 * CostScale,
+			inQty: 5 * QtyScale, inCost: 130 * CostScale,
+			wantCost: 110 * CostScale,
+		},
+		{
+			name: "rounds down below half",
+			qty:  2 * QtyScale, avg: 1 * CostScale,
+			inQty: 1 * QtyScale, inCost: 2 * CostScale,
+			wantCost: 1_333_333,
+		},
+		{
+			name: "rounds up above half",
+			qty:  1 * QtyScale, avg: 1 * CostScale,
+			inQty: 2 * QtyScale, inCost: 2 * CostScale,
+			wantCost: 1_666_667,
+		},
+		{
+			name: "half tie rounds up",
+			qty:  1 * QtyScale, avg: 1,
+			inQty: 1 * QtyScale, inCost: 2,
+			wantCost: 2,
+		},
+		{
+			name: "zero prior stock adopts incoming cost",
+			qty:  0, avg: 999 * CostScale,
+			inQty: 5 * QtyScale, inCost: 100 * CostScale,
+			wantCost: 100 * CostScale,
+		},
+		{
+			name: "negative prior stock adopts incoming cost",
+			qty:  -5 * QtyScale, avg: 999 * CostScale,
+			inQty: 2 * QtyScale, inCost: 200 * CostScale,
+			wantCost: 200 * CostScale,
+		},
+		{
+			name: "zero-cost purchase lowers average",
+			qty:  10 * QtyScale, avg: 100 * CostScale,
+			inQty: 10 * QtyScale, inCost: 0,
+			wantCost: 50 * CostScale,
+		},
+		{
+			name: "max quantity and max cost without overflow",
+			qty:  maxQtyMilli - QtyScale, avg: maxCostMicros,
+			inQty: QtyScale, inCost: maxCostMicros,
+			wantCost: maxCostMicros,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := movingAverageCost(tt.qty, tt.avg, tt.inQty, tt.inCost)
+			if err != nil {
+				t.Fatalf("movingAverageCost: %v", err)
+			}
+			if got != tt.wantCost {
+				t.Fatalf("got %d, want %d", got, tt.wantCost)
+			}
+		})
+	}
+}

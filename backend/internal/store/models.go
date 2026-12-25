@@ -78,6 +78,36 @@ type ProductPresentation struct {
 	UpdatedAt        time.Time
 }
 
+type Purchase struct {
+	TenantID              uuid.UUID
+	ID                    uuid.UUID
+	SupplierID            uuid.UUID
+	LocationID            uuid.UUID
+	SupplierInvoiceNumber *string
+	PurchasedOn           pgtype.Date
+	Status                string
+	TotalCents            int64
+	CreatedBy             uuid.UUID
+	CreatedAt             time.Time
+}
+
+type PurchaseItem struct {
+	TenantID         uuid.UUID
+	ID               uuid.UUID
+	PurchaseID       uuid.UUID
+	LineNumber       int32
+	ProductID        uuid.UUID
+	PresentationID   uuid.UUID
+	MovementID       uuid.UUID
+	Quantity         pgtype.Numeric
+	ConversionFactor pgtype.Numeric
+	BaseQuantity     pgtype.Numeric
+	UnitCostCents    int64
+	BaseUnitCost     pgtype.Numeric
+	LineTotalCents   int64
+	CreatedAt        time.Time
+}
+
 type Session struct {
 	Token  string
 	Data   []byte
@@ -94,6 +124,20 @@ type StockBalance struct {
 	AvgCost    pgtype.Numeric
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+}
+
+type Supplier struct {
+	TenantID    uuid.UUID
+	ID          uuid.UUID
+	Name        string
+	Nit         *string
+	ContactName *string
+	Phone       *string
+	Email       *string
+	Address     *string
+	IsActive    bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type Tenant struct {

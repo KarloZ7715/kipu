@@ -137,7 +137,12 @@ func (m Movement) validate() error {
 // outbound movement that would take a balance below zero fails with
 // *InsufficientStockError unless the product, or its tenant when the product
 // does not say, allows negative stock. On any error the caller must roll tx
-// back. avg_cost is left unchanged.
+// back.
+//
+// Each MovementPurchaseIn recalculates stock_balances.avg_cost using moving
+// weighted average cost (adopting UnitCostMicros when prior stock is <= 0).
+// Other movement types leave avg_cost unchanged; opening stock should use
+// ApplyInitialStock.
 //
 // The returned rows are in the same order as movements.
 func ApplyMovements(ctx context.Context, tx pgx.Tx, movements []Movement) ([]store.InventoryMovement, error) {
@@ -254,6 +259,10 @@ func applyToBalance(ctx context.Context, q *store.Queries, p auth.Principal, all
 	if err != nil {
 		return fmt.Errorf("inventory: read stock balance %s: %w", balance.ID, err)
 	}
+	avg, err := fromNumeric(balance.AvgCost, costExp)
+	if err != nil {
+		return fmt.Errorf("inventory: read stock avg_cost %s: %w", balance.ID, err)
+	}
 
 	for _, i := range group {
 		m := movements[i]
@@ -269,6 +278,14 @@ func applyToBalance(ctx context.Context, q *store.Queries, p auth.Principal, all
 				AvailableMilli: qty,
 				RequestedMilli: -m.QtyMilli,
 			}
+		}
+
+		if m.Type == MovementPurchaseIn {
+			nextAvg, err := movingAverageCost(qty, avg, m.QtyMilli, m.UnitCostMicros)
+			if err != nil {
+				return fmt.Errorf("inventory: moving average cost: %w", err)
+			}
+			avg = nextAvg
 		}
 
 		row, err := q.CreateMovement(ctx, store.CreateMovementParams{
@@ -290,7 +307,7 @@ func applyToBalance(ctx context.Context, q *store.Queries, p auth.Principal, all
 
 	if _, err := q.UpdateStockBalance(ctx, store.UpdateStockBalanceParams{
 		Quantity: toNumeric(qty, qtyExp),
-		AvgCost:  balance.AvgCost,
+		AvgCost:  toNumeric(avg, costExp),
 		TenantID: p.TenantID,
 		ID:       balance.ID,
 	}); err != nil {

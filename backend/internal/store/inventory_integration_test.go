@@ -50,9 +50,11 @@ func seedStock(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser) s
 	setTenant(ctx, t, tx, owner.tenantID)
 	q := store.New(tx)
 
-	if _, err := q.CreateMovement(ctx, movementParams(owner, "initial_stock", "10")); err != nil {
+	mov, err := q.CreateMovement(ctx, movementParams(owner, "initial_stock", "10"))
+	if err != nil {
 		t.Fatalf("create movement: %v", err)
 	}
+	owner.movementID = mov.ID
 	ensureBalance(ctx, t, q, owner, nil)
 	return owner
 }

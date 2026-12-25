@@ -516,3 +516,171 @@ func TestApplyInitialStockRejectsAnotherTenantsProduct(t *testing.T) {
 		t.Fatal("victim got a stock balance")
 	}
 }
+
+func (f fixture) purchase(product int, batchID *uuid.UUID, qtyMilli, unitCostMicros int64) inventory.Movement {
+	return inventory.Movement{
+		LocationID:     f.locationID,
+		ProductID:      f.products[product],
+		BatchID:        batchID,
+		Type:           inventory.MovementPurchaseIn,
+		QtyMilli:       qtyMilli,
+		UnitCostMicros: unitCostMicros,
+	}
+}
+
+func (f fixture) requireBalanceAndAvgCost(t *testing.T, db database.Beginner, product int, batchID *uuid.UUID, wantQty, wantAvg int64) {
+	t.Helper()
+
+	f.requireBalance(t, db, product, batchID, wantQty)
+	qty, avg, ok := f.balanceWithAvgCost(t, db, product, batchID)
+	if !ok || qty != wantQty || avg != wantAvg {
+		t.Fatalf("product %d batch %v = (qty=%d, avg=%d, ok=%v), want (%d, %d, true)",
+			product, batchID, qty, avg, ok, wantQty, wantAvg)
+	}
+}
+
+func TestApplyMovementsMovingWeightedAverageCost(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	f := seed(t, tx, true, nil, nil, nil, nil)
+	lot := ptr(uuid.New())
+
+	// Product 0: zero -> 10 @ $100 -> +5 @ $130 => 15 @ $110.
+	// Sale, return_in, adjustment_in, writeoff must leave avg_cost unchanged.
+	if _, err := f.apply(t, tx,
+		f.purchase(0, nil, 10_000, 100*inventory.CostScale),
+		f.purchase(0, nil, 5_000, 130*inventory.CostScale),
+	); err != nil {
+		t.Fatalf("product 0 purchases: %v", err)
+	}
+	f.requireBalanceAndAvgCost(t, tx, 0, nil, 15_000, 110*inventory.CostScale)
+
+	if _, err := f.apply(t, tx,
+		f.movement(0, nil, inventory.MovementSaleOut, -3_000),
+		f.movement(0, nil, inventory.MovementReturnIn, 1_000),
+		f.movement(0, nil, inventory.MovementAdjustmentIn, 2_000),
+		f.movement(0, nil, inventory.MovementWriteoff, -1_000),
+	); err != nil {
+		t.Fatalf("non-purchase movements: %v", err)
+	}
+	f.requireBalanceAndAvgCost(t, tx, 0, nil, 14_000, 110*inventory.CostScale)
+
+	// Separate lot on Product 0 tracks its own independent average cost.
+	if _, err := f.apply(t, tx, f.purchase(0, lot, 4_000, 250*inventory.CostScale)); err != nil {
+		t.Fatalf("product 0 lot purchase: %v", err)
+	}
+	f.requireBalanceAndAvgCost(t, tx, 0, lot, 4_000, 250*inventory.CostScale)
+	f.requireBalanceAndAvgCost(t, tx, 0, nil, 14_000, 110*inventory.CostScale)
+
+	// Product 1: negative stock (-5) -> buy 2 @ $200 => -3 @ $200 -> buy 10 @ $300 => 7 @ $300.
+	if _, err := f.apply(t, tx, f.movement(1, nil, inventory.MovementSaleOut, -5_000)); err != nil {
+		t.Fatalf("product 1 negative sale: %v", err)
+	}
+	if _, err := f.apply(t, tx, f.purchase(1, nil, 2_000, 200*inventory.CostScale)); err != nil {
+		t.Fatalf("product 1 first purchase on negative: %v", err)
+	}
+	f.requireBalanceAndAvgCost(t, tx, 1, nil, -3_000, 200*inventory.CostScale)
+
+	if _, err := f.apply(t, tx, f.purchase(1, nil, 10_000, 300*inventory.CostScale)); err != nil {
+		t.Fatalf("product 1 second purchase on negative: %v", err)
+	}
+	f.requireBalanceAndAvgCost(t, tx, 1, nil, 7_000, 300*inventory.CostScale)
+
+	// Product 2 vs Product 3: mixed order in one call.
+	// Start both at 10 @ $100.
+	if _, err := f.apply(t, tx,
+		f.purchase(2, nil, 10_000, 100*inventory.CostScale),
+		f.purchase(3, nil, 10_000, 100*inventory.CostScale),
+	); err != nil {
+		t.Fatalf("seed products 2 & 3: %v", err)
+	}
+	// Product 2: sell 10 (hits 0), then buy 5 @ $200 => 5 @ $200.
+	// Product 3: buy 5 @ $200 (15 @ $133.333333), then sell 10 => 5 @ $133.333333.
+	if _, err := f.apply(t, tx,
+		f.movement(2, nil, inventory.MovementSaleOut, -10_000),
+		f.purchase(2, nil, 5_000, 200*inventory.CostScale),
+		f.purchase(3, nil, 5_000, 200*inventory.CostScale),
+		f.movement(3, nil, inventory.MovementSaleOut, -10_000),
+	); err != nil {
+		t.Fatalf("mixed movements: %v", err)
+	}
+	f.requireBalanceAndAvgCost(t, tx, 2, nil, 5_000, 200*inventory.CostScale)
+	f.requireBalanceAndAvgCost(t, tx, 3, nil, 5_000, 133_333_333)
+}
+
+func TestApplyMovementsPurchaseRollbackPreservesAvgCost(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	f := seed(t, tx, false, nil, nil)
+
+	// Pick the product with the smaller UUID so ApplyMovements commits its
+	// UpdateStockBalance before hitting the failing sale on the second product.
+	first, second := 0, 1
+	if f.products[0].String() > f.products[1].String() {
+		first, second = 1, 0
+	}
+
+	if _, err := f.apply(t, tx, f.purchase(first, nil, 5_000, 100*inventory.CostScale)); err != nil {
+		t.Fatalf("initial purchase: %v", err)
+	}
+	_, err := f.apply(t, tx,
+		f.purchase(first, nil, 5_000, 500*inventory.CostScale),
+		f.movement(second, nil, inventory.MovementSaleOut, -1_000),
+	)
+	if !errors.Is(err, inventory.ErrInsufficientStock) {
+		t.Fatalf("err = %v, want ErrInsufficientStock", err)
+	}
+	f.requireBalanceAndAvgCost(t, tx, first, nil, 5_000, 100*inventory.CostScale)
+}
+
+func TestConcurrentPurchasesMaintainAccurateMovingAverageCost(t *testing.T) {
+	const workers = 12
+	pool := appPool(t, workers+2)
+	f := seed(t, pool, true, nil)
+
+	// Each worker purchases 2 units at widely spaced costs ($100, $200, ..., $1,200)
+	// against a balance that does not exist yet.
+	const qtyPerWorker = 2_000
+	var totalQty int64
+	totalValue := new(big.Int)
+	for w := range workers {
+		cost := int64(w+1) * 100 * inventory.CostScale
+		totalQty += qtyPerWorker
+		totalValue.Add(totalValue, new(big.Int).Mul(big.NewInt(qtyPerWorker), big.NewInt(cost)))
+	}
+	exactWeightedAvg := new(big.Int).Quo(totalValue, big.NewInt(totalQty)).Int64()
+
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		cost := int64(w+1) * 100 * inventory.CostScale
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, err := f.apply(t, pool, f.purchase(0, nil, qtyPerWorker, cost)); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Errorf("concurrent purchase: %v", err)
+	}
+
+	f.requireBalance(t, pool, 0, nil, totalQty)
+	_, gotAvg, ok := f.balanceWithAvgCost(t, pool, 0, nil)
+	if !ok {
+		t.Fatal("missing stock balance after concurrent purchases")
+	}
+	diff := gotAvg - exactWeightedAvg
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > workers/2 {
+		t.Fatalf("avg_cost = %d, want within %d micros of exact weighted avg %d (diff=%d)",
+			gotAvg, workers/2, exactWeightedAvg, diff)
+	}
+}

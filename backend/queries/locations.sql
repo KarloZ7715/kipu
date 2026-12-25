@@ -7,3 +7,7 @@ RETURNING *;
 SELECT * FROM locations
 WHERE tenant_id = $1
 ORDER BY created_at, id;
+
+-- name: GetLocation :one
+SELECT * FROM locations
+WHERE tenant_id = $1 AND id = $2;
