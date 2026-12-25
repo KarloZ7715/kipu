@@ -74,6 +74,9 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 - `GET /auth/pin-users`: lists the tenant's active cashiers with a PIN, for the POS cashier picker.
 - `POST /auth/pin-switch`: switches the active user to another cashier of the session's tenant with their 4 to 6 digit PIN, without a full logout, and rotates the session token. A wrong PIN returns `403`; after 5 wrong PINs in a row that cashier's PIN is locked for 15 minutes (`429`), counted in Postgres.
 - `PUT /auth/me/pin`: lets a cashier set their own PIN after confirming their password (`204`). Only cashiers can have a PIN.
+- `GET /catalog/import/template?format=xlsx|csv`: downloads the bulk catalog import template (`owner`, `admin`).
+- `POST /catalog/import/validate`: dry-run validation of an uploaded XLSX/CSV catalog file with row-level errors and sample preview (`owner`, `admin`).
+- `POST /catalog/import`: atomically imports validated products, presentations, categories, and opening `initial_stock` movements (`owner`, `admin`).
 - `GET /openapi.json` and `GET /openapi.yaml`: generated OpenAPI 3.1 spec.
 - `GET /docs`: interactive API reference.
 

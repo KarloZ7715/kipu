@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { KipuToastProvider } from '@/components/brand/kipu-toasts'
 import { AppShell } from '@/components/layout/app-shell'
 import { CategoriesPage } from '@/pages/catalog/categories-page'
+import { ImportCatalogPage } from '@/pages/catalog/import-catalog-page'
 import { ProductsPage } from '@/pages/catalog/products-page'
 import { HomePage } from '@/pages/home'
 import { LoginPage } from '@/pages/login'
@@ -70,6 +71,7 @@ export default function App() {
                 element={<Navigate to="/catalogo/productos" replace />}
               />
               <Route path="catalogo/productos" element={<ProductsPage />} />
+              <Route path="catalogo/importar" element={<ImportCatalogPage />} />
               <Route path="catalogo/categorias" element={<CategoriesPage />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />

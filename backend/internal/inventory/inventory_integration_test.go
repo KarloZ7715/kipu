@@ -379,3 +379,140 @@ func TestConcurrentApplyMovementsDoNotDeadlock(t *testing.T) {
 	}
 	f.requireBalance(t, pool, 0, lot, -sold)
 }
+
+func (f fixture) balanceWithAvgCost(t *testing.T, db database.Beginner, product int, batchID *uuid.UUID) (qtyMilli, avgCostMicros int64, ok bool) {
+	t.Helper()
+
+	err := database.WithTenant(t.Context(), db, f.tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(t.Context(), `
+SELECT (quantity * 1000)::bigint, (avg_cost * 1000000)::bigint FROM stock_balances
+WHERE tenant_id = $1 AND location_id = $2 AND product_id = $3 AND batch_id IS NOT DISTINCT FROM $4`,
+			f.tenantID, f.locationID, f.products[product], batchID).Scan(&qtyMilli, &avgCostMicros)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ok = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("read balanceWithAvgCost: %v", err)
+	}
+	return qtyMilli, avgCostMicros, ok
+}
+
+func TestApplyInitialStockWeightedAvgCostAndZeroQtyCost(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	f := seed(t, tx, true, nil, nil)
+
+	// Product 0 receives two opening stock rows:
+	//   3 units @ $100.00 + 1 unit @ $200.00 => 4 units @ $125.00
+	// Product 1 receives zero stock with an opening cost basis of $1,500.50.
+	items := []inventory.InitialStockItem{
+		{
+			LocationID:     f.locationID,
+			ProductID:      f.products[0],
+			QtyMilli:       3_000,
+			UnitCostMicros: 100_000_000,
+		},
+		{
+			LocationID:     f.locationID,
+			ProductID:      f.products[0],
+			QtyMilli:       1_000,
+			UnitCostMicros: 200_000_000,
+		},
+		{
+			LocationID:     f.locationID,
+			ProductID:      f.products[1],
+			QtyMilli:       0,
+			UnitCostMicros: 1_500_500_000,
+		},
+	}
+
+	ctx := f.ctx(t)
+	err := database.WithTenant(ctx, tx, f.tenantID, func(inner pgx.Tx) error {
+		return inventory.ApplyInitialStock(ctx, inner, items)
+	})
+	if err != nil {
+		t.Fatalf("ApplyInitialStock: %v", err)
+	}
+
+	// Product 0: balance matches SUM(movements), weighted avg_cost = $125.
+	f.requireBalance(t, tx, 0, nil, 4_000)
+	qty0, avg0, ok0 := f.balanceWithAvgCost(t, tx, 0, nil)
+	if !ok0 || qty0 != 4_000 || avg0 != 125_000_000 {
+		t.Fatalf("product 0 = (%d, %d, %v), want (4000, 125000000, true)", qty0, avg0, ok0)
+	}
+
+	// Verify movements are initial_stock authored by f.userID.
+	var movCount int
+	var createdBy uuid.UUID
+	err = database.WithTenant(ctx, tx, f.tenantID, func(inner pgx.Tx) error {
+		return inner.QueryRow(ctx, `
+SELECT count(*), min(created_by::text)::uuid FROM inventory_movements
+WHERE tenant_id = $1 AND product_id = $2 AND movement_type = 'initial_stock'`,
+			f.tenantID, f.products[0]).Scan(&movCount, &createdBy)
+	})
+	if err != nil {
+		t.Fatalf("check movements: %v", err)
+	}
+	if movCount != 2 || createdBy != f.userID {
+		t.Fatalf("movements = (%d, %s), want (2, %s)", movCount, createdBy, f.userID)
+	}
+
+	// Product 1: zero quantity balance with avg_cost set, and zero movements.
+	qty1, avg1, ok1 := f.balanceWithAvgCost(t, tx, 1, nil)
+	if !ok1 || qty1 != 0 || avg1 != 1_500_500_000 {
+		t.Fatalf("product 1 = (%d, %d, %v), want (0, 1500500000, true)", qty1, avg1, ok1)
+	}
+	var movCount1 int
+	err = database.WithTenant(ctx, tx, f.tenantID, func(inner pgx.Tx) error {
+		return inner.QueryRow(ctx, `
+SELECT count(*) FROM inventory_movements
+WHERE tenant_id = $1 AND product_id = $2`,
+			f.tenantID, f.products[1]).Scan(&movCount1)
+	})
+	if err != nil {
+		t.Fatalf("check movements product 1: %v", err)
+	}
+	if movCount1 != 0 {
+		t.Fatalf("product 1 movements = %d, want 0", movCount1)
+	}
+
+	// Calling ApplyInitialStock again for product 0 must fail loudly (no ON CONFLICT).
+	err = database.WithTenant(ctx, tx, f.tenantID, func(inner pgx.Tx) error {
+		return inventory.ApplyInitialStock(ctx, inner, []inventory.InitialStockItem{{
+			LocationID:     f.locationID,
+			ProductID:      f.products[0],
+			QtyMilli:       1_000,
+			UnitCostMicros: 100_000_000,
+		}})
+	})
+	if err == nil {
+		t.Fatal("second ApplyInitialStock succeeded, want unique violation error")
+	}
+}
+
+func TestApplyInitialStockRejectsAnotherTenantsProduct(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	victim := seed(t, tx, true, nil)
+	attacker := seed(t, tx, true, nil)
+
+	ctx := attacker.ctx(t)
+	err := database.WithTenant(ctx, tx, attacker.tenantID, func(inner pgx.Tx) error {
+		return inventory.ApplyInitialStock(ctx, inner, []inventory.InitialStockItem{{
+			LocationID:     attacker.locationID,
+			ProductID:      victim.products[0],
+			QtyMilli:       1_000,
+			UnitCostMicros: 50_000_000,
+		}})
+	})
+	if err == nil {
+		t.Fatal("cross-tenant ApplyInitialStock succeeded, want FK/RLS error")
+	}
+	if _, ok := victim.balance(t, tx, 0, nil); ok {
+		t.Fatal("victim got a stock balance")
+	}
+}

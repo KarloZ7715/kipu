@@ -16,6 +16,11 @@ export type CreatePresentationPayload =
   components['schemas']['PresentationCreateFields']
 export type UpdatePresentationPayload =
   components['schemas']['UpdatePresentationInputBody']
+export type ImportValidationReport =
+  components['schemas']['ImportValidationBody']
+export type ImportCommitResult = components['schemas']['ImportCommitBody']
+export type ImportRowError = components['schemas']['ImportRowErrorBody']
+export type ImportRowWarning = components['schemas']['ImportRowWarningBody']
 
 type ProblemError = components['schemas']['ErrorModel'] | undefined
 
@@ -155,6 +160,53 @@ export async function deletePresentation(id: string): Promise<void> {
       'No pudimos eliminar la presentación.',
     )
   }
+}
+
+export function getImportTemplateUrl(format: 'xlsx' | 'csv'): string {
+  return `${API_URL}/catalog/import/template?format=${format}`
+}
+
+function buildImportFormData(file: File): FormData {
+  const fd = new FormData()
+  fd.append('file', file, file.name)
+  return fd
+}
+
+export async function validateCatalogImport(
+  file: File,
+): Promise<ImportValidationReport> {
+  const { data, error, response } = await apiClient.POST(
+    '/catalog/import/validate',
+    {
+      body: { file: '' },
+      bodySerializer: () => buildImportFormData(file),
+    },
+  )
+  if (!response.ok || !data) {
+    throw toHttpError(
+      response.status,
+      error,
+      'No pudimos validar el archivo de importación.',
+    )
+  }
+  return data
+}
+
+export async function commitCatalogImport(
+  file: File,
+): Promise<ImportCommitResult> {
+  const { data, error, response } = await apiClient.POST('/catalog/import', {
+    body: { file: '' },
+    bodySerializer: () => buildImportFormData(file),
+  })
+  if (!response.ok || !data) {
+    throw toHttpError(
+      response.status,
+      error,
+      'No pudimos completar la importación.',
+    )
+  }
+  return data
 }
 
 function mapProductSorter(sorters?: CrudSort[]): ProductSort | undefined {
