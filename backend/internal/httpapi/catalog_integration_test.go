@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -971,5 +972,184 @@ func TestCatalogBatchPresentationsAtomicCreateCountsSearchAndBaseUnitLock(t *tes
 	rawList := env.do(http.MethodGet, "/products?q=diana", owner, nil)
 	if !strings.Contains(rawList.Body.String(), `"presentations":[]`) {
 		t.Errorf("expected non-null empty presentations array in JSON, got: %s", rawList.Body.String())
+	}
+}
+
+func TestListProductsSort(t *testing.T) {
+	env, cookiesA, _ := setupCatalogTest(t)
+	owner := cookiesA[auth.RoleOwner]
+
+	// Seed products in shuffled ID order with tied timestamps and duplicate names
+	// to prove deterministic id tie-breaking across pages without relying on insertion order.
+	idBanana := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	idArrozLow := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	idArrozHigh := uuid.MustParse("00000000-0000-0000-0000-000000000003")
+	idCherry := uuid.MustParse("00000000-0000-0000-0000-000000000004")
+	idZebra := uuid.MustParse("00000000-0000-0000-0000-000000000005")
+
+	type seeded struct {
+		id        uuid.UUID
+		name      string
+		isActive  bool
+		createdAt string
+		updatedAt string
+	}
+	rows := []seeded{
+		{id: idArrozHigh, name: "Arroz", isActive: true, createdAt: "2026-01-02T10:00:00Z", updatedAt: "2026-01-02T10:00:00Z"},
+		{id: idCherry, name: "Cherry", isActive: true, createdAt: "2026-01-03T10:00:00Z", updatedAt: "2026-01-01T10:00:00Z"},
+		{id: idBanana, name: "Banana", isActive: true, createdAt: "2026-01-01T10:00:00Z", updatedAt: "2026-01-03T10:00:00Z"},
+		{id: idZebra, name: "Zebra", isActive: false, createdAt: "2026-01-04T10:00:00Z", updatedAt: "2026-01-04T10:00:00Z"},
+		{id: idArrozLow, name: "Arroz", isActive: true, createdAt: "2026-01-02T10:00:00Z", updatedAt: "2026-01-02T10:00:00Z"},
+	}
+
+	err := database.WithTenant(env.ctx, env.tx, env.tenantA, func(sub pgx.Tx) error {
+		for _, r := range rows {
+			if _, err := sub.Exec(env.ctx, `
+				INSERT INTO products (tenant_id, id, name, base_unit, is_active, created_at, updated_at)
+				VALUES ($1, $2, $3, 'unit', $4, $5::timestamptz, $6::timestamptz)
+			`, env.tenantA, r.id, r.name, r.isActive, r.createdAt, r.updatedAt); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("seed sorted products: %v", err)
+	}
+
+	fetchIDs := func(path string) []uuid.UUID {
+		t.Helper()
+		rec := env.do(http.MethodGet, path, owner, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d: %s", path, rec.Code, rec.Body.String())
+		}
+		resp := decodeJSON[struct {
+			Items []ProductDetailBody `json:"items"`
+			Total int64               `json:"total"`
+		}](t, rec)
+		ids := make([]uuid.UUID, 0, len(resp.Items))
+		for _, item := range resp.Items {
+			ids = append(ids, item.ID)
+		}
+		return ids
+	}
+
+	assertIDs := func(label string, got, want []uuid.UUID) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s: got %v, want %v", label, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s: got %v, want %v", label, got, want)
+			}
+		}
+	}
+
+	// Default (omitted) and explicit name_asc / name_desc, including duplicate-name id tie-break.
+	assertIDs("default", fetchIDs("/products?is_active=true"), []uuid.UUID{idArrozLow, idArrozHigh, idBanana, idCherry})
+	assertIDs("name_asc", fetchIDs("/products?is_active=true&sort=name_asc"), []uuid.UUID{idArrozLow, idArrozHigh, idBanana, idCherry})
+	assertIDs("name_desc", fetchIDs("/products?is_active=true&sort=name_desc"), []uuid.UUID{idCherry, idBanana, idArrozHigh, idArrozLow})
+
+	// Tied timestamps (idArrozLow vs idArrozHigh): DESC breaks ties by id DESC, ASC by id ASC.
+	assertIDs("created_desc", fetchIDs("/products?is_active=true&sort=created_desc"), []uuid.UUID{idCherry, idArrozHigh, idArrozLow, idBanana})
+	assertIDs("created_asc", fetchIDs("/products?is_active=true&sort=created_asc"), []uuid.UUID{idBanana, idArrozLow, idArrozHigh, idCherry})
+	assertIDs("updated_desc", fetchIDs("/products?is_active=true&sort=updated_desc"), []uuid.UUID{idBanana, idArrozHigh, idArrozLow, idCherry})
+
+	// Without is_active filter, Zebra (inactive, newest) appears first on created_desc.
+	assertIDs("all created_desc", fetchIDs("/products?sort=created_desc"), []uuid.UUID{idZebra, idCherry, idArrozHigh, idArrozLow, idBanana})
+
+	// Paginating 1 row at a time produces the exact same sequence for both name and timestamp tie-breaks.
+	for _, tc := range []struct {
+		sort string
+		want []uuid.UUID
+	}{
+		{sort: "name_asc", want: []uuid.UUID{idArrozLow, idArrozHigh, idBanana, idCherry}},
+		{sort: "name_desc", want: []uuid.UUID{idCherry, idBanana, idArrozHigh, idArrozLow}},
+		{sort: "created_desc", want: []uuid.UUID{idCherry, idArrozHigh, idArrozLow, idBanana}},
+	} {
+		var paged []uuid.UUID
+		for offset := range 4 {
+			ids := fetchIDs("/products?is_active=true&sort=" + tc.sort + "&limit=1&offset=" + strconv.Itoa(offset))
+			paged = append(paged, ids...)
+		}
+		assertIDs("paginated "+tc.sort, paged, tc.want)
+	}
+
+	// Presentation create, update (e.g. price edit), and delete bump parent product updated_at
+	// so the product moves to the top under sort=updated_desc.
+	// 1) Create presentation on Cherry (oldest updated_at: 2026-01-01) -> moves to top of updated_desc.
+	rec := env.do(http.MethodPost, "/products/"+idCherry.String()+"/presentations", owner, map[string]any{
+		"name":              "Unidad",
+		"conversion_factor": "1",
+		"sale_price_cents":  500000,
+		"tax_type":          "exento",
+		"tax_rate":          "0",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST presentation = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := fetchIDs("/products?is_active=true&sort=updated_desc"); got[0] != idCherry {
+		t.Fatalf("after create presentation, updated_desc first = %v, want %v (Cherry)", got[0], idCherry)
+	}
+
+	// 2) Update presentation on ArrozLow (updated_at: 2026-01-02) -> create first on ArrozHigh?
+	// Seed a presentation directly on ArrozLow (leaving ArrozLow.updated_at in 2026-01-02),
+	// then update its price via PUT and verify ArrozLow rises above Banana (2026-01-03).
+	var arrozPresID uuid.UUID
+	if err := database.WithTenant(env.ctx, env.tx, env.tenantA, func(sub pgx.Tx) error {
+		return sub.QueryRow(env.ctx, `
+			INSERT INTO product_presentations (
+				tenant_id, product_id, name, conversion_factor,
+				sale_price_cents, price_includes_tax, tax_type, tax_rate
+			) VALUES ($1, $2, 'Bolsa 500g', 1, 250000, true, 'exento', 0)
+			RETURNING id
+		`, env.tenantA, idArrozLow).Scan(&arrozPresID)
+	}); err != nil {
+		t.Fatalf("seed presentation on ArrozLow: %v", err)
+	}
+	rec = env.do(http.MethodPut, "/presentations/"+arrozPresID.String(), owner, map[string]any{
+		"name":               "Bolsa 500g",
+		"conversion_factor":  "1",
+		"barcode":            nil,
+		"sale_price_cents":   280000,
+		"price_includes_tax": true,
+		"tax_type":           "exento",
+		"tax_rate":           "0",
+		"is_active":          true,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT presentation = %d: %s", rec.Code, rec.Body.String())
+	}
+	// Both Cherry and ArrozLow now have tx now() > Banana (2026-01-03), so Banana drops to #3.
+	if got := fetchIDs("/products?is_active=true&sort=updated_desc"); got[0] != idCherry || got[1] != idArrozLow {
+		t.Fatalf("after update presentation, updated_desc top 2 = %v, want [%v, %v]", got[:2], idCherry, idArrozLow)
+	}
+
+	// 3) Delete presentation on ArrozHigh (seeded directly so updated_at stays 2026-01-02) -> rises above Banana.
+	var arrozHighPresID uuid.UUID
+	if err := database.WithTenant(env.ctx, env.tx, env.tenantA, func(sub pgx.Tx) error {
+		return sub.QueryRow(env.ctx, `
+			INSERT INTO product_presentations (
+				tenant_id, product_id, name, conversion_factor,
+				sale_price_cents, price_includes_tax, tax_type, tax_rate
+			) VALUES ($1, $2, 'Bolsa 1kg', 1, 480000, true, 'exento', 0)
+			RETURNING id
+		`, env.tenantA, idArrozHigh).Scan(&arrozHighPresID)
+	}); err != nil {
+		t.Fatalf("seed presentation on ArrozHigh: %v", err)
+	}
+	rec = env.do(http.MethodDelete, "/presentations/"+arrozHighPresID.String(), owner, nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE presentation = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := fetchIDs("/products?is_active=true&sort=updated_desc"); got[0] != idCherry || got[1] != idArrozHigh || got[2] != idArrozLow {
+		t.Fatalf("after delete presentation, updated_desc top 3 = %v, want [%v, %v, %v]", got[:3], idCherry, idArrozHigh, idArrozLow)
+	}
+
+	// Invalid sort value is rejected with 422.
+	rec = env.do(http.MethodGet, "/products?sort=price_asc", owner, nil)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("GET /products?sort=price_asc = %d, want 422: %s", rec.Code, rec.Body.String())
 	}
 }

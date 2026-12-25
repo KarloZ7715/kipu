@@ -1,12 +1,15 @@
-import type { DataProvider, HttpError } from '@refinedev/core'
+import type { CrudSort, DataProvider, HttpError } from '@refinedev/core'
 import { API_URL, apiClient } from '@/api/client'
-import type { components } from '@/api/schema'
+import type { components, operations } from '@/api/schema'
 
 export type Category = components['schemas']['CategoryBody']
 export type Product = components['schemas']['ProductBody']
 export type ProductDetail = components['schemas']['ProductDetailBody']
 export type Presentation = components['schemas']['PresentationBody']
 export type LookupResult = components['schemas']['LookupResultBody']
+export type ProductSort = NonNullable<
+  NonNullable<operations['list-products']['parameters']['query']>['sort']
+>
 export type CreateProductPayload = components['schemas']['CreateProductInputBody']
 export type UpdateProductPayload = components['schemas']['UpdateProductInputBody']
 export type CreatePresentationPayload =
@@ -154,10 +157,25 @@ export async function deletePresentation(id: string): Promise<void> {
   }
 }
 
+function mapProductSorter(sorters?: CrudSort[]): ProductSort | undefined {
+  const first = sorters?.[0]
+  if (!first) return undefined
+  if (first.field === 'name') {
+    return first.order === 'desc' ? 'name_desc' : 'name_asc'
+  }
+  if (first.field === 'created_at') {
+    return first.order === 'asc' ? 'created_asc' : 'created_desc'
+  }
+  if (first.field === 'updated_at' && first.order === 'desc') {
+    return 'updated_desc'
+  }
+  return undefined
+}
+
 export const dataProvider: DataProvider = {
   getApiUrl: () => API_URL,
 
-  getList: async ({ resource, pagination, filters }) => {
+  getList: async ({ resource, pagination, filters, sorters }) => {
     if (resource === 'categories') {
       const { data, error, response } = await apiClient.GET('/categories')
       if (!response.ok || !data) {
@@ -176,15 +194,16 @@ export const dataProvider: DataProvider = {
     if (resource === 'products') {
       const current = pagination?.currentPage ?? 1
       const pageSize = pagination?.pageSize ?? 25
-      const query: {
-        q?: string
-        category_id?: string
-        is_active?: 'true' | 'false'
-        limit?: number
-        offset?: number
-      } = {
+      const query: NonNullable<
+        operations['list-products']['parameters']['query']
+      > = {
         limit: pageSize,
         offset: Math.max(0, (current - 1) * pageSize),
+      }
+
+      const sort = mapProductSorter(sorters)
+      if (sort) {
+        query.sort = sort
       }
 
       if (filters) {

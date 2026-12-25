@@ -172,3 +172,24 @@ func TestMapIndexedPresentationWriteError(t *testing.T) {
 		t.Fatalf("indexed name error = %v, want FieldConflictError(presentations[1].name, ErrDuplicateName)", err)
 	}
 }
+
+func TestIsValidProductSort(t *testing.T) {
+	for _, valid := range []string{SortNameAsc, SortNameDesc, SortCreatedDesc, SortCreatedAsc, SortUpdatedDesc} {
+		if !IsValidProductSort(valid) {
+			t.Errorf("IsValidProductSort(%q) = false, want true", valid)
+		}
+	}
+	for _, bad := range []string{"", "name", "price_asc", "created_at", "name_asc; DROP TABLE products"} {
+		if IsValidProductSort(bad) {
+			t.Errorf("IsValidProductSort(%q) = true, want false", bad)
+		}
+	}
+}
+
+func TestListProductsInvalidSort(t *testing.T) {
+	_, err := ListProducts(t.Context(), nil, [16]byte{}, ListProductsFilter{Sort: "price_asc"})
+	var ve *ValidationError
+	if !errors.As(err, &ve) || !errors.Is(err, ErrInvalidInput) || ve.Field != "sort" {
+		t.Fatalf("ListProducts(invalid sort) = %v, want ValidationError on sort", err)
+	}
+}

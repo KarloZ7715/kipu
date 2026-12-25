@@ -214,9 +214,10 @@ func (q *Queries) DeleteCategory(ctx context.Context, arg DeleteCategoryParams) 
 	return result.RowsAffected(), nil
 }
 
-const deletePresentation = `-- name: DeletePresentation :execrows
+const deletePresentation = `-- name: DeletePresentation :one
 DELETE FROM product_presentations
 WHERE tenant_id = $1 AND id = $2
+RETURNING product_id
 `
 
 type DeletePresentationParams struct {
@@ -224,12 +225,11 @@ type DeletePresentationParams struct {
 	ID       uuid.UUID
 }
 
-func (q *Queries) DeletePresentation(ctx context.Context, arg DeletePresentationParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deletePresentation, arg.TenantID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeletePresentation(ctx context.Context, arg DeletePresentationParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, deletePresentation, arg.TenantID, arg.ID)
+	var product_id uuid.UUID
+	err := row.Scan(&product_id)
+	return product_id, err
 }
 
 const deleteProduct = `-- name: DeleteProduct :execrows
@@ -622,8 +622,15 @@ WHERE p.tenant_id = $1
             AND pp.barcode = $5::text
       )
   )
-ORDER BY p.name, p.id
-LIMIT $7 OFFSET $6
+ORDER BY
+    CASE WHEN $6::text = 'name_asc' THEN p.name END ASC,
+    CASE WHEN $6::text = 'name_desc' THEN p.name END DESC,
+    CASE WHEN $6::text = 'created_desc' THEN p.created_at END DESC,
+    CASE WHEN $6::text = 'created_asc' THEN p.created_at END ASC,
+    CASE WHEN $6::text = 'updated_desc' THEN p.updated_at END DESC,
+    CASE WHEN $6::text IN ('name_desc', 'created_desc', 'updated_desc') THEN p.id END DESC,
+    p.id ASC
+LIMIT $8 OFFSET $7
 `
 
 type ListProductsFilteredParams struct {
@@ -632,6 +639,7 @@ type ListProductsFilteredParams struct {
 	IsActive   *bool
 	QPatterns  []string
 	QExact     *string
+	SortBy     string
 	PageOffset int32
 	PageLimit  int32
 }
@@ -643,6 +651,7 @@ func (q *Queries) ListProductsFiltered(ctx context.Context, arg ListProductsFilt
 		arg.IsActive,
 		arg.QPatterns,
 		arg.QExact,
+		arg.SortBy,
 		arg.PageOffset,
 		arg.PageLimit,
 	)
@@ -797,6 +806,22 @@ func (q *Queries) SearchSellablePresentations(ctx context.Context, arg SearchSel
 		return nil, err
 	}
 	return items, nil
+}
+
+const touchProductUpdatedAt = `-- name: TouchProductUpdatedAt :exec
+UPDATE products
+SET updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+`
+
+type TouchProductUpdatedAtParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) TouchProductUpdatedAt(ctx context.Context, arg TouchProductUpdatedAtParams) error {
+	_, err := q.db.Exec(ctx, touchProductUpdatedAt, arg.TenantID, arg.ID)
+	return err
 }
 
 const updateCategory = `-- name: UpdateCategory :one

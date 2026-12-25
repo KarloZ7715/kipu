@@ -31,6 +31,12 @@ const (
 	MaxSearchTokens         = 10
 	MaxInitialPresentations = 50
 
+	SortNameAsc     = "name_asc"
+	SortNameDesc    = "name_desc"
+	SortCreatedDesc = "created_desc"
+	SortCreatedAsc  = "created_asc"
+	SortUpdatedDesc = "updated_desc"
+
 	qtyIntDigits  = 11
 	qtyScale      = 3
 	rateIntDigits = 3
@@ -148,11 +154,12 @@ type LookupResult struct {
 	Sellable             bool
 }
 
-// ListProductsFilter controls filtering and pagination for ListProducts.
+// ListProductsFilter controls filtering, sorting, and pagination for ListProducts.
 type ListProductsFilter struct {
 	Query      string
 	CategoryID *uuid.UUID
 	IsActive   *bool
+	Sort       string
 	Limit      int32
 	Offset     int32
 }
@@ -189,6 +196,16 @@ type PresentationInput struct {
 func IsValidBaseUnit(unit string) bool {
 	switch unit {
 	case "unit", "kg", "g", "l", "ml", "m":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsValidProductSort reports whether sort is an allowed product sort order.
+func IsValidProductSort(sort string) bool {
+	switch sort {
+	case SortNameAsc, SortNameDesc, SortCreatedDesc, SortCreatedAsc, SortUpdatedDesc:
 		return true
 	default:
 		return false
@@ -319,6 +336,14 @@ func ListProducts(ctx context.Context, db database.Beginner, tenantID uuid.UUID,
 		return ProductPage{}, invalid("offset", "must be non-negative")
 	}
 
+	sortBy := f.Sort
+	if sortBy == "" {
+		sortBy = SortNameAsc
+	}
+	if !IsValidProductSort(sortBy) {
+		return ProductPage{}, invalid("sort", "must be one of name_asc, name_desc, created_desc, created_asc, updated_desc")
+	}
+
 	// Always pass a non-nil slice so pgx encodes an empty array, never SQL NULL.
 	qPatterns := []string{}
 	var qExact *string
@@ -350,6 +375,7 @@ func ListProducts(ctx context.Context, db database.Beginner, tenantID uuid.UUID,
 			IsActive:   f.IsActive,
 			QPatterns:  qPatterns,
 			QExact:     qExact,
+			SortBy:     sortBy,
 			PageLimit:  limit,
 			PageOffset: f.Offset,
 		})
@@ -663,7 +689,8 @@ func CreatePresentation(ctx context.Context, db database.Beginner, tenantID, pro
 
 	var out Presentation
 	err = database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		row, err := store.New(tx).CreatePresentation(ctx, store.CreatePresentationParams{
+		q := store.New(tx)
+		row, err := q.CreatePresentation(ctx, store.CreatePresentationParams{
 			TenantID:         tenantID,
 			ProductID:        productID,
 			Name:             v.name,
@@ -676,6 +703,12 @@ func CreatePresentation(ctx context.Context, db database.Beginner, tenantID, pro
 		})
 		if err != nil {
 			return mapWriteError("create presentation", err)
+		}
+		if err := q.TouchProductUpdatedAt(ctx, store.TouchProductUpdatedAtParams{
+			TenantID: tenantID,
+			ID:       productID,
+		}); err != nil {
+			return fmt.Errorf("catalog: touch product updated_at: %w", err)
 		}
 		out, err = presentationFromStore(row)
 		return err
@@ -692,7 +725,8 @@ func UpdatePresentation(ctx context.Context, db database.Beginner, tenantID, id 
 
 	var out Presentation
 	err = database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		row, err := store.New(tx).UpdatePresentation(ctx, store.UpdatePresentationParams{
+		q := store.New(tx)
+		row, err := q.UpdatePresentation(ctx, store.UpdatePresentationParams{
 			TenantID:         tenantID,
 			ID:               id,
 			Name:             v.name,
@@ -707,6 +741,12 @@ func UpdatePresentation(ctx context.Context, db database.Beginner, tenantID, id 
 		if err != nil {
 			return mapWriteError("update presentation", err)
 		}
+		if err := q.TouchProductUpdatedAt(ctx, store.TouchProductUpdatedAtParams{
+			TenantID: tenantID,
+			ID:       row.ProductID,
+		}); err != nil {
+			return fmt.Errorf("catalog: touch product updated_at: %w", err)
+		}
 		out, err = presentationFromStore(row)
 		return err
 	})
@@ -716,12 +756,19 @@ func UpdatePresentation(ctx context.Context, db database.Beginner, tenantID, id 
 // DeletePresentation deletes a presentation within tenantID.
 func DeletePresentation(ctx context.Context, db database.Beginner, tenantID, id uuid.UUID) error {
 	return database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		n, err := store.New(tx).DeletePresentation(ctx, store.DeletePresentationParams{TenantID: tenantID, ID: id})
+		q := store.New(tx)
+		productID, err := q.DeletePresentation(ctx, store.DeletePresentationParams{TenantID: tenantID, ID: id})
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
 			return mapDeleteError("delete presentation", err)
 		}
-		if n == 0 {
-			return ErrNotFound
+		if err := q.TouchProductUpdatedAt(ctx, store.TouchProductUpdatedAtParams{
+			TenantID: tenantID,
+			ID:       productID,
+		}); err != nil {
+			return fmt.Errorf("catalog: touch product updated_at: %w", err)
 		}
 		return nil
 	})

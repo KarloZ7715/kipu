@@ -1439,6 +1439,8 @@ export interface operations {
                 category_id?: string;
                 /** @description Filter by active status (true or false). */
                 is_active?: "true" | "false";
+                /** @description Sort order for results. */
+                sort?: "name_asc" | "name_desc" | "created_desc" | "created_asc" | "updated_desc";
                 /** @description Maximum items to return. */
                 limit?: number;
                 /** @description Number of items to skip. */

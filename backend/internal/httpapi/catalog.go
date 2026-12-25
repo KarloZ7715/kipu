@@ -157,6 +157,7 @@ type listProductsInput struct {
 	Q          string `query:"q" maxLength:"120" doc:"Search by product name or exact presentation barcode."`
 	CategoryID string `query:"category_id" format:"uuid" doc:"Filter by category UUID."`
 	IsActive   string `query:"is_active" enum:"true,false" doc:"Filter by active status (true or false)."`
+	Sort       string `query:"sort" default:"name_asc" enum:"name_asc,name_desc,created_desc,created_asc,updated_desc" doc:"Sort order for results."`
 	Limit      int32  `query:"limit" default:"50" minimum:"1" maximum:"200" doc:"Maximum items to return."`
 	Offset     int32  `query:"offset" default:"0" minimum:"0" doc:"Number of items to skip."`
 }
@@ -374,6 +375,7 @@ func registerProductOps(api huma.API, db auth.DB, tags []string, readRoles, writ
 			Query:      in.Q,
 			CategoryID: categoryID,
 			IsActive:   isActive,
+			Sort:       in.Sort,
 			Limit:      in.Limit,
 			Offset:     in.Offset,
 		})
@@ -663,7 +665,7 @@ func mapCatalogError(err error) error {
 	if errors.As(err, &valErr) {
 		loc := "body." + valErr.Field
 		switch valErr.Field {
-		case "q", "code", "limit", "offset":
+		case "q", "code", "limit", "offset", "sort":
 			loc = "query." + valErr.Field
 		}
 		return huma.Error422UnprocessableEntity("Validation failed.", &huma.ErrorDetail{

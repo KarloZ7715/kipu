@@ -96,7 +96,14 @@ WHERE p.tenant_id = sqlc.arg(tenant_id)
             AND pp.barcode = sqlc.narg(q_exact)::text
       )
   )
-ORDER BY p.name, p.id
+ORDER BY
+    CASE WHEN sqlc.arg(sort_by)::text = 'name_asc' THEN p.name END ASC,
+    CASE WHEN sqlc.arg(sort_by)::text = 'name_desc' THEN p.name END DESC,
+    CASE WHEN sqlc.arg(sort_by)::text = 'created_desc' THEN p.created_at END DESC,
+    CASE WHEN sqlc.arg(sort_by)::text = 'created_asc' THEN p.created_at END ASC,
+    CASE WHEN sqlc.arg(sort_by)::text = 'updated_desc' THEN p.updated_at END DESC,
+    CASE WHEN sqlc.arg(sort_by)::text IN ('name_desc', 'created_desc', 'updated_desc') THEN p.id END DESC,
+    p.id ASC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
 -- name: CountProductsFiltered :one
@@ -129,6 +136,11 @@ SET category_id          = sqlc.narg(category_id),
     is_active            = sqlc.arg(is_active)
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
 RETURNING *;
+
+-- name: TouchProductUpdatedAt :exec
+UPDATE products
+SET updated_at = now()
+WHERE tenant_id = $1 AND id = $2;
 
 -- name: DeleteProduct :execrows
 DELETE FROM products
@@ -172,9 +184,10 @@ SET name               = sqlc.arg(name),
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
 RETURNING *;
 
--- name: DeletePresentation :execrows
+-- name: DeletePresentation :one
 DELETE FROM product_presentations
-WHERE tenant_id = $1 AND id = $2;
+WHERE tenant_id = $1 AND id = $2
+RETURNING product_id;
 
 -- name: GetPresentationByBarcode :one
 -- Resolves a scanned barcode to exactly one presentation and its product.
