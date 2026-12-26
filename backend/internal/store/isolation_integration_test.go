@@ -45,15 +45,26 @@ var tenantTables = []tenantTable{
 		name:     "tenants",
 		countAll: "SELECT count(*) FROM tenants",
 		countOf:  "SELECT count(*) FROM tenants WHERE id = $1",
-		updateOf: "UPDATE tenants SET legal_name = 'Hijacked' WHERE id = $1",
+		updateOf: "UPDATE tenants SET status = 'suspended' WHERE id = $1",
 		deleteOf: "", // kipu_app cannot delete tenants at all.
 		moveAll:  "UPDATE tenants SET id = $1",
 		// A tenant row belongs to itself, so any id other than the current
 		// tenant is someone else's.
 		insertFor: func(ctx context.Context, q *store.Queries, _ seededUser) error {
-			_, err := q.CreateTenant(ctx, store.CreateTenantParams{
-				ID: uuid.New(), Nit: "900999999", LegalName: "Rogue SAS", TaxRegime: "no_responsable",
-			})
+			_, err := q.CreateTenant(ctx, uuid.New())
+			return err
+		},
+	},
+	{
+		name:     "tenant_fiscal_profiles",
+		countAll: "SELECT count(*) FROM tenant_fiscal_profiles",
+		countOf:  "SELECT count(*) FROM tenant_fiscal_profiles WHERE tenant_id = $1",
+		// Profiles are append-only, like inventory_movements.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE tenant_fiscal_profiles SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateFiscalProfile(ctx, fiscalProfileParams(victim.tenantID, "2027-01-01"))
 			return err
 		},
 	},
@@ -419,9 +430,7 @@ func TestUnsetTenantIsMissingOK(t *testing.T) {
 
 	t.Run("tenants write", func(t *testing.T) {
 		inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-			_, err := store.New(tx).CreateTenant(ctx, store.CreateTenantParams{
-				ID: uuid.New(), Nit: "900999999", LegalName: "No Tenant SAS", TaxRegime: "no_responsable",
-			})
+			_, err := store.New(tx).CreateTenant(ctx, uuid.New())
 			requirePgError(t, err, pgInsufficientAccess)
 		})
 	})

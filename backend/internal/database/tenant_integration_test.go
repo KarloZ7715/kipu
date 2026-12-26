@@ -107,12 +107,7 @@ func TestWithTenantRollsBackWhenFnFails(t *testing.T) {
 	errBoom := errors.New("boom")
 
 	err := database.WithTenant(ctx, pool, tenantID, func(tx pgx.Tx) error {
-		if _, err := store.New(tx).CreateTenant(ctx, store.CreateTenantParams{
-			ID:        tenantID,
-			Nit:       "900123456",
-			LegalName: "Rolled Back SAS",
-			TaxRegime: "no_responsable",
-		}); err != nil {
+		if _, err := store.New(tx).CreateTenant(ctx, tenantID); err != nil {
 			t.Fatalf("create tenant: %v", err)
 		}
 		return errBoom

@@ -97,13 +97,11 @@ func seedUser(ctx context.Context, t *testing.T, tx pgx.Tx, email string) seeded
 	tenantID := uuid.New()
 	setTenant(ctx, t, tx, tenantID)
 
-	if _, err := q.CreateTenant(ctx, store.CreateTenantParams{
-		ID:        tenantID,
-		Nit:       "900123456",
-		LegalName: "Test Store SAS",
-		TaxRegime: "responsable_iva",
-	}); err != nil {
+	if _, err := q.CreateTenant(ctx, tenantID); err != nil {
 		t.Fatalf("create tenant: %v", err)
+	}
+	if _, err := q.CreateFiscalProfile(ctx, fiscalProfileParams(tenantID, "2026-01-01")); err != nil {
+		t.Fatalf("create fiscal profile: %v", err)
 	}
 
 	location, err := q.CreateLocation(ctx, store.CreateLocationParams{TenantID: tenantID, Name: "Main"})

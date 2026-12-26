@@ -70,9 +70,7 @@ func seedTenant(t *testing.T, db database.Beginner) tenantFixture {
 	f := tenantFixture{tenantID: uuid.New()}
 	err := database.WithTenant(ctx, db, f.tenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if _, err := q.CreateTenant(ctx, store.CreateTenantParams{
-			ID: f.tenantID, Nit: "900123456", LegalName: "Import Test SAS", TaxRegime: "responsable_iva",
-		}); err != nil {
+		if _, err := q.CreateTenant(ctx, f.tenantID); err != nil {
 			return err
 		}
 		loc, err := q.CreateLocation(ctx, store.CreateLocationParams{
