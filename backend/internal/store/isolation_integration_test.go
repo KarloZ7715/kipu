@@ -273,6 +273,43 @@ var tenantTables = []tenantTable{
 			return err
 		},
 	},
+	{
+		name:     "cash_registers",
+		countAll: "SELECT count(*) FROM cash_registers",
+		countOf:  "SELECT count(*) FROM cash_registers WHERE tenant_id = $1",
+		updateOf: "UPDATE cash_registers SET name = 'Hijacked' WHERE tenant_id = $1",
+		deleteOf: "", // kipu_app cannot delete registers.
+		moveAll:  "UPDATE cash_registers SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateCashRegister(ctx, registerParams(victim, "CAJA-9"))
+			return err
+		},
+	},
+	{
+		name:     "cash_register_sessions",
+		countAll: "SELECT count(*) FROM cash_register_sessions",
+		countOf:  "SELECT count(*) FROM cash_register_sessions WHERE tenant_id = $1",
+		updateOf: "UPDATE cash_register_sessions SET closed_at = now() WHERE tenant_id = $1",
+		deleteOf: "", // kipu_app cannot delete sessions.
+		moveAll:  "UPDATE cash_register_sessions SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateCashSession(ctx, sessionParams(victim, victim.registerID))
+			return err
+		},
+	},
+	{
+		name:     "cash_movements",
+		countAll: "SELECT count(*) FROM cash_movements",
+		countOf:  "SELECT count(*) FROM cash_movements WHERE tenant_id = $1",
+		// Cash movements are append-only, like inventory_movements.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE cash_movements SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateCashMovement(ctx, cashMovementParams(victim))
+			return err
+		},
+	},
 }
 
 // seedTwoTenants seeds a victim and an attacker and leaves the transaction
@@ -280,8 +317,8 @@ var tenantTables = []tenantTable{
 func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, victim seededUser) {
 	t.Helper()
 
-	victim = seedSale(ctx, t, tx, seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com")))))
-	attacker = seedSale(ctx, t, tx, seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com")))))
+	victim = seedCash(ctx, t, tx, seedSale(ctx, t, tx, seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com"))))))
+	attacker = seedCash(ctx, t, tx, seedSale(ctx, t, tx, seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com"))))))
 	return attacker, victim
 }
 

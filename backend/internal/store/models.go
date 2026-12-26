@@ -19,6 +19,43 @@ type AuthIdentity struct {
 	CreatedAt       time.Time
 }
 
+type CashMovement struct {
+	TenantID     uuid.UUID
+	ID           uuid.UUID
+	SessionID    uuid.UUID
+	MovementType string
+	AmountCents  int64
+	Reason       string
+	CreatedBy    uuid.UUID
+	AuthorizedBy *uuid.UUID
+	CreatedAt    time.Time
+}
+
+type CashRegister struct {
+	TenantID   uuid.UUID
+	ID         uuid.UUID
+	LocationID uuid.UUID
+	Code       string
+	Name       string
+	IsActive   bool
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type CashRegisterSession struct {
+	TenantID          uuid.UUID
+	ID                uuid.UUID
+	RegisterID        uuid.UUID
+	OpeningCashCents  int64
+	OpenedBy          uuid.UUID
+	OpenedAt          time.Time
+	ExpectedCashCents *int64
+	CountedCashCents  *int64
+	DiscrepancyCents  *int64
+	ClosedBy          *uuid.UUID
+	ClosedAt          *time.Time
+}
+
 type Category struct {
 	TenantID  uuid.UUID
 	ID        uuid.UUID
