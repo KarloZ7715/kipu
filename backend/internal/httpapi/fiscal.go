@@ -25,7 +25,7 @@ type FiscalProfileBody struct {
 	LegalName           string    `json:"legal_name" doc:"Legal name."`
 	TaxRegime           string    `json:"tax_regime" enum:"responsable_iva,no_responsable" doc:"IVA regime."`
 	IsSimpleRegime      bool      `json:"is_simple_regime" doc:"Whether the tenant is in the SIMPLE regime."`
-	RUTResponsibilities []string  `json:"rut_responsibilities" nullable:"false" doc:"Responsibility codes on the RUT."`
+	RUTResponsibilities []string  `json:"rut_responsibilities" nullable:"false" doc:"Two-digit responsibility codes on the RUT."`
 	InvoicingObligation string    `json:"invoicing_obligation" enum:"unknown,not_obligated,voluntary,obligated" doc:"Obligation to issue electronic invoices."`
 	IssuanceMode        string    `json:"issuance_mode" enum:"internal,external,dian" doc:"How sales documents are issued."`
 	CreatedByName       *string   `json:"created_by_name" doc:"User that registered the change, or null for the initial profile."`
@@ -42,14 +42,14 @@ type FiscalHistoryOutput struct {
 
 type fiscalChangeInput struct {
 	Body struct {
-		ValidFrom           string   `json:"valid_from" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"First day in force (YYYY-MM-DD). It must be free and after the first profile."`
+		ValidFrom           string   `json:"valid_from" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"First day in force (YYYY-MM-DD). It must be free, after the first profile, and within one year from today."`
 		PersonType          string   `json:"person_type" enum:"natural,legal" doc:"Person type. It cannot change once confirmed."`
 		LegalName           string   `json:"legal_name" minLength:"1" maxLength:"240" doc:"Legal name."`
 		TaxRegime           string   `json:"tax_regime" enum:"responsable_iva,no_responsable" doc:"IVA regime."`
 		IsSimpleRegime      bool     `json:"is_simple_regime" doc:"Whether the tenant is in the SIMPLE regime."`
-		RUTResponsibilities []string `json:"rut_responsibilities" nullable:"false" maxItems:"30" uniqueItems:"true" pattern:"^[A-Z0-9-]{1,10}$" doc:"Responsibility codes on the RUT, such as O-13."`
+		RUTResponsibilities []string `json:"rut_responsibilities" nullable:"false" maxItems:"30" uniqueItems:"true" pattern:"^[0-9]{2}$" doc:"Two-digit responsibility codes on the RUT, such as 48."`
 		InvoicingObligation string   `json:"invoicing_obligation" enum:"unknown,not_obligated,voluntary,obligated" doc:"Obligation to issue electronic invoices."`
-		IssuanceMode        string   `json:"issuance_mode" enum:"internal,external,dian" doc:"How sales documents are issued. dian requires a confirmed obligation."`
+		IssuanceMode        string   `json:"issuance_mode" enum:"internal,external" doc:"How sales documents are issued. dian is not available until Kipu can issue electronic documents."`
 	}
 }
 

@@ -33,7 +33,7 @@ func fiscalChange(validFrom string, overrides map[string]any) map[string]any {
 		"legal_name":           "Farmacia Nueva SAS",
 		"tax_regime":           "responsable_iva",
 		"is_simple_regime":     false,
-		"rut_responsibilities": []string{"O-13", "O-48"},
+		"rut_responsibilities": []string{"13", "48"},
 		"invoicing_obligation": "obligated",
 		"issuance_mode":        "internal",
 	}
@@ -89,14 +89,14 @@ func TestRegisterFiscalChanges(t *testing.T) {
 	}
 
 	// A future change is recorded but does not apply yet.
-	future, _ := env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(1), map[string]any{"issuance_mode": "dian"}), owner, http.StatusCreated)
+	future, _ := env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(1), map[string]any{"issuance_mode": "external"}), owner, http.StatusCreated)
 	if len(future.Items) != 2 || *future.CurrentID != first.ID {
 		t.Fatalf("history after a future change = %+v, want the first profile still current", future)
 	}
 	got := future.Items[0]
 	if got.ValidFrom != fiscalDay(1) || got.PersonType == nil || *got.PersonType != "legal" ||
-		got.LegalName != "Farmacia Nueva SAS" || got.TaxRegime != "responsable_iva" || got.IssuanceMode != "dian" ||
-		strings.Join(got.RUTResponsibilities, ",") != "O-13,O-48" || got.CreatedByName == nil {
+		got.LegalName != "Farmacia Nueva SAS" || got.TaxRegime != "responsable_iva" || got.IssuanceMode != "external" ||
+		strings.Join(got.RUTResponsibilities, ",") != "13,48" || got.CreatedByName == nil {
 		t.Errorf("future profile = %+v, want the submitted values and its author", got)
 	}
 	// The document is carried over, with its check digit computed.
@@ -137,11 +137,13 @@ func TestRegisterFiscalChangeRejections(t *testing.T) {
 		{"before the first profile", "2025-12-31", nil, http.StatusUnprocessableEntity, "body.valid_from"},
 		{"impossible date", "2026-02-30", nil, http.StatusUnprocessableEntity, "body.valid_from"},
 		{"different person type", "2026-07-01", map[string]any{"person_type": "natural"}, http.StatusUnprocessableEntity, "body.person_type"},
-		{"dian without a confirmed obligation", "2026-07-01", map[string]any{"invoicing_obligation": "unknown", "issuance_mode": "dian"}, http.StatusUnprocessableEntity, "body.issuance_mode"},
+		{"mistyped year", "2207-01-01", nil, http.StatusUnprocessableEntity, "body.valid_from"},
+		{"dian is not available yet", "2026-07-01", map[string]any{"issuance_mode": "dian"}, http.StatusUnprocessableEntity, "body.issuance_mode"},
+		{"NUL in the legal name", "2026-07-01", map[string]any{"legal_name": "Farmacia\x00"}, http.StatusUnprocessableEntity, "body.legal_name"},
 		{"blank legal name", "2026-07-01", map[string]any{"legal_name": "  "}, http.StatusUnprocessableEntity, "body.legal_name"},
 		{"missing person type", "2026-07-01", map[string]any{"person_type": nil}, http.StatusUnprocessableEntity, "person_type"},
-		{"malformed responsibility", "2026-07-01", map[string]any{"rut_responsibilities": []string{"o 13"}}, http.StatusUnprocessableEntity, "rut_responsibilities"},
-		{"repeated responsibility", "2026-07-01", map[string]any{"rut_responsibilities": []string{"O-13", "O-13"}}, http.StatusUnprocessableEntity, "rut_responsibilities"},
+		{"responsibility in invoice form", "2026-07-01", map[string]any{"rut_responsibilities": []string{"O-13"}}, http.StatusUnprocessableEntity, "rut_responsibilities"},
+		{"repeated responsibility", "2026-07-01", map[string]any{"rut_responsibilities": []string{"13", "13"}}, http.StatusUnprocessableEntity, "rut_responsibilities"},
 		{"another document", "2026-07-01", map[string]any{"document_number": "1"}, http.StatusUnprocessableEntity, "document_number"},
 	}
 	for _, tt := range tests {

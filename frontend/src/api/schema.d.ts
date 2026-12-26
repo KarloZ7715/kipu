@@ -624,10 +624,10 @@ export interface components {
             /** @description Whether the tenant is in the SIMPLE regime. */
             is_simple_regime: boolean;
             /**
-             * @description How sales documents are issued. dian requires a confirmed obligation.
+             * @description How sales documents are issued. dian is not available until Kipu can issue electronic documents.
              * @enum {string}
              */
-            issuance_mode: "internal" | "external" | "dian";
+            issuance_mode: "internal" | "external";
             /** @description Legal name. */
             legal_name: string;
             /**
@@ -635,14 +635,14 @@ export interface components {
              * @enum {string}
              */
             person_type: "natural" | "legal";
-            /** @description Responsibility codes on the RUT, such as O-13. */
+            /** @description Two-digit responsibility codes on the RUT, such as 48. */
             rut_responsibilities: string[];
             /**
              * @description IVA regime.
              * @enum {string}
              */
             tax_regime: "responsable_iva" | "no_responsable";
-            /** @description First day in force (YYYY-MM-DD). It must be free and after the first profile. */
+            /** @description First day in force (YYYY-MM-DD). It must be free, after the first profile, and within one year from today. */
             valid_from: string;
         };
         FiscalHistoryOutputBody: {
@@ -693,7 +693,7 @@ export interface components {
              * @enum {string|null}
              */
             person_type: "natural" | "legal" | null;
-            /** @description Responsibility codes on the RUT. */
+            /** @description Two-digit responsibility codes on the RUT. */
             rut_responsibilities: string[];
             /**
              * @description IVA regime.
