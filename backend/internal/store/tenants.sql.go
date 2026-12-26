@@ -53,3 +53,18 @@ func (q *Queries) GetTenant(ctx context.Context, id uuid.UUID) (Tenant, error) {
 	)
 	return i, err
 }
+
+const lockTenant = `-- name: LockTenant :one
+SELECT id FROM tenants
+WHERE id = $1
+FOR NO KEY UPDATE
+`
+
+// LockTenant serializes changes to tenant-wide settings. NO KEY UPDATE does
+// not block inserts that reference the tenant, such as sales.
+func (q *Queries) LockTenant(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockTenant, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}

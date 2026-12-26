@@ -38,3 +38,21 @@ func TestProfileOnRequiresFiniteDate(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckDigit(t *testing.T) {
+	// Public NITs: Bancolombia, DIAN, Ecopetrol, Banco de Bogotá.
+	for nit, want := range map[string]int16{
+		"890903938": 8, "800197268": 4, "899999068": 1, "860002964": 4,
+		// Remainders 0, 1, and 2, where the rule changes.
+		"0": 0, "4": 1, "8": 9,
+	} {
+		if got, ok := CheckDigit(nit); !ok || got != want {
+			t.Errorf("CheckDigit(%s) = %d, %t; want %d", nit, got, ok, want)
+		}
+	}
+	for _, nit := range []string{"", "X-12", "900.123", "1234567890123456"} {
+		if got, ok := CheckDigit(nit); ok {
+			t.Errorf("CheckDigit(%q) = %d, want it rejected", nit, got)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/google/uuid"
@@ -96,6 +97,19 @@ func seedTenantUsers(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, tenantN
 	return database.WithTenant(ctx, tx, tenantID, func(sub pgx.Tx) error {
 		q := store.New(sub)
 		if _, err := q.CreateTenant(ctx, tenantID); err != nil {
+			return err
+		}
+		if _, err := q.CreateFiscalProfile(ctx, store.CreateFiscalProfileParams{
+			TenantID:            tenantID,
+			ValidFrom:           pgtype.Date{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+			DocumentType:        "nit",
+			DocumentNumber:      "890903938",
+			LegalName:           tenantName,
+			TaxRegime:           "no_responsable",
+			RutResponsibilities: []string{},
+			InvoicingObligation: "unknown",
+			IssuanceMode:        "internal",
+		}); err != nil {
 			return err
 		}
 		for _, role := range roles {
