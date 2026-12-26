@@ -195,15 +195,30 @@ type Supplier struct {
 
 type Tenant struct {
 	ID                 uuid.UUID
-	Nit                string
-	LegalName          string
-	TaxRegime          string
 	Status             string
 	EnabledModules     json.RawMessage
 	AllowNegativeStock bool
 	DianConfig         json.RawMessage
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+}
+
+type TenantFiscalProfile struct {
+	TenantID            uuid.UUID
+	ID                  uuid.UUID
+	ValidFrom           pgtype.Date
+	PersonType          *string
+	DocumentType        string
+	DocumentNumber      string
+	VerificationDigit   *int16
+	LegalName           string
+	TaxRegime           string
+	IsSimpleRegime      bool
+	RutResponsibilities []string
+	InvoicingObligation string
+	IssuanceMode        string
+	CreatedBy           *uuid.UUID
+	CreatedAt           time.Time
 }
 
 type User struct {

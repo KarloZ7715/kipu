@@ -1,6 +1,8 @@
+-- CreateTenant creates the tenant row only. Callers must also create its first
+-- fiscal profile in the same transaction.
 -- name: CreateTenant :one
-INSERT INTO tenants (id, nit, legal_name, tax_regime)
-VALUES ($1, $2, $3, $4)
+INSERT INTO tenants (id)
+VALUES ($1)
 RETURNING *;
 
 -- name: GetTenant :one

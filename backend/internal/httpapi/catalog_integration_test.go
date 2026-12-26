@@ -62,14 +62,14 @@ func setupCatalogTest(t *testing.T) (*catalogTestEnv, map[string]*http.Cookie, *
 	tenantA := uuid.New()
 	emailsA := make(map[string]string, len(roles))
 	userIDsA := make(map[string]uuid.UUID, len(roles))
-	if err := seedTenantUsers(ctx, tx, tenantA, "900111222", "Tenant A SAS", hash, roles, emailsA, userIDsA); err != nil {
+	if err := seedTenantUsers(ctx, tx, tenantA, "Tenant A SAS", hash, roles, emailsA, userIDsA); err != nil {
 		t.Fatalf("seed tenant A: %v", err)
 	}
 
 	tenantB := uuid.New()
 	emailsB := make(map[string]string, 1)
 	userIDsB := make(map[string]uuid.UUID, 1)
-	if err := seedTenantUsers(ctx, tx, tenantB, "900333444", "Tenant B SAS", hash, []string{auth.RoleOwner}, emailsB, userIDsB); err != nil {
+	if err := seedTenantUsers(ctx, tx, tenantB, "Tenant B SAS", hash, []string{auth.RoleOwner}, emailsB, userIDsB); err != nil {
 		t.Fatalf("seed tenant B: %v", err)
 	}
 
@@ -92,21 +92,16 @@ func setupCatalogTest(t *testing.T) (*catalogTestEnv, map[string]*http.Cookie, *
 	return env, cookiesA, cookieB
 }
 
-func seedTenantUsers(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, nit, legalName, hash string, roles []string, emails map[string]string, userIDs map[string]uuid.UUID) error {
+func seedTenantUsers(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, tenantName, hash string, roles []string, emails map[string]string, userIDs map[string]uuid.UUID) error {
 	return database.WithTenant(ctx, tx, tenantID, func(sub pgx.Tx) error {
 		q := store.New(sub)
-		if _, err := q.CreateTenant(ctx, store.CreateTenantParams{
-			ID:        tenantID,
-			Nit:       nit,
-			LegalName: legalName,
-			TaxRegime: "responsable_iva",
-		}); err != nil {
+		if _, err := q.CreateTenant(ctx, tenantID); err != nil {
 			return err
 		}
 		for _, role := range roles {
 			u, err := q.CreateUser(ctx, store.CreateUserParams{
 				TenantID:     tenantID,
-				FullName:     legalName + " " + role,
+				FullName:     tenantName + " " + role,
 				Role:         role,
 				PasswordHash: hash,
 			})

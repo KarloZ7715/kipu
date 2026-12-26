@@ -81,12 +81,7 @@ func seedAccount(ctx context.Context, t *testing.T, tx pgx.Tx, password string) 
 
 	if err := database.WithTenant(ctx, tx, acct.tenantID, func(sub pgx.Tx) error {
 		q := store.New(sub)
-		if _, err := q.CreateTenant(ctx, store.CreateTenantParams{
-			ID:        acct.tenantID,
-			Nit:       "900123456",
-			LegalName: "Farmacia Central SAS",
-			TaxRegime: "responsable_iva",
-		}); err != nil {
+		if _, err := q.CreateTenant(ctx, acct.tenantID); err != nil {
 			return err
 		}
 

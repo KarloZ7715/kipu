@@ -12,31 +12,18 @@ import (
 )
 
 const createTenant = `-- name: CreateTenant :one
-INSERT INTO tenants (id, nit, legal_name, tax_regime)
-VALUES ($1, $2, $3, $4)
-RETURNING id, nit, legal_name, tax_regime, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at
+INSERT INTO tenants (id)
+VALUES ($1)
+RETURNING id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at
 `
 
-type CreateTenantParams struct {
-	ID        uuid.UUID
-	Nit       string
-	LegalName string
-	TaxRegime string
-}
-
-func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error) {
-	row := q.db.QueryRow(ctx, createTenant,
-		arg.ID,
-		arg.Nit,
-		arg.LegalName,
-		arg.TaxRegime,
-	)
+// CreateTenant creates the tenant row only. Callers must also create its first
+// fiscal profile in the same transaction.
+func (q *Queries) CreateTenant(ctx context.Context, id uuid.UUID) (Tenant, error) {
+	row := q.db.QueryRow(ctx, createTenant, id)
 	var i Tenant
 	err := row.Scan(
 		&i.ID,
-		&i.Nit,
-		&i.LegalName,
-		&i.TaxRegime,
 		&i.Status,
 		&i.EnabledModules,
 		&i.AllowNegativeStock,
@@ -48,7 +35,7 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) (Ten
 }
 
 const getTenant = `-- name: GetTenant :one
-SELECT id, nit, legal_name, tax_regime, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at FROM tenants
+SELECT id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at FROM tenants
 WHERE id = $1
 `
 
@@ -57,9 +44,6 @@ func (q *Queries) GetTenant(ctx context.Context, id uuid.UUID) (Tenant, error) {
 	var i Tenant
 	err := row.Scan(
 		&i.ID,
-		&i.Nit,
-		&i.LegalName,
-		&i.TaxRegime,
 		&i.Status,
 		&i.EnabledModules,
 		&i.AllowNegativeStock,

@@ -78,9 +78,7 @@ func seed(t *testing.T, db database.Beginner, tenantAllowsNegative bool, product
 	f := fixture{tenantID: uuid.New()}
 	err := database.WithTenant(ctx, db, f.tenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if _, err := q.CreateTenant(ctx, store.CreateTenantParams{
-			ID: f.tenantID, Nit: "900123456", LegalName: "Test Store SAS", TaxRegime: "responsable_iva",
-		}); err != nil {
+		if _, err := q.CreateTenant(ctx, f.tenantID); err != nil {
 			return fmt.Errorf("create tenant: %w", err)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE tenants SET allow_negative_stock = $1 WHERE id = $2",

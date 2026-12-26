@@ -43,9 +43,7 @@ func seedTenant(t *testing.T, db database.Beginner) uuid.UUID {
 
 	tenantID := uuid.New()
 	err := database.WithTenant(t.Context(), db, tenantID, func(tx pgx.Tx) error {
-		_, err := store.New(tx).CreateTenant(t.Context(), store.CreateTenantParams{
-			ID: tenantID, Nit: "900123456", LegalName: "Batch Test SAS", TaxRegime: "responsable_iva",
-		})
+		_, err := store.New(tx).CreateTenant(t.Context(), tenantID)
 		return err
 	})
 	if err != nil {

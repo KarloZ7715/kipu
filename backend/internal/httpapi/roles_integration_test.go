@@ -51,12 +51,7 @@ func TestRoleAuthorizationMatrix(t *testing.T) {
 
 	if err := database.WithTenant(ctx, tx, tenantID, func(sub pgx.Tx) error {
 		q := store.New(sub)
-		if _, err := q.CreateTenant(ctx, store.CreateTenantParams{
-			ID:        tenantID,
-			Nit:       "900555444",
-			LegalName: "Roles Test SAS",
-			TaxRegime: "responsable_iva",
-		}); err != nil {
+		if _, err := q.CreateTenant(ctx, tenantID); err != nil {
 			return err
 		}
 
