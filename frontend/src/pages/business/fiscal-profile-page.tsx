@@ -1,4 +1,4 @@
-import { useGetIdentity } from '@refinedev/core'
+import { useGetIdentity, useOnError } from '@refinedev/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState } from 'react'
 import { FiscalChangeDialog } from '@/components/fiscal/fiscal-change-dialog'
@@ -14,8 +14,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
-import { formatLongDate, todayInColombia } from '@/lib/dates'
+import { dateInColombia, formatLongDate, todayInColombia } from '@/lib/dates'
 import type { Principal } from '@/providers/auth-provider'
+import { getCatalogErrorStatus } from '@/providers/data-provider'
 import {
   type FiscalProfile,
   getFiscalHistory,
@@ -87,15 +88,48 @@ function CurrentProfile({ profile }: { profile: FiscalProfile }) {
   )
 }
 
+/** Every visible field of a profile, as label and value. */
+function describe(profile: FiscalProfile): [string, string][] {
+  return [
+    ['Nombre o razón social', profile.legal_name],
+    ['Documento', formatDocument(profile)],
+    [
+      'Tipo de persona',
+      profile.person_type
+        ? PERSON_TYPE_LABELS[profile.person_type]
+        : OBLIGATION_LABELS.unknown,
+    ],
+    ['Régimen de IVA', TAX_REGIME_LABELS[profile.tax_regime]],
+    ['Régimen Simple', profile.is_simple_regime ? 'Sí' : 'No'],
+    [
+      'Responsabilidades del RUT',
+      profile.rut_responsibilities.join(', ') || 'Sin registrar',
+    ],
+    [
+      'Facturación electrónica',
+      OBLIGATION_LABELS[profile.invoicing_obligation],
+    ],
+    ['Comprobantes', ISSUANCE_LABELS[profile.issuance_mode]],
+  ]
+}
+
 function HistoryItem({
   profile,
+  previous,
   status,
 }: {
   profile: FiscalProfile
+  /** The profile in force right before this one, if any. */
+  previous: FiscalProfile | undefined
   status: 'current' | 'scheduled' | 'past'
 }) {
+  const before = previous && describe(previous)
+  const rows = describe(profile)
+    .map(([label, value], index) => ({ label, value, old: before?.[index][1] }))
+    .filter((row) => row.value !== row.old)
+
   return (
-    <li className="flex flex-col gap-1 border-b border-border/60 px-5 py-4 last:border-b-0">
+    <li className="flex flex-col gap-2 border-b border-border/60 px-5 py-4 last:border-b-0">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-semibold text-foreground">
           Desde el {formatLongDate(profile.valid_from)}
@@ -103,19 +137,35 @@ function HistoryItem({
         {status === 'current' && <Badge>Vigente</Badge>}
         {status === 'scheduled' && <Badge variant="outline">Programado</Badge>}
       </div>
-      <p className="text-sm break-words text-foreground">
-        {profile.legal_name}
-        {' · '}
-        {TAX_REGIME_LABELS[profile.tax_regime]}
-        {profile.is_simple_regime && ' · Régimen Simple'}
-      </p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          Mismos datos que el perfil anterior.
+        </p>
+      ) : (
+        <dl className="flex flex-col gap-1 text-sm">
+          {rows.map((row) => (
+            <div key={row.label} className="flex flex-wrap gap-x-1.5">
+              <dt className="text-muted-foreground">{row.label}:</dt>
+              <dd className="min-w-0 break-words text-foreground">
+                {row.old !== undefined && (
+                  <span className="text-muted-foreground">
+                    <span className="sr-only">antes </span>
+                    {row.old}
+                    <span aria-hidden="true"> → </span>
+                    <span className="sr-only">, ahora </span>
+                  </span>
+                )}
+                {row.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <p className="text-xs text-muted-foreground">
-        Facturación electrónica:{' '}
-        {OBLIGATION_LABELS[profile.invoicing_obligation]}
-        {' · '}
         {profile.created_by_name
           ? `Registrado por ${profile.created_by_name}`
-          : 'Perfil inicial'}
+          : 'Perfil inicial, registrado'}{' '}
+        el {formatLongDate(dateInColombia(profile.created_at))}
       </p>
     </li>
   )
@@ -129,19 +179,41 @@ export function FiscalProfilePage() {
   const [dialogOpen, setDialogOpen] = useState(false)
 
   const queryKey = ['fiscal-profiles', user?.user_id]
-  const { data, isError, refetch } = useQuery({
+  const { mutate: checkError } = useOnError()
+  const { data, error, isError, refetch } = useQuery({
     queryKey,
     queryFn: getFiscalHistory,
-    enabled: isOwner,
+    // A null identity means the session expired: the request then fails with
+    // 401 and leads to the login page instead of loading forever.
+    enabled: isOwner || user === null,
+    // An expired session does not recover by retrying.
+    retry: (count, err) => getCatalogErrorStatus(err) !== 401 && count < 3,
   })
 
+  // Redirects to the login page when the session expired.
   useEffect(() => {
+    if (error) checkError(error)
+  }, [error, checkError])
+
+  useEffect(() => {
+    const previousTitle = document.title
     document.title = 'Perfil fiscal · Kipu'
+    return () => {
+      document.title = previousTitle
+    }
   }, [])
 
   const profiles = data?.items ?? []
   const current = profiles.find((profile) => profile.id === data?.current_id)
   const today = todayInColombia()
+  // The first scheduled profile with confirmed data, while today's has none.
+  const confirmedLater =
+    current && isUnconfirmed(current)
+      ? profiles.findLast((p) => p.valid_from > today && !isUnconfirmed(p))
+      : undefined
+  const needsData = Boolean(
+    current && isUnconfirmed(current) && !confirmedLater,
+  )
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 py-6">
@@ -154,7 +226,7 @@ export function FiscalProfilePage() {
             Los datos de tu RUT que Kipu usa en compras, ventas y facturas.
           </p>
         </div>
-        {current && !isUnconfirmed(current) && (
+        {current && !needsData && (
           <Button onClick={() => setDialogOpen(true)}>Registrar cambio</Button>
         )}
       </div>
@@ -183,7 +255,13 @@ export function FiscalProfilePage() {
         </p>
       ) : (
         <>
-          {isUnconfirmed(current) && (
+          {confirmedLater && (
+            <p className="rounded-xl border border-border bg-paper-note px-5 py-4 text-sm text-foreground">
+              Tus datos confirmados aplican desde el{' '}
+              {formatLongDate(confirmedLater.valid_from)}.
+            </p>
+          )}
+          {needsData && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-paper-note px-5 py-4">
               <p className="min-w-0 flex-1 basis-64 text-sm text-foreground">
                 Faltan datos por confirmar. Puedes seguir usando Kipu mientras
@@ -205,10 +283,11 @@ export function FiscalProfilePage() {
               Historial
             </h2>
             <ol className="overflow-hidden rounded-xl border border-border bg-card shadow-2xs">
-              {profiles.map((profile) => (
+              {profiles.map((profile, index) => (
                 <HistoryItem
                   key={profile.id}
                   profile={profile}
+                  previous={profiles[index + 1]}
                   status={
                     profile.id === current.id
                       ? 'current'
@@ -230,10 +309,15 @@ export function FiscalProfilePage() {
               onSaved={(history, validFrom) => {
                 queryClient.setQueryData(queryKey, history)
                 setDialogOpen(false)
+                const saved = history.items.find(
+                  (profile) => profile.valid_from === validFrom,
+                )
                 showSuccess(
-                  validFrom > today
-                    ? `Cambio programado para el ${formatLongDate(validFrom)}`
-                    : 'Perfil fiscal actualizado',
+                  saved?.id === history.current_id
+                    ? 'Perfil fiscal actualizado'
+                    : validFrom > today
+                      ? `Cambio programado para el ${formatLongDate(validFrom)}`
+                      : 'Cambio guardado en el historial. El perfil vigente sigue igual.',
                 )
               }}
             />

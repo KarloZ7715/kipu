@@ -41,12 +41,14 @@ export async function createFiscalChange(
 }
 
 const FIELD_MESSAGES: Partial<Record<FiscalField, string>> = {
-  valid_from: 'La fecha debe ser posterior al inicio del primer perfil.',
+  valid_from:
+    'La fecha debe ser posterior al primer perfil y máximo dentro de un año.',
   person_type:
     'El tipo de persona ya está confirmado. Si cambió, es otro NIT y necesita un negocio nuevo.',
-  legal_name: 'Escribe el nombre o razón social.',
-  rut_responsibilities: 'Revisa los códigos. Ejemplo: O-13, O-48.',
-  issuance_mode: 'Confirma primero si debes facturar electrónicamente.',
+  legal_name: 'Revisa el nombre o razón social.',
+  rut_responsibilities: 
+    'Usa los números que salen en el RUT. Ejemplo: 48, 49.',
+  issuance_mode: 'Esta opción todavía no está disponible.',
 }
 
 /** Maps an API error to form fields, or to a general message. */

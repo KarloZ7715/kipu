@@ -1,3 +1,4 @@
+import { useOnError } from '@refinedev/core'
 import { type FormEvent, useState } from 'react'
 import {
   ISSUANCE_LABELS,
@@ -33,7 +34,7 @@ import {
 } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { addDays, todayInColombia } from '@/lib/dates'
+import { addDays, addYears, formatLongDate, todayInColombia } from '@/lib/dates'
 import {
   type FiscalChange,
   type FiscalField,
@@ -42,6 +43,7 @@ import {
   createFiscalChange,
   mapFiscalError,
 } from '@/providers/fiscal-provider'
+import { isConflictError } from '@/providers/data-provider'
 
 type Errors = Partial<Record<FiscalField, string>>
 
@@ -52,14 +54,34 @@ type FormValues = {
   isSimple: boolean
   responsibilities: string
   obligation: FiscalProfile['invoicing_obligation']
-  issuanceMode: FiscalProfile['issuance_mode']
+  issuanceMode: FiscalChange['issuance_mode']
 }
 
+const MAX_RESPONSIBILITIES = 30
+
+// In form order, so submitting focuses the first field with an error.
+const FIELD_IDS: [FiscalField, string][] = [
+  ['valid_from', 'fiscal-valid-from'],
+  ['person_type', 'fiscal-person-type'],
+  ['legal_name', 'fiscal-legal-name'],
+  ['tax_regime', 'fiscal-tax-regime'],
+  ['rut_responsibilities', 'fiscal-responsibilities'],
+  ['invoicing_obligation', 'fiscal-obligation'],
+  ['issuance_mode', 'fiscal-issuance'],
+]
+
+function focusFirstError(errors: Errors) {
+  const id = FIELD_IDS.find(([field]) => errors[field])?.[1]
+  if (id) document.getElementById(id)?.focus()
+}
+
+/** Reads RUT codes such as "48"; also accepts the "O-48" invoice form. */
 function parseResponsibilities(raw: string): string[] {
   const codes = raw
     .toUpperCase()
     .split(/[\s,;]+/)
     .filter(Boolean)
+    .map((code) => code.replace(/^O-/, '').padStart(2, '0'))
   return [...new Set(codes)]
 }
 
@@ -71,6 +93,7 @@ function OptionSelect<T extends string>({
   disabled,
   placeholder,
   invalid,
+  describedBy,
 }: {
   id: string
   options: { value: T; label: string }[]
@@ -79,6 +102,7 @@ function OptionSelect<T extends string>({
   disabled?: boolean
   placeholder?: string
   invalid?: boolean
+  describedBy?: string
 }) {
   return (
     <Select
@@ -89,7 +113,12 @@ function OptionSelect<T extends string>({
         if (next) onChange(next)
       }}
     >
-      <SelectTrigger id={id} className="w-full" aria-invalid={invalid}>
+      <SelectTrigger
+        id={id}
+        className="w-full"
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
+      >
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent alignItemWithTrigger={false}>
@@ -115,6 +144,11 @@ function toOptions<T extends string>(labels: Record<T, string>) {
 const PERSON_OPTIONS = toOptions(PERSON_TYPE_LABELS)
 const REGIME_OPTIONS = toOptions(TAX_REGIME_LABELS)
 const OBLIGATION_OPTIONS = toOptions(OBLIGATION_LABELS)
+// The API rejects dian until Kipu can issue electronic documents.
+const ISSUANCE_OPTIONS = toOptions(ISSUANCE_LABELS).filter(
+  (option): option is { value: FormValues['issuanceMode']; label: string } =>
+    option.value !== 'dian',
+)
 
 /**
  * Registers a new fiscal profile. `profiles` is the history, newest first.
@@ -133,7 +167,9 @@ export function FiscalChangeDialog({
   onSaved: (history: FiscalHistory, validFrom: string) => void
   onConflict: () => void
 }) {
+  const { mutate: checkError } = useOnError()
   const today = todayInColombia()
+  const lastStart = addYears(today, 1)
   const firstStart = profiles[profiles.length - 1].valid_from
   const confirmedPerson =
     profiles.find((profile) => profile.person_type !== null)?.person_type ??
@@ -158,27 +194,27 @@ export function FiscalChangeDialog({
     obligation,
     issuanceMode,
   }: FormValues = {
-    personType: confirmedPerson,
     legalName: base.legal_name,
     taxRegime: base.tax_regime,
     isSimple: base.is_simple_regime,
     responsibilities: base.rut_responsibilities.join(', '),
     obligation: base.invoicing_obligation,
-    issuanceMode: base.issuance_mode,
+    issuanceMode:
+      base.issuance_mode === 'dian' ? 'internal' : base.issuance_mode,
     ...edits,
+    // Another session may confirm it while this dialog is open.
+    personType: confirmedPerson ?? edits.personType ?? null,
   }
+  // The next profile replaces every field of this one on its start date.
+  const next = validFrom
+    ? profiles.findLast((p) => p.valid_from > validFrom)
+    : undefined
   const edit = (values: Partial<FormValues>) =>
     setEdits((previous) => ({ ...previous, ...values }))
 
   const [errors, setErrors] = useState<Errors>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
-
-  // Kipu cannot issue DIAN invoices yet, so that mode is only shown to a
-  // business that already has it.
-  const issuanceOptions = toOptions(ISSUANCE_LABELS).filter(
-    (option) => option.value !== 'dian' || base.issuance_mode === 'dian',
-  )
 
   const clearError = (field: FiscalField) => {
     setErrors((previous) => ({ ...previous, [field]: undefined }))
@@ -192,6 +228,8 @@ export function FiscalChangeDialog({
     } else if (validFrom < firstStart) {
       found.valid_from =
         'La fecha debe ser posterior al inicio del primer perfil.'
+    } else if (validFrom > lastStart) {
+      found.valid_from = 'La fecha debe ser máximo dentro de un año.'
     } else if (profiles.some((p) => p.valid_from === validFrom)) {
       found.valid_from = 'Ya hay un perfil que empieza ese día.'
     }
@@ -199,12 +237,11 @@ export function FiscalChangeDialog({
     if (!legalName.trim()) {
       found.legal_name = 'Escribe el nombre o razón social.'
     }
-    if (codes.some((code) => !/^[A-Z0-9-]{1,10}$/.test(code))) {
-      found.rut_responsibilities = 'Revisa los códigos. Ejemplo: O-13, O-48.'
-    }
-    if (issuanceMode === 'dian' && obligation === 'unknown') {
-      found.issuance_mode =
-        'Confirma primero si debes facturar electrónicamente.'
+    if (codes.some((code) => !/^[0-9]{2}$/.test(code))) {
+      found.rut_responsibilities =
+        'Usa los números que salen en el RUT. Ejemplo: 48, 49.'
+    } else if (codes.length > MAX_RESPONSIBILITIES) {
+      found.rut_responsibilities = `Escribe máximo ${MAX_RESPONSIBILITIES} códigos.`
     }
     return found
   }
@@ -216,7 +253,10 @@ export function FiscalChangeDialog({
     const found = validate(codes)
     setErrors(found)
     setFormError(null)
-    if (Object.keys(found).length > 0 || !personType) return
+    if (Object.keys(found).length > 0 || !personType) {
+      focusFirstError(found)
+      return
+    }
 
     const change: FiscalChange = {
       valid_from: validFrom,
@@ -232,11 +272,13 @@ export function FiscalChangeDialog({
     try {
       onSaved(await createFiscalChange(change), validFrom)
     } catch (err) {
+      checkError(err)
       const mapped = mapFiscalError(err)
       setErrors(mapped.fields)
       setFormError(mapped.message)
       // The date may be taken by this same change, sent before a network cut.
-      if (mapped.fields.valid_from) onConflict()
+      if (isConflictError(err)) onConflict()
+      focusFirstError(mapped.fields)
     } finally {
       setIsSaving(false)
     }
@@ -276,15 +318,22 @@ export function FiscalChangeDialog({
                   type="date"
                   value={validFrom}
                   min={addDays(firstStart, 1)}
+                  max={lastStart}
                   onChange={(e) => {
                     setValidFrom(e.target.value)
                     clearError('valid_from')
                   }}
                   aria-invalid={Boolean(errors.valid_from)}
-                  aria-describedby="fiscal-valid-from-help"
+                  aria-describedby={
+                    errors.valid_from
+                      ? 'fiscal-valid-from-error fiscal-valid-from-help'
+                      : 'fiscal-valid-from-help'
+                  }
                 />
                 {errors.valid_from && (
-                  <FieldError>{errors.valid_from}</FieldError>
+                  <FieldError id="fiscal-valid-from-error">
+                    {errors.valid_from}
+                  </FieldError>
                 )}
                 <FieldDescription id="fiscal-valid-from-help">
                   Lo que ya registraste no cambia.
@@ -302,13 +351,18 @@ export function FiscalChangeDialog({
                   disabled={confirmedPerson !== null}
                   placeholder="Elige una opción"
                   invalid={Boolean(errors.person_type)}
+                  describedBy={
+                    errors.person_type ? 'fiscal-person-type-error' : undefined
+                  }
                   onChange={(value) => {
                     edit({ personType: value })
                     clearError('person_type')
                   }}
                 />
                 {errors.person_type && (
-                  <FieldError>{errors.person_type}</FieldError>
+                  <FieldError id="fiscal-person-type-error">
+                    {errors.person_type}
+                  </FieldError>
                 )}
                 <FieldDescription>
                   {confirmedPerson
@@ -332,9 +386,14 @@ export function FiscalChangeDialog({
                   clearError('legal_name')
                 }}
                 aria-invalid={Boolean(errors.legal_name)}
+                aria-describedby={
+                  errors.legal_name ? 'fiscal-legal-name-error' : undefined
+                }
               />
               {errors.legal_name && (
-                <FieldError>{errors.legal_name}</FieldError>
+                <FieldError id="fiscal-legal-name-error">
+                    {errors.legal_name}
+                  </FieldError>
               )}
               <FieldDescription>{formatDocument(base)}</FieldDescription>
             </Field>
@@ -363,16 +422,22 @@ export function FiscalChangeDialog({
                 <Input
                   id="fiscal-responsibilities"
                   value={responsibilities}
-                  placeholder="O-13, O-48"
+                  placeholder="48, 49"
+                  inputMode="numeric"
                   autoComplete="off"
                   onChange={(e) => {
                     edit({ responsibilities: e.target.value })
                     clearError('rut_responsibilities')
                   }}
                   aria-invalid={Boolean(errors.rut_responsibilities)}
+                aria-describedby={
+                  errors.rut_responsibilities ? 'fiscal-responsibilities-error' : undefined
+                }
                 />
                 {errors.rut_responsibilities && (
-                  <FieldError>{errors.rut_responsibilities}</FieldError>
+                  <FieldError id="fiscal-responsibilities-error">
+                    {errors.rut_responsibilities}
+                  </FieldError>
                 )}
               </Field>
             </div>
@@ -399,7 +464,6 @@ export function FiscalChangeDialog({
                   value={obligation}
                   onChange={(value) => {
                     edit({ obligation: value })
-                    clearError('issuance_mode')
                   }}
                 />
                 <FieldDescription>
@@ -413,20 +477,35 @@ export function FiscalChangeDialog({
                 </FieldLabel>
                 <OptionSelect
                   id="fiscal-issuance"
-                  options={issuanceOptions}
+                  options={ISSUANCE_OPTIONS}
                   value={issuanceMode}
                   invalid={Boolean(errors.issuance_mode)}
+                  describedBy={
+                    errors.issuance_mode ? 'fiscal-issuance-error' : undefined
+                  }
                   onChange={(value) => {
                     edit({ issuanceMode: value })
                     clearError('issuance_mode')
                   }}
                 />
                 {errors.issuance_mode && (
-                  <FieldError>{errors.issuance_mode}</FieldError>
+                  <FieldError id="fiscal-issuance-error">
+                    {errors.issuance_mode}
+                  </FieldError>
                 )}
               </Field>
             </div>
           </FieldGroup>
+
+          {next && (
+            <p
+              role="status"
+              className="rounded-lg bg-paper-note px-3.5 py-3 text-sm text-foreground"
+            >
+              Ya hay un perfil desde el {formatLongDate(next.valid_from)}. Ese
+              día se aplican sus datos y este cambio no los modifica.
+            </p>
+          )}
 
           {formError && <FieldError>{formError}</FieldError>}
 
