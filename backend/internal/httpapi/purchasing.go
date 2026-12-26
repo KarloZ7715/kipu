@@ -1,0 +1,444 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+
+	"github.com/KarloZ7715/kipu/backend/internal/auth"
+	"github.com/KarloZ7715/kipu/backend/internal/database"
+	"github.com/KarloZ7715/kipu/backend/internal/purchasing"
+)
+
+// SupplierBody is the JSON representation of a merchandise supplier.
+type SupplierBody struct {
+	ID          uuid.UUID `json:"id" doc:"Supplier ID."`
+	Name        string    `json:"name" doc:"Supplier name unique within the tenant."`
+	NIT         *string   `json:"nit" doc:"Optional normalized NIT unique within the tenant."`
+	ContactName *string   `json:"contact_name" doc:"Optional primary contact person."`
+	Phone       *string   `json:"phone" doc:"Optional phone number."`
+	Email       *string   `json:"email" doc:"Optional email address."`
+	Address     *string   `json:"address" doc:"Optional street address."`
+	IsActive    bool      `json:"is_active" doc:"Whether the supplier can be used in new purchases."`
+	CreatedAt   time.Time `json:"created_at" doc:"Creation timestamp."`
+	UpdatedAt   time.Time `json:"updated_at" doc:"Last update timestamp."`
+}
+
+// SupplierOutput wraps a single SupplierBody.
+type SupplierOutput struct {
+	Body SupplierBody
+}
+
+// SupplierListOutput wraps a paginated list of suppliers.
+type SupplierListOutput struct {
+	Body struct {
+		Items []SupplierBody `json:"items" nullable:"false" doc:"Suppliers matching the filter."`
+		Total int64          `json:"total" doc:"Total number of matching suppliers."`
+	}
+}
+
+// PurchaseBody is the JSON representation of a posted purchase reception header.
+type PurchaseBody struct {
+	ID                    uuid.UUID `json:"id" doc:"Purchase ID."`
+	SupplierID            uuid.UUID `json:"supplier_id" doc:"Supplier ID."`
+	SupplierName          string    `json:"supplier_name" doc:"Supplier name."`
+	LocationID            uuid.UUID `json:"location_id" doc:"Receiving location ID."`
+	LocationName          string    `json:"location_name" doc:"Receiving location name."`
+	SupplierInvoiceNumber *string   `json:"supplier_invoice_number" doc:"Optional supplier invoice number."`
+	PurchasedOn           string    `json:"purchased_on" doc:"Purchase date (YYYY-MM-DD)."`
+	Status                string    `json:"status" enum:"received" doc:"Purchase status."`
+	TotalCents            int64     `json:"total_cents" doc:"Sum of line_total_cents in minor currency units (cents)."`
+	CreatedBy             uuid.UUID `json:"created_by" doc:"User ID that recorded the reception."`
+	CreatedByName         string    `json:"created_by_name" doc:"Full name of the user that recorded the reception."`
+	CreatedAt             time.Time `json:"created_at" doc:"Reception timestamp."`
+}
+
+// PurchaseItemBody is one line of a posted purchase reception.
+type PurchaseItemBody struct {
+	ID               uuid.UUID `json:"id" doc:"Purchase item ID."`
+	LineNumber       int32     `json:"line_number" doc:"1-based line order inside the purchase."`
+	ProductID        uuid.UUID `json:"product_id" doc:"Product ID."`
+	ProductName      string    `json:"product_name" doc:"Product name."`
+	BaseUnit         string    `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Product base inventory unit."`
+	PresentationID   uuid.UUID `json:"presentation_id" doc:"Presentation ID."`
+	PresentationName string    `json:"presentation_name" doc:"Presentation name."`
+	MovementID       uuid.UUID `json:"movement_id" doc:"Linked purchase_in kardex movement ID."`
+	Quantity         string    `json:"quantity" doc:"Received quantity in presentations (3-decimal string)."`
+	ConversionFactor string    `json:"conversion_factor" doc:"Snapshot of base units per presentation (3-decimal string)."`
+	BaseQuantity     string    `json:"base_quantity" doc:"Converted base-unit quantity added to stock (3-decimal string)."`
+	UnitCostCents    int64     `json:"unit_cost_cents" doc:"Unit cost per presentation in minor currency units (cents)."`
+	BaseUnitCost     string    `json:"base_unit_cost" doc:"Converted unit cost per base unit in pesos (6-decimal string)."`
+	LineTotalCents   int64     `json:"line_total_cents" doc:"Rounded line total in minor currency units (cents)."`
+	CreatedAt        time.Time `json:"created_at" doc:"Creation timestamp."`
+}
+
+// PurchaseDetailBody is a purchase header together with its items.
+type PurchaseDetailBody struct {
+	PurchaseBody
+	Items []PurchaseItemBody `json:"items" nullable:"false" doc:"Ordered lines belonging to this purchase."`
+}
+
+// PurchaseDetailOutput wraps PurchaseDetailBody.
+type PurchaseDetailOutput struct {
+	Body PurchaseDetailBody
+}
+
+// PurchaseListOutput wraps a paginated list of purchases.
+type PurchaseListOutput struct {
+	Body struct {
+		Items []PurchaseBody `json:"items" nullable:"false" doc:"Purchases ordered by purchased_on descending."`
+		Total int64          `json:"total" doc:"Total number of matching purchases."`
+	}
+}
+
+type listSuppliersInput struct {
+	Q        string `query:"q" maxLength:"120" doc:"Search by supplier name or NIT."`
+	IsActive string `query:"is_active" enum:"true,false" doc:"Filter by active status (true or false)."`
+	Limit    int32  `query:"limit" default:"50" minimum:"1" maximum:"200" doc:"Maximum items to return."`
+	Offset   int32  `query:"offset" default:"0" minimum:"0" doc:"Number of items to skip."`
+}
+
+type supplierCreateInput struct {
+	Body struct {
+		Name        string  `json:"name" minLength:"1" maxLength:"120" doc:"Supplier name."`
+		NIT         *string `json:"nit,omitempty" maxLength:"32" doc:"Optional tax ID (dots and spaces are normalized away)."`
+		ContactName *string `json:"contact_name,omitempty" maxLength:"120" doc:"Optional contact person."`
+		Phone       *string `json:"phone,omitempty" maxLength:"120" doc:"Optional phone number."`
+		Email       *string `json:"email,omitempty" maxLength:"120" doc:"Optional email address."`
+		Address     *string `json:"address,omitempty" maxLength:"240" doc:"Optional street address."`
+	}
+}
+
+type supplierUpdateInput struct {
+	ID   uuid.UUID `path:"id" doc:"Supplier ID."`
+	Body struct {
+		Name        string  `json:"name" minLength:"1" maxLength:"120" doc:"Supplier name."`
+		NIT         *string `json:"nit,omitempty" required:"false" nullable:"true" maxLength:"32" doc:"Optional tax ID (null or omitted to clear)."`
+		ContactName *string `json:"contact_name,omitempty" required:"false" nullable:"true" maxLength:"120" doc:"Optional contact person (null or omitted to clear)."`
+		Phone       *string `json:"phone,omitempty" required:"false" nullable:"true" maxLength:"120" doc:"Optional phone number (null or omitted to clear)."`
+		Email       *string `json:"email,omitempty" required:"false" nullable:"true" maxLength:"120" doc:"Optional email address (null or omitted to clear)."`
+		Address     *string `json:"address,omitempty" required:"false" nullable:"true" maxLength:"240" doc:"Optional street address (null or omitted to clear)."`
+		IsActive    bool    `json:"is_active" doc:"Whether the supplier is active."`
+	}
+}
+
+type listPurchasesInput struct {
+	SupplierID string `query:"supplier_id" format:"uuid" doc:"Filter by supplier UUID."`
+	LocationID string `query:"location_id" format:"uuid" doc:"Filter by location UUID."`
+	DateFrom   string `query:"date_from" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Filter purchased_on >= YYYY-MM-DD."`
+	DateTo     string `query:"date_to" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Filter purchased_on <= YYYY-MM-DD."`
+	Limit      int32  `query:"limit" default:"50" minimum:"1" maximum:"200" doc:"Maximum items to return."`
+	Offset     int32  `query:"offset" default:"0" minimum:"0" doc:"Number of items to skip."`
+}
+
+type purchaseItemCreateFields struct {
+	PresentationID uuid.UUID `json:"presentation_id" doc:"Active presentation ID."`
+	Quantity       string    `json:"quantity" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Positive quantity in presentations."`
+	UnitCostCents  int64     `json:"unit_cost_cents" minimum:"0" maximum:"9007199254740991" doc:"Unit cost per presentation in cents."`
+}
+
+type createPurchaseInput struct {
+	Body struct {
+		ID                    *uuid.UUID                 `json:"id,omitempty" doc:"Optional client-generated UUID for idempotent retries."`
+		SupplierID            uuid.UUID                  `json:"supplier_id" doc:"Active supplier ID."`
+		LocationID            *uuid.UUID                 `json:"location_id,omitempty" doc:"Optional location ID (defaults to tenant's sole location)."`
+		SupplierInvoiceNumber *string                    `json:"supplier_invoice_number,omitempty" maxLength:"64" doc:"Optional supplier invoice number (unique per supplier)."`
+		PurchasedOn           string                     `json:"purchased_on" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Purchase date (YYYY-MM-DD, not in the future in COT)."`
+		Items                 []purchaseItemCreateFields `json:"items" nullable:"false" minItems:"1" maxItems:"200" doc:"Purchase reception lines."`
+	}
+}
+
+func registerPurchasing(api huma.API, db database.Beginner) {
+	supplierAdmins := requireRoles(auth.RoleOwner, auth.RoleAdmin)
+	purchasingStaff := requireRoles(auth.RoleOwner, auth.RoleAdmin, auth.RoleWarehouse)
+
+	// Suppliers -------------------------------------------------------------
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-suppliers",
+		Method:      http.MethodGet,
+		Path:        "/suppliers",
+		Summary:     "List suppliers",
+		Tags:        []string{"Purchasing"},
+		Security:    purchasingStaff,
+	}, func(ctx context.Context, input *listSuppliersInput) (*SupplierListOutput, error) {
+		p, err := mustPrincipal(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var isActive *bool
+		if input.IsActive != "" {
+			v := input.IsActive == "true"
+			isActive = &v
+		}
+		page, err := purchasing.ListSuppliers(ctx, db, p.TenantID, purchasing.ListSuppliersFilter{
+			Query:    input.Q,
+			IsActive: isActive,
+			Limit:    input.Limit,
+			Offset:   input.Offset,
+		})
+		if err != nil {
+			return nil, mapPurchasingQueryError(err)
+		}
+		out := &SupplierListOutput{}
+		out.Body.Items = make([]SupplierBody, len(page.Items))
+		for i, s := range page.Items {
+			out.Body.Items[i] = SupplierBody(s)
+		}
+		out.Body.Total = page.Total
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-supplier",
+		Method:      http.MethodGet,
+		Path:        "/suppliers/{id}",
+		Summary:     "Get a supplier by ID",
+		Tags:        []string{"Purchasing"},
+		Security:    purchasingStaff,
+	}, func(ctx context.Context, input *idPathInput) (*SupplierOutput, error) {
+		p, err := mustPrincipal(ctx)
+		if err != nil {
+			return nil, err
+		}
+		sup, err := purchasing.GetSupplier(ctx, db, p.TenantID, input.ID)
+		if err != nil {
+			return nil, mapPurchasingError(err)
+		}
+		return &SupplierOutput{Body: SupplierBody(sup)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "create-supplier",
+		Method:        http.MethodPost,
+		Path:          "/suppliers",
+		Summary:       "Create a supplier",
+		Tags:          []string{"Purchasing"},
+		Security:      supplierAdmins,
+		DefaultStatus: http.StatusCreated,
+	}, func(ctx context.Context, input *supplierCreateInput) (*SupplierOutput, error) {
+		p, err := mustPrincipal(ctx)
+		if err != nil {
+			return nil, err
+		}
+		sup, err := purchasing.CreateSupplier(ctx, db, p.TenantID, purchasing.SupplierInput{
+			Name:        input.Body.Name,
+			NIT:         input.Body.NIT,
+			ContactName: input.Body.ContactName,
+			Phone:       input.Body.Phone,
+			Email:       input.Body.Email,
+			Address:     input.Body.Address,
+		})
+		if err != nil {
+			return nil, mapPurchasingError(err)
+		}
+		return &SupplierOutput{Body: SupplierBody(sup)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "update-supplier",
+		Method:      http.MethodPut,
+		Path:        "/suppliers/{id}",
+		Summary:     "Update or deactivate a supplier",
+		Tags:        []string{"Purchasing"},
+		Security:    supplierAdmins,
+	}, func(ctx context.Context, input *supplierUpdateInput) (*SupplierOutput, error) {
+		p, err := mustPrincipal(ctx)
+		if err != nil {
+			return nil, err
+		}
+		sup, err := purchasing.UpdateSupplier(ctx, db, p.TenantID, input.ID, purchasing.SupplierInput{
+			Name:        input.Body.Name,
+			NIT:         input.Body.NIT,
+			ContactName: input.Body.ContactName,
+			Phone:       input.Body.Phone,
+			Email:       input.Body.Email,
+			Address:     input.Body.Address,
+			IsActive:    input.Body.IsActive,
+		})
+		if err != nil {
+			return nil, mapPurchasingError(err)
+		}
+		return &SupplierOutput{Body: SupplierBody(sup)}, nil
+	})
+
+	// Purchases -------------------------------------------------------------
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-purchases",
+		Method:      http.MethodGet,
+		Path:        "/purchases",
+		Summary:     "List posted purchases",
+		Tags:        []string{"Purchasing"},
+		Security:    purchasingStaff,
+	}, func(ctx context.Context, input *listPurchasesInput) (*PurchaseListOutput, error) {
+		p, err := mustPrincipal(ctx)
+		if err != nil {
+			return nil, err
+		}
+		supplierID, err := parseOptionalQueryUUID("query.supplier_id", input.SupplierID)
+		if err != nil {
+			return nil, err
+		}
+		locationID, err := parseOptionalQueryUUID("query.location_id", input.LocationID)
+		if err != nil {
+			return nil, err
+		}
+
+		page, err := purchasing.ListPurchases(ctx, db, p.TenantID, purchasing.ListPurchasesFilter{
+			SupplierID: supplierID,
+			LocationID: locationID,
+			DateFrom:   input.DateFrom,
+			DateTo:     input.DateTo,
+			Limit:      input.Limit,
+			Offset:     input.Offset,
+		})
+		if err != nil {
+			return nil, mapPurchasingQueryError(err)
+		}
+		out := &PurchaseListOutput{}
+		out.Body.Items = make([]PurchaseBody, len(page.Items))
+		for i, pur := range page.Items {
+			out.Body.Items[i] = PurchaseBody(pur)
+		}
+		out.Body.Total = page.Total
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-purchase",
+		Method:      http.MethodGet,
+		Path:        "/purchases/{id}",
+		Summary:     "Get a posted purchase with its items",
+		Tags:        []string{"Purchasing"},
+		Security:    purchasingStaff,
+	}, func(ctx context.Context, input *idPathInput) (*PurchaseDetailOutput, error) {
+		p, err := mustPrincipal(ctx)
+		if err != nil {
+			return nil, err
+		}
+		detail, err := purchasing.GetPurchase(ctx, db, p.TenantID, input.ID)
+		if err != nil {
+			return nil, mapPurchasingError(err)
+		}
+		return &PurchaseDetailOutput{Body: purchaseDetailToBody(detail)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "create-purchase",
+		Method:        http.MethodPost,
+		Path:          "/purchases",
+		Summary:       "Receive and confirm a purchase atomically",
+		Tags:          []string{"Purchasing"},
+		Security:      purchasingStaff,
+		DefaultStatus: http.StatusCreated,
+	}, func(ctx context.Context, input *createPurchaseInput) (*PurchaseDetailOutput, error) {
+		if _, err := mustPrincipal(ctx); err != nil {
+			return nil, err
+		}
+		items := make([]purchasing.PurchaseItemInput, len(input.Body.Items))
+		for i, it := range input.Body.Items {
+			items[i] = purchasing.PurchaseItemInput{
+				PresentationID: it.PresentationID,
+				Quantity:       it.Quantity,
+				UnitCostCents:  it.UnitCostCents,
+			}
+		}
+
+		detail, err := purchasing.ReceivePurchase(ctx, db, purchasing.PurchaseInput{
+			ID:                    input.Body.ID,
+			SupplierID:            input.Body.SupplierID,
+			LocationID:            input.Body.LocationID,
+			SupplierInvoiceNumber: input.Body.SupplierInvoiceNumber,
+			PurchasedOn:           input.Body.PurchasedOn,
+			Items:                 items,
+		})
+		if err != nil {
+			return nil, mapPurchasingError(err)
+		}
+		return &PurchaseDetailOutput{Body: purchaseDetailToBody(detail)}, nil
+	})
+}
+
+func parseOptionalQueryUUID(location, raw string) (*uuid.UUID, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	parsed, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity("validation failed", &huma.ErrorDetail{
+			Location: location,
+			Message:  "must be a valid UUID",
+			Value:    raw,
+		})
+	}
+	return &parsed, nil
+}
+
+func purchaseDetailToBody(d purchasing.PurchaseDetail) PurchaseDetailBody {
+	items := make([]PurchaseItemBody, len(d.Items))
+	for i, it := range d.Items {
+		items[i] = PurchaseItemBody(it)
+	}
+	return PurchaseDetailBody{
+		PurchaseBody: PurchaseBody(d.Purchase),
+		Items:        items,
+	}
+}
+
+func mapPurchasingQueryError(err error) error {
+	var ve *purchasing.ValidationError
+	if errors.As(err, &ve) {
+		return huma.Error422UnprocessableEntity("validation failed", &huma.ErrorDetail{
+			Location: "query." + ve.Field,
+			Message:  ve.Message,
+		})
+	}
+	return mapPurchasingError(err)
+}
+
+func mapPurchasingError(err error) error {
+	var ve *purchasing.ValidationError
+	if errors.As(err, &ve) {
+		return huma.Error422UnprocessableEntity("validation failed", &huma.ErrorDetail{
+			Location: "body." + ve.Field,
+			Message:  ve.Message,
+		})
+	}
+
+	var ce *purchasing.ConflictError
+	if errors.As(err, &ce) {
+		return huma.Error409Conflict(conflictMessage(ce.Err), &huma.ErrorDetail{
+			Location: "body." + ce.Field,
+			Message:  conflictMessage(ce.Err),
+		})
+	}
+
+	switch {
+	case errors.Is(err, purchasing.ErrNotFound):
+		return huma.Error404NotFound("resource not found")
+	case errors.Is(err, purchasing.ErrCatalogChanged):
+		return huma.Error409Conflict("catalog changed concurrently; retry")
+	default:
+		return huma.Error500InternalServerError("internal server error")
+	}
+}
+
+func conflictMessage(err error) string {
+	switch {
+	case errors.Is(err, purchasing.ErrDuplicateName):
+		return "supplier name already exists"
+	case errors.Is(err, purchasing.ErrDuplicateNIT):
+		return "supplier NIT already exists"
+	case errors.Is(err, purchasing.ErrDuplicateInvoice):
+		return "supplier invoice number already exists"
+	case errors.Is(err, purchasing.ErrDuplicatePurchaseID):
+		return "purchase ID already exists"
+	default:
+		return "conflict"
+	}
+}

@@ -34,7 +34,8 @@ WHERE s.tenant_id = sqlc.arg(tenant_id)
       OR NOT EXISTS (
           SELECT 1
           FROM unnest(sqlc.arg(q_patterns)::text[]) AS tok(pat)
-          WHERE public.f_unaccent(s.name || ' ' || COALESCE(s.nit, '')) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+          WHERE public.f_unaccent(s.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+            AND COALESCE(s.nit, '') NOT ILIKE replace(tok.pat, '.', '') ESCAPE '\'
       )
   )
 ORDER BY s.name, s.id
@@ -49,7 +50,8 @@ WHERE s.tenant_id = sqlc.arg(tenant_id)
       OR NOT EXISTS (
           SELECT 1
           FROM unnest(sqlc.arg(q_patterns)::text[]) AS tok(pat)
-          WHERE public.f_unaccent(s.name || ' ' || COALESCE(s.nit, '')) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+          WHERE public.f_unaccent(s.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+            AND COALESCE(s.nit, '') NOT ILIKE replace(tok.pat, '.', '') ESCAPE '\'
       )
   );
 
@@ -57,10 +59,10 @@ WHERE s.tenant_id = sqlc.arg(tenant_id)
 
 -- name: CreatePurchase :one
 INSERT INTO purchases (
-    tenant_id, supplier_id, location_id, supplier_invoice_number,
+    tenant_id, id, supplier_id, location_id, supplier_invoice_number,
     purchased_on, total_cents, created_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: GetPurchase :one
@@ -120,6 +122,18 @@ WHERE p.tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.narg(date_to)::date IS NULL OR p.purchased_on <= sqlc.narg(date_to)::date);
 
 -- Purchase items ------------------------------------------------------------
+
+-- name: ListPresentationsForPurchase :many
+SELECT
+    pp.id AS presentation_id,
+    pp.product_id,
+    pp.conversion_factor,
+    pp.is_active AS presentation_is_active,
+    p.is_active AS product_is_active
+FROM product_presentations AS pp
+JOIN products AS p ON p.tenant_id = pp.tenant_id AND p.id = pp.product_id
+WHERE pp.tenant_id = sqlc.arg(tenant_id)
+  AND pp.id = ANY(sqlc.arg(presentation_ids)::uuid[]);
 
 -- name: CreatePurchaseItem :one
 INSERT INTO purchase_items (

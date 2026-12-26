@@ -37,6 +37,7 @@ func seedPurchase(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser
 	inv := "FV-1001"
 	pur, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
 		TenantID:              owner.tenantID,
+		ID:                    uuid.New(),
 		SupplierID:            sup.ID,
 		LocationID:            owner.locationID,
 		SupplierInvoiceNumber: &inv,
@@ -103,6 +104,7 @@ func TestPurchasingImmutabilityAndCrossTenantFKs(t *testing.T) {
 		expectPgErrorInSavepoint(ctx, t, tx, pgForeignKeyViolation, func(sp pgx.Tx) error {
 			_, err := store.New(sp).CreatePurchase(ctx, store.CreatePurchaseParams{
 				TenantID:    attacker.tenantID,
+				ID:          uuid.New(),
 				SupplierID:  victim.supplierID,
 				LocationID:  attacker.locationID,
 				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true},
@@ -115,6 +117,7 @@ func TestPurchasingImmutabilityAndCrossTenantFKs(t *testing.T) {
 		expectPgErrorInSavepoint(ctx, t, tx, pgForeignKeyViolation, func(sp pgx.Tx) error {
 			_, err := store.New(sp).CreatePurchase(ctx, store.CreatePurchaseParams{
 				TenantID:    attacker.tenantID,
+				ID:          uuid.New(),
 				SupplierID:  attacker.supplierID,
 				LocationID:  victim.locationID,
 				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true},
@@ -202,7 +205,7 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 		dupInv := "fv-1001"
 		expectPgErrorInSavepoint(ctx, t, tx, pgUniqueViolation, func(sp pgx.Tx) error {
 			_, err := store.New(sp).CreatePurchase(ctx, store.CreatePurchaseParams{
-				TenantID: owner.tenantID, SupplierID: owner.supplierID, LocationID: owner.locationID,
+				TenantID: owner.tenantID, ID: uuid.New(), SupplierID: owner.supplierID, LocationID: owner.locationID,
 				SupplierInvoiceNumber: &dupInv,
 				PurchasedOn:           pgtype.Date{Time: samplePurchaseDate, Valid: true},
 				TotalCents:            0, CreatedBy: owner.userID,
@@ -213,7 +216,7 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 		// NULL invoice number is allowed multiple times for the same supplier.
 		for range 2 {
 			if _, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
-				TenantID: owner.tenantID, SupplierID: owner.supplierID, LocationID: owner.locationID,
+				TenantID: owner.tenantID, ID: uuid.New(), SupplierID: owner.supplierID, LocationID: owner.locationID,
 				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true},
 				TotalCents:  0, CreatedBy: owner.userID,
 			}); err != nil {
@@ -229,7 +232,7 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 			t.Fatalf("create supplier 2: %v", err)
 		}
 		if _, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
-			TenantID: owner.tenantID, SupplierID: sup2.ID, LocationID: owner.locationID,
+			TenantID: owner.tenantID, ID: uuid.New(), SupplierID: sup2.ID, LocationID: owner.locationID,
 			SupplierInvoiceNumber: &dupInv,
 			PurchasedOn:           pgtype.Date{Time: samplePurchaseDate, Valid: true},
 			TotalCents:            0, CreatedBy: owner.userID,
