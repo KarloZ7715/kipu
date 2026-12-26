@@ -8,3 +8,10 @@ RETURNING *;
 -- name: GetTenant :one
 SELECT * FROM tenants
 WHERE id = $1;
+
+-- LockTenant serializes changes to tenant-wide settings. NO KEY UPDATE does
+-- not block inserts that reference the tenant, such as sales.
+-- name: LockTenant :one
+SELECT id FROM tenants
+WHERE id = $1
+FOR NO KEY UPDATE;

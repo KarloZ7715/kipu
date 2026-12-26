@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -114,4 +115,68 @@ func (q *Queries) GetFiscalProfileOn(ctx context.Context, arg GetFiscalProfileOn
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listFiscalProfiles = `-- name: ListFiscalProfiles :many
+SELECT p.tenant_id, p.id, p.valid_from, p.person_type, p.document_type, p.document_number, p.verification_digit, p.legal_name, p.tax_regime, p.is_simple_regime, p.rut_responsibilities, p.invoicing_obligation, p.issuance_mode, p.created_by, p.created_at, u.full_name AS created_by_name
+FROM tenant_fiscal_profiles AS p
+LEFT JOIN users AS u ON u.tenant_id = p.tenant_id AND u.id = p.created_by
+WHERE p.tenant_id = $1
+ORDER BY p.valid_from DESC
+`
+
+type ListFiscalProfilesRow struct {
+	TenantID            uuid.UUID
+	ID                  uuid.UUID
+	ValidFrom           pgtype.Date
+	PersonType          *string
+	DocumentType        string
+	DocumentNumber      string
+	VerificationDigit   *int16
+	LegalName           string
+	TaxRegime           string
+	IsSimpleRegime      bool
+	RutResponsibilities []string
+	InvoicingObligation string
+	IssuanceMode        string
+	CreatedBy           *uuid.UUID
+	CreatedAt           time.Time
+	CreatedByName       *string
+}
+
+func (q *Queries) ListFiscalProfiles(ctx context.Context, tenantID uuid.UUID) ([]ListFiscalProfilesRow, error) {
+	rows, err := q.db.Query(ctx, listFiscalProfiles, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFiscalProfilesRow{}
+	for rows.Next() {
+		var i ListFiscalProfilesRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.ValidFrom,
+			&i.PersonType,
+			&i.DocumentType,
+			&i.DocumentNumber,
+			&i.VerificationDigit,
+			&i.LegalName,
+			&i.TaxRegime,
+			&i.IsSimpleRegime,
+			&i.RutResponsibilities,
+			&i.InvoicingObligation,
+			&i.IssuanceMode,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.CreatedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

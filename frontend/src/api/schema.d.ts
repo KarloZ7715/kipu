@@ -255,6 +255,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fiscal-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the business's fiscal history */
+        get: operations["list-fiscal-profiles"];
+        put?: never;
+        /**
+         * Register a fiscal change from a date
+         * @description Adds a profile; existing ones are never edited. The document cannot change: a different NIT is a different business.
+         */
+        post: operations["create-fiscal-profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -587,6 +608,105 @@ export interface components {
              * @example https://example.com/errors/example
              */
             type: string;
+        };
+        FiscalChangeInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/FiscalChangeInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description Obligation to issue electronic invoices.
+             * @enum {string}
+             */
+            invoicing_obligation: "unknown" | "not_obligated" | "voluntary" | "obligated";
+            /** @description Whether the tenant is in the SIMPLE regime. */
+            is_simple_regime: boolean;
+            /**
+             * @description How sales documents are issued. dian is not available until Kipu can issue electronic documents.
+             * @enum {string}
+             */
+            issuance_mode: "internal" | "external";
+            /** @description Legal name. */
+            legal_name: string;
+            /**
+             * @description Person type. It cannot change once confirmed.
+             * @enum {string}
+             */
+            person_type: "natural" | "legal";
+            /** @description Two-digit responsibility codes on the RUT, such as 48. */
+            rut_responsibilities: string[];
+            /**
+             * @description IVA regime.
+             * @enum {string}
+             */
+            tax_regime: "responsable_iva" | "no_responsable";
+            /** @description First day in force (YYYY-MM-DD). It must be free, after the first profile, and within one year from today. */
+            valid_from: string;
+        };
+        FiscalHistoryOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/FiscalHistoryOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description ID of the profile in force today in Colombia. */
+            current_id: string | null;
+            /** @description Profiles, newest start date first. */
+            items: components["schemas"]["FiscalProfileBody"][];
+        };
+        FiscalProfileBody: {
+            /**
+             * Format: date-time
+             * @description Registration timestamp.
+             */
+            created_at: string;
+            /** @description User that registered the change, or null for the initial profile. */
+            created_by_name: string | null;
+            /** @description Document number without check digit. */
+            document_number: string;
+            /**
+             * @description Document type.
+             * @enum {string}
+             */
+            document_type: "nit" | "cc" | "ce" | "passport" | "pep" | "ppt";
+            /** @description Fiscal profile ID. */
+            id: string;
+            /**
+             * @description Obligation to issue electronic invoices.
+             * @enum {string}
+             */
+            invoicing_obligation: "unknown" | "not_obligated" | "voluntary" | "obligated";
+            /** @description Whether the tenant is in the SIMPLE regime. */
+            is_simple_regime: boolean;
+            /**
+             * @description How sales documents are issued.
+             * @enum {string}
+             */
+            issuance_mode: "internal" | "external" | "dian";
+            /** @description Legal name. */
+            legal_name: string;
+            /**
+             * @description Person type, or null when not confirmed yet.
+             * @enum {string|null}
+             */
+            person_type: "natural" | "legal" | null;
+            /** @description Two-digit responsibility codes on the RUT. */
+            rut_responsibilities: string[];
+            /**
+             * @description IVA regime.
+             * @enum {string}
+             */
+            tax_regime: "responsable_iva" | "no_responsable";
+            /** @description First day in force (YYYY-MM-DD, Colombian date). */
+            valid_from: string;
+            /**
+             * Format: int32
+             * @description NIT check digit (DV).
+             */
+            verification_digit: number | null;
         };
         HealthOutputBody: {
             /**
@@ -1937,6 +2057,68 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-fiscal-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalHistoryOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-fiscal-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalChangeInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalHistoryOutputBody"];
+                };
             };
             /** @description Error */
             default: {

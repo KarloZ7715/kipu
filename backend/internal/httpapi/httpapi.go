@@ -47,6 +47,7 @@ func newAPI(db auth.DB, sessions *scs.SessionManager) (huma.API, http.Handler) {
 	registerCatalog(api, db)
 	registerCatalogImport(api, db)
 	registerPurchasing(api, db)
+	registerFiscal(api, db)
 
 	return api, http.NewCrossOriginProtection().Handler(sessions.LoadAndSave(cleanupMultipart(mux)))
 }
