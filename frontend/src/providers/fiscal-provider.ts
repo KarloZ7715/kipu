@@ -46,7 +46,7 @@ const FIELD_MESSAGES: Partial<Record<FiscalField, string>> = {
   person_type:
     'El tipo de persona ya está confirmado. Si cambió, es otro NIT y necesita un negocio nuevo.',
   legal_name: 'Revisa el nombre o razón social.',
-  rut_responsibilities: 
+  rut_responsibilities:
     'Usa los números que salen en el RUT. Ejemplo: 48, 49.',
   issuance_mode: 'Esta opción todavía no está disponible.',
 }

@@ -276,8 +276,8 @@ export function FiscalChangeDialog({
       const mapped = mapFiscalError(err)
       setErrors(mapped.fields)
       setFormError(mapped.message)
-      // The date may be taken by this same change, sent before a network cut.
-      if (isConflictError(err)) onConflict()
+      // The date may be taken, or another session may have confirmed person_type.
+      if (isConflictError(err) || mapped.fields.person_type) onConflict()
       focusFirstError(mapped.fields)
     } finally {
       setIsSaving(false)
@@ -352,7 +352,9 @@ export function FiscalChangeDialog({
                   placeholder="Elige una opción"
                   invalid={Boolean(errors.person_type)}
                   describedBy={
-                    errors.person_type ? 'fiscal-person-type-error' : undefined
+                    errors.person_type
+                      ? 'fiscal-person-type-error fiscal-person-type-help'
+                      : 'fiscal-person-type-help'
                   }
                   onChange={(value) => {
                     edit({ personType: value })
@@ -364,7 +366,7 @@ export function FiscalChangeDialog({
                     {errors.person_type}
                   </FieldError>
                 )}
-                <FieldDescription>
+                <FieldDescription id="fiscal-person-type-help">
                   {confirmedPerson
                     ? 'Si cambió, es otro NIT: necesitas un negocio nuevo.'
                     : 'No se puede cambiar después.'}
@@ -392,8 +394,8 @@ export function FiscalChangeDialog({
               />
               {errors.legal_name && (
                 <FieldError id="fiscal-legal-name-error">
-                    {errors.legal_name}
-                  </FieldError>
+                  {errors.legal_name}
+                </FieldError>
               )}
               <FieldDescription>{formatDocument(base)}</FieldDescription>
             </Field>
@@ -423,16 +425,17 @@ export function FiscalChangeDialog({
                   id="fiscal-responsibilities"
                   value={responsibilities}
                   placeholder="48, 49"
-                  inputMode="numeric"
                   autoComplete="off"
                   onChange={(e) => {
                     edit({ responsibilities: e.target.value })
                     clearError('rut_responsibilities')
                   }}
                   aria-invalid={Boolean(errors.rut_responsibilities)}
-                aria-describedby={
-                  errors.rut_responsibilities ? 'fiscal-responsibilities-error' : undefined
-                }
+                  aria-describedby={
+                    errors.rut_responsibilities
+                      ? 'fiscal-responsibilities-error'
+                      : undefined
+                  }
                 />
                 {errors.rut_responsibilities && (
                   <FieldError id="fiscal-responsibilities-error">
