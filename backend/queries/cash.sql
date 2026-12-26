@@ -19,6 +19,11 @@ RETURNING *;
 SELECT * FROM cash_register_sessions
 WHERE tenant_id = $1 AND register_id = $2 AND closed_at IS NULL;
 
+-- name: LockCashSession :one
+SELECT * FROM cash_register_sessions
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE;
+
 -- Cash movements --------------------------------------------------------------
 
 -- name: CreateCashMovement :one

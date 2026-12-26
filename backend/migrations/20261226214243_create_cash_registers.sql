@@ -66,9 +66,68 @@ CREATE UNIQUE INDEX cash_register_sessions_one_open_key
     ON cash_register_sessions (tenant_id, register_id)
     WHERE closed_at IS NULL;
 
-REVOKE UPDATE, DELETE ON cash_register_sessions FROM kipu_app;
+REVOKE INSERT, UPDATE, DELETE ON cash_register_sessions FROM kipu_app;
+GRANT INSERT (tenant_id, register_id, opening_cash_cents, opened_by)
+    ON cash_register_sessions TO kipu_app;
 GRANT UPDATE (expected_cash_cents, counted_cash_cents, discrepancy_cents, closed_by, closed_at)
     ON cash_register_sessions TO kipu_app;
+
+-- A session can only open on an active register. FOR SHARE serializes opening
+-- against deactivating the register.
+-- +goose StatementBegin
+CREATE FUNCTION require_active_cash_register() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    register_active boolean;
+BEGIN
+    -- A register that is not visible here is left to the foreign key.
+    SELECT r.is_active INTO register_active
+    FROM public.cash_registers AS r
+    WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.register_id
+    FOR SHARE;
+
+    IF register_active IS FALSE THEN
+        RAISE EXCEPTION 'cash register % is inactive', NEW.register_id
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'cash_registers_must_be_active';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER cash_register_sessions_require_active_register
+    BEFORE INSERT ON cash_register_sessions
+    FOR EACH ROW EXECUTE FUNCTION require_active_cash_register();
+
+-- A register with an open session cannot be deactivated.
+-- +goose StatementBegin
+CREATE FUNCTION reject_deactivating_open_cash_register() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    IF OLD.is_active AND NOT NEW.is_active THEN
+        IF EXISTS (
+            SELECT 1
+            FROM public.cash_register_sessions AS s
+            WHERE s.tenant_id = NEW.tenant_id
+              AND s.register_id = NEW.id
+              AND s.closed_at IS NULL
+        ) THEN
+            RAISE EXCEPTION 'cash register % has an open session', NEW.id
+                USING ERRCODE = 'check_violation', CONSTRAINT = 'cash_registers_no_open_session_on_deactivate';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER cash_registers_reject_deactivate_with_open_session
+    BEFORE UPDATE ON cash_registers
+    FOR EACH ROW EXECUTE FUNCTION reject_deactivating_open_cash_register();
 
 -- A closed session never changes and never reopens.
 -- +goose StatementBegin
@@ -115,8 +174,10 @@ CREATE INDEX cash_movements_tenant_session_idx ON cash_movements (tenant_id, ses
 
 REVOKE UPDATE, DELETE ON cash_movements FROM kipu_app;
 
--- Cash only moves in an open session. FOR SHARE makes a movement and a closing
--- wait for each other, so the closing count never misses a movement.
+-- Cash only moves in an open session. FOR SHARE makes a movement wait for a
+-- closing and makes a closing lock (FOR UPDATE) wait for in-flight movements.
+-- A closing must lock the session row first and sum movements in a later
+-- statement so the total never misses a concurrent movement.
 -- +goose StatementBegin
 CREATE FUNCTION require_open_cash_session() RETURNS trigger
     LANGUAGE plpgsql
@@ -168,6 +229,9 @@ CREATE POLICY tenant_isolation ON cash_movements
 
 DROP TABLE cash_movements;
 DROP FUNCTION require_open_cash_session();
+DROP TRIGGER cash_registers_reject_deactivate_with_open_session ON cash_registers;
+DROP FUNCTION reject_deactivating_open_cash_register();
 DROP TABLE cash_register_sessions;
+DROP FUNCTION require_active_cash_register();
 DROP FUNCTION reject_closed_cash_session_change();
 DROP TABLE cash_registers;

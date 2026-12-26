@@ -137,6 +137,11 @@ func TestCashRecordsHaveRestrictedPrivileges(t *testing.T) {
 		"DELETE FROM cash_registers WHERE tenant_id = $1",
 		"UPDATE cash_registers SET location_id = gen_random_uuid() WHERE tenant_id = $1",
 		"DELETE FROM cash_register_sessions WHERE tenant_id = $1",
+		`INSERT INTO cash_register_sessions (
+		     tenant_id, register_id, opening_cash_cents, opened_by,
+		     expected_cash_cents, counted_cash_cents, discrepancy_cents, closed_by, closed_at
+		 ) SELECT tenant_id, register_id, 0, opened_by, 0, 0, 0, opened_by, now()
+		   FROM cash_register_sessions WHERE tenant_id = $1`,
 		"UPDATE cash_register_sessions SET opening_cash_cents = 1 WHERE tenant_id = $1",
 		"UPDATE cash_register_sessions SET opened_by = gen_random_uuid() WHERE tenant_id = $1",
 		"UPDATE cash_register_sessions SET register_id = gen_random_uuid() WHERE tenant_id = $1",
@@ -153,14 +158,27 @@ func TestCashRecordsHaveRestrictedPrivileges(t *testing.T) {
 		})
 	}
 
-	t.Run("rename and deactivate a register", func(t *testing.T) {
+	t.Run("rename and deactivate a register after closing", func(t *testing.T) {
 		inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 			owner := seedCashOwner(ctx, t, tx)
 
+			if _, err := tx.Exec(ctx, "UPDATE cash_registers SET is_active = false WHERE tenant_id = $1",
+				owner.tenantID); err == nil {
+				t.Fatal("deactivating a register with an open session succeeded, want check violation")
+			} else {
+				requirePgError(t, err, pgCheckViolation)
+			}
+
+			if _, err := tx.Exec(ctx, closeSessionSQL, owner.tenantID, owner.sessionID); err != nil {
+				t.Fatalf("close session: %v", err)
+			}
 			if _, err := tx.Exec(ctx, "UPDATE cash_registers SET code = 'C1', name = 'Front', is_active = false WHERE tenant_id = $1",
 				owner.tenantID); err != nil {
 				t.Fatalf("update register: %v", err)
 			}
+
+			_, err := store.New(tx).CreateCashSession(ctx, sessionParams(owner, owner.registerID))
+			requirePgError(t, err, pgCheckViolation)
 		})
 	})
 }
@@ -344,13 +362,35 @@ func TestSimultaneousCashOperations(t *testing.T) {
 	})
 	requirePgError(t, err, pgUniqueViolation)
 
-	// A closing waits for a movement in progress, so it can count it.
+	// A closing locks the session first (waiting for in-flight movements), then
+	// sums movements in a subsequent query so the expected total never misses one.
 	first, second = beginAs(ctx, t, pool, owner.tenantID), beginAs(ctx, t, pool, owner.tenantID)
 	if _, err := store.New(first).CreateCashMovement(ctx, cashMovementParams(owner)); err != nil {
 		t.Fatalf("CreateCashMovement() error = %v", err)
 	}
 	if err := waitsForCommit(ctx, t, first, func() error {
-		_, err := second.Exec(ctx, closeSessionSQL, owner.tenantID, owner.sessionID)
+		locked, err := store.New(second).LockCashSession(ctx, store.LockCashSessionParams{
+			TenantID: owner.tenantID, ID: owner.sessionID,
+		})
+		if err != nil {
+			return err
+		}
+		var delta int64
+		if err := second.QueryRow(ctx, `
+			SELECT COALESCE(SUM(CASE WHEN movement_type = 'cash_in' THEN amount_cents ELSE -amount_cents END), 0)
+			FROM cash_movements WHERE tenant_id = $1 AND session_id = $2`,
+			owner.tenantID, owner.sessionID).Scan(&delta); err != nil {
+			return err
+		}
+		expected := locked.OpeningCashCents + delta
+		if expected != 4_000_000 {
+			t.Errorf("expected cash = %d, want 4000000 (including concurrent cash_out)", expected)
+		}
+		_, err = second.Exec(ctx, `UPDATE cash_register_sessions
+			SET expected_cash_cents = $3, counted_cash_cents = $3, discrepancy_cents = 0,
+			    closed_by = opened_by, closed_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			owner.tenantID, owner.sessionID, expected)
 		return err
 	}); err != nil {
 		t.Fatalf("close session: %v", err)
@@ -360,6 +400,38 @@ func TestSimultaneousCashOperations(t *testing.T) {
 	third := beginAs(ctx, t, pool, owner.tenantID)
 	err = waitsForCommit(ctx, t, second, func() error {
 		_, err := store.New(third).CreateCashMovement(ctx, cashMovementParams(owner))
+		return err
+	})
+	requirePgError(t, err, pgCheckViolation)
+
+	// Deactivating a register while a session is opening waits and is rejected.
+	first, second = beginAs(ctx, t, pool, owner.tenantID), beginAs(ctx, t, pool, owner.tenantID)
+	if _, err := store.New(first).CreateCashSession(ctx, sessionParams(owner, register.ID)); err != nil {
+		t.Fatalf("CreateCashSession() error = %v", err)
+	}
+	err = waitsForCommit(ctx, t, first, func() error {
+		_, err := second.Exec(ctx, "UPDATE cash_registers SET is_active = false WHERE tenant_id = $1 AND id = $2",
+			owner.tenantID, register.ID)
+		return err
+	})
+	requirePgError(t, err, pgCheckViolation)
+
+	// Opening a session while a register is being deactivated waits and is rejected.
+	regTx := beginAs(ctx, t, pool, owner.tenantID)
+	secondReg, err := store.New(regTx).CreateCashRegister(ctx, registerParams(owner, "CAJA-2"))
+	if err != nil {
+		t.Fatalf("CreateCashRegister(CAJA-2) error = %v", err)
+	}
+	if err := regTx.Commit(ctx); err != nil {
+		t.Fatalf("commit second register: %v", err)
+	}
+	first, second = beginAs(ctx, t, pool, owner.tenantID), beginAs(ctx, t, pool, owner.tenantID)
+	if _, err := first.Exec(ctx, "UPDATE cash_registers SET is_active = false WHERE tenant_id = $1 AND id = $2",
+		owner.tenantID, secondReg.ID); err != nil {
+		t.Fatalf("deactivate CAJA-2: %v", err)
+	}
+	err = waitsForCommit(ctx, t, first, func() error {
+		_, err := store.New(second).CreateCashSession(ctx, sessionParams(owner, secondReg.ID))
 		return err
 	})
 	requirePgError(t, err, pgCheckViolation)

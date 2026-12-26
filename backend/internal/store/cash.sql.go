@@ -162,3 +162,33 @@ func (q *Queries) GetOpenCashSession(ctx context.Context, arg GetOpenCashSession
 	)
 	return i, err
 }
+
+const lockCashSession = `-- name: LockCashSession :one
+SELECT tenant_id, id, register_id, opening_cash_cents, opened_by, opened_at, expected_cash_cents, counted_cash_cents, discrepancy_cents, closed_by, closed_at FROM cash_register_sessions
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type LockCashSessionParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) LockCashSession(ctx context.Context, arg LockCashSessionParams) (CashRegisterSession, error) {
+	row := q.db.QueryRow(ctx, lockCashSession, arg.TenantID, arg.ID)
+	var i CashRegisterSession
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.RegisterID,
+		&i.OpeningCashCents,
+		&i.OpenedBy,
+		&i.OpenedAt,
+		&i.ExpectedCashCents,
+		&i.CountedCashCents,
+		&i.DiscrepancyCents,
+		&i.ClosedBy,
+		&i.ClosedAt,
+	)
+	return i, err
+}
