@@ -361,6 +361,7 @@ func TestSimultaneousCashOperations(t *testing.T) {
 		return err
 	})
 	requirePgError(t, err, pgUniqueViolation)
+	_ = second.Rollback(ctx)
 
 	// A closing locks the session first (waiting for in-flight movements), then
 	// sums movements in a subsequent query so the expected total never misses one.
@@ -403,6 +404,7 @@ func TestSimultaneousCashOperations(t *testing.T) {
 		return err
 	})
 	requirePgError(t, err, pgCheckViolation)
+	_ = third.Rollback(ctx)
 
 	// Deactivating a register while a session is opening waits and is rejected.
 	first, second = beginAs(ctx, t, pool, owner.tenantID), beginAs(ctx, t, pool, owner.tenantID)
@@ -415,6 +417,7 @@ func TestSimultaneousCashOperations(t *testing.T) {
 		return err
 	})
 	requirePgError(t, err, pgCheckViolation)
+	_ = second.Rollback(ctx)
 
 	// Opening a session while a register is being deactivated waits and is rejected.
 	regTx := beginAs(ctx, t, pool, owner.tenantID)
@@ -435,4 +438,5 @@ func TestSimultaneousCashOperations(t *testing.T) {
 		return err
 	})
 	requirePgError(t, err, pgCheckViolation)
+	_ = second.Rollback(ctx)
 }
