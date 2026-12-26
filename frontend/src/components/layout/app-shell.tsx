@@ -70,7 +70,7 @@ export function AppShell() {
 
       {/* Hybrid TopBar */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-5 backdrop-blur-xs">
-        <div className="flex items-center gap-8">
+        <div className="flex items-center gap-5 sm:gap-8">
           <NavLink
             to="/"
             className="brand-link flex items-center gap-2.5 text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-monte"
@@ -81,7 +81,10 @@ export function AppShell() {
             </span>
           </NavLink>
 
-          <nav aria-label="Principal" className="flex items-center gap-6">
+          <nav
+            aria-label="Principal"
+            className="flex items-center gap-4 sm:gap-6"
+          >
             <NavLink to="/" end className="top-link">
               Inicio
               <svg
@@ -106,6 +109,18 @@ export function AppShell() {
                 <path pathLength={1} d="M2 5 C16 2 34 3 62 3.5" />
               </svg>
             </Link>
+            {user?.role === 'owner' && (
+              <NavLink to="/negocio/perfil-fiscal" className="top-link">
+                Negocio
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 64 8"
+                  preserveAspectRatio="none"
+                >
+                  <path pathLength={1} d="M2 5 C16 2 34 3 62 3.5" />
+                </svg>
+              </NavLink>
+            )}
           </nav>
         </div>
 
