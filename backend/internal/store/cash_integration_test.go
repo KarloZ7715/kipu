@@ -158,16 +158,19 @@ func TestCashRecordsHaveRestrictedPrivileges(t *testing.T) {
 		})
 	}
 
-	t.Run("rename and deactivate a register after closing", func(t *testing.T) {
+	t.Run("cannot deactivate a register with an open session", func(t *testing.T) {
 		inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 			owner := seedCashOwner(ctx, t, tx)
 
-			if _, err := tx.Exec(ctx, "UPDATE cash_registers SET is_active = false WHERE tenant_id = $1",
-				owner.tenantID); err == nil {
-				t.Fatal("deactivating a register with an open session succeeded, want check violation")
-			} else {
-				requirePgError(t, err, pgCheckViolation)
-			}
+			_, err := tx.Exec(ctx, "UPDATE cash_registers SET is_active = false WHERE tenant_id = $1",
+				owner.tenantID)
+			requirePgError(t, err, pgCheckViolation)
+		})
+	})
+
+	t.Run("rename and deactivate a register after closing", func(t *testing.T) {
+		inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			owner := seedCashOwner(ctx, t, tx)
 
 			if _, err := tx.Exec(ctx, closeSessionSQL, owner.tenantID, owner.sessionID); err != nil {
 				t.Fatalf("close session: %v", err)
