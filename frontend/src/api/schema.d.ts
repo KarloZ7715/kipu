@@ -124,6 +124,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cash-registers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List cash registers with their open session */
+        get: operations["list-cash-registers"];
+        put?: never;
+        /** Create a cash register */
+        post: operations["create-cash-register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cash-registers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Rename, deactivate, or reactivate a cash register */
+        put: operations["update-cash-register"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cash-registers/{id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open a session on a cash register */
+        post: operations["open-cash-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/catalog/barcode": {
         parameters: {
             query?: never;
@@ -454,6 +506,87 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CashRegisterBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CashRegisterBody.json
+             */
+            readonly $schema?: string;
+            /** @description Short code, unique in the business. */
+            code: string;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Cash register ID. */
+            id: string;
+            /** @description Whether sessions can be opened on it. */
+            is_active: boolean;
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Location name. */
+            location_name: string;
+            /** @description Display name. */
+            name: string;
+            /** @description Open session, or null when the register is closed. */
+            open_session: components["schemas"]["CashSessionSummaryBody"];
+            /**
+             * Format: date-time
+             * @description Last update timestamp.
+             */
+            updated_at: string;
+        };
+        CashRegisterCreateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CashRegisterCreateInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Short code, unique in the business and stored in uppercase. */
+            code: string;
+            /** @description Location ID. Optional when the business has a single location. */
+            location_id?: string;
+            /** @description Display name. */
+            name: string;
+        };
+        CashRegisterListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CashRegisterListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Registers ordered by code. */
+            items: components["schemas"]["CashRegisterBody"][];
+        };
+        CashRegisterUpdateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CashRegisterUpdateInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Short code, unique in the business and stored in uppercase. */
+            code: string;
+            /** @description False deactivates the register, which needs its session closed. */
+            is_active: boolean;
+            /** @description Display name. */
+            name: string;
+        };
+        CashSessionSummaryBody: {
+            /** @description Session ID. */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Opening timestamp.
+             */
+            opened_at: string;
+            /** @description Full name of the user that opened it. */
+            opened_by_name: string;
+        };
         CategoryBody: {
             /**
              * Format: uri
@@ -929,6 +1062,19 @@ export interface components {
              * @enum {string}
              */
             tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
+        };
+        OpenCashSessionInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/OpenCashSessionInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Cash in the drawer at opening, in minor units (cents). It cannot be edited later.
+             */
+            opening_cash_cents: number;
         };
         PINSwitchInputBody: {
             /**
@@ -1717,6 +1863,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PINUsersOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-cash-registers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashRegisterListOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-cash-register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CashRegisterCreateInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashRegisterBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-cash-register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Cash register ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CashRegisterUpdateInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashRegisterBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "open-cash-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Cash register ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenCashSessionInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashRegisterBody"];
                 };
             };
             /** @description Error */

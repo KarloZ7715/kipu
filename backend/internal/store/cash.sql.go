@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -163,6 +164,102 @@ func (q *Queries) GetOpenCashSession(ctx context.Context, arg GetOpenCashSession
 	return i, err
 }
 
+const listCashRegisters = `-- name: ListCashRegisters :many
+SELECT r.id, r.location_id, l.name AS location_name, r.code, r.name, r.is_active,
+       r.created_at, r.updated_at,
+       s.id AS session_id, s.opened_at, u.full_name AS opened_by_name
+FROM cash_registers AS r
+JOIN locations AS l ON l.tenant_id = r.tenant_id AND l.id = r.location_id
+LEFT JOIN cash_register_sessions AS s
+    ON s.tenant_id = r.tenant_id AND s.register_id = r.id AND s.closed_at IS NULL
+LEFT JOIN users AS u ON u.tenant_id = s.tenant_id AND u.id = s.opened_by
+WHERE r.tenant_id = $1
+  AND ($2::uuid IS NULL OR r.id = $2::uuid)
+ORDER BY r.code
+`
+
+type ListCashRegistersParams struct {
+	TenantID   uuid.UUID
+	RegisterID *uuid.UUID
+}
+
+type ListCashRegistersRow struct {
+	ID           uuid.UUID
+	LocationID   uuid.UUID
+	LocationName string
+	Code         string
+	Name         string
+	IsActive     bool
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	SessionID    *uuid.UUID
+	OpenedAt     *time.Time
+	OpenedByName *string
+}
+
+// ListCashRegisters returns every register, or only register_id when set, with
+// its open session. It must never select the expected cash: cashiers read it.
+func (q *Queries) ListCashRegisters(ctx context.Context, arg ListCashRegistersParams) ([]ListCashRegistersRow, error) {
+	rows, err := q.db.Query(ctx, listCashRegisters, arg.TenantID, arg.RegisterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCashRegistersRow{}
+	for rows.Next() {
+		var i ListCashRegistersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LocationID,
+			&i.LocationName,
+			&i.Code,
+			&i.Name,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SessionID,
+			&i.OpenedAt,
+			&i.OpenedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCashRegister = `-- name: LockCashRegister :one
+SELECT tenant_id, id, location_id, code, name, is_active, created_at, updated_at FROM cash_registers
+WHERE tenant_id = $1 AND id = $2
+FOR NO KEY UPDATE
+`
+
+type LockCashRegisterParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+// LockCashRegister makes opening a session and deactivating the register wait
+// for each other. NO KEY UPDATE does not block rows that reference it.
+func (q *Queries) LockCashRegister(ctx context.Context, arg LockCashRegisterParams) (CashRegister, error) {
+	row := q.db.QueryRow(ctx, lockCashRegister, arg.TenantID, arg.ID)
+	var i CashRegister
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.LocationID,
+		&i.Code,
+		&i.Name,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const lockCashSession = `-- name: LockCashSession :one
 SELECT tenant_id, id, register_id, opening_cash_cents, opened_by, opened_at, expected_cash_cents, counted_cash_cents, discrepancy_cents, closed_by, closed_at FROM cash_register_sessions
 WHERE tenant_id = $1 AND id = $2
@@ -191,4 +288,32 @@ func (q *Queries) LockCashSession(ctx context.Context, arg LockCashSessionParams
 		&i.ClosedAt,
 	)
 	return i, err
+}
+
+const updateCashRegister = `-- name: UpdateCashRegister :execrows
+UPDATE cash_registers
+SET code = $1, name = $2, is_active = $3
+WHERE tenant_id = $4 AND id = $5
+`
+
+type UpdateCashRegisterParams struct {
+	Code     string
+	Name     string
+	IsActive bool
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) UpdateCashRegister(ctx context.Context, arg UpdateCashRegisterParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateCashRegister,
+		arg.Code,
+		arg.Name,
+		arg.IsActive,
+		arg.TenantID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

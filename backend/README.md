@@ -78,6 +78,9 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 - `POST /catalog/import/validate`: dry-run validation of an uploaded XLSX/CSV catalog file with row-level errors and sample preview (`owner`, `admin`).
 - `POST /catalog/import`: atomically imports validated products, presentations, categories, and opening `initial_stock` movements (`owner`, `admin`).
 - `GET /fiscal-profiles`, `POST /fiscal-profiles`: the business's fiscal history and a new change from a date (`owner` only). Profiles are never edited: a repeated start date returns `409`, and the document cannot change because a different NIT is a different business.
+- `GET /cash-registers`: registers with their open session (`owner`, `admin`, `cashier`). It never returns the expected cash.
+- `POST /cash-registers`, `PUT /cash-registers/{id}`: create, rename, deactivate, or reactivate a register (`owner`, `admin`). Deactivating one with an open session returns `409`.
+- `POST /cash-registers/{id}/sessions`: opens a session with its opening cash (`owner`, `admin`, `cashier`). A register has one open session at a time (`409`).
 - `GET /suppliers`, `GET /suppliers/{id}`, `POST /suppliers`, `PUT /suppliers/{id}`: tenant-scoped supplier management (`owner`/`admin` write; `owner`/`admin`/`warehouse` read).
 - `GET /purchases`, `GET /purchases/{id}`, `POST /purchases`: atomic purchase reception (`purchase_in` kardex + moving weighted average cost) and history (`owner`/`admin`/`warehouse`).
 - `GET /openapi.json` and `GET /openapi.yaml`: generated OpenAPI 3.1 spec.
