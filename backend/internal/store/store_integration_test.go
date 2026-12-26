@@ -86,6 +86,9 @@ type seededUser struct {
 	purchaseID uuid.UUID
 	// saleID is set after seedSale.
 	saleID uuid.UUID
+	// registerID and sessionID are set after seedCash.
+	registerID uuid.UUID
+	sessionID  uuid.UUID
 }
 
 // seedUser creates a tenant, a location, and an owner with the given email,
