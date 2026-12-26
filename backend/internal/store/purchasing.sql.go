@@ -52,7 +52,8 @@ WHERE s.tenant_id = $1
       OR NOT EXISTS (
           SELECT 1
           FROM unnest($3::text[]) AS tok(pat)
-          WHERE public.f_unaccent(s.name || ' ' || COALESCE(s.nit, '')) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+          WHERE public.f_unaccent(s.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+            AND COALESCE(s.nit, '') NOT ILIKE replace(tok.pat, '.', '') ESCAPE '\'
       )
   )
 `
@@ -73,15 +74,16 @@ func (q *Queries) CountSuppliersFiltered(ctx context.Context, arg CountSuppliers
 const createPurchase = `-- name: CreatePurchase :one
 
 INSERT INTO purchases (
-    tenant_id, supplier_id, location_id, supplier_invoice_number,
+    tenant_id, id, supplier_id, location_id, supplier_invoice_number,
     purchased_on, total_cents, created_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING tenant_id, id, supplier_id, location_id, supplier_invoice_number, purchased_on, status, total_cents, created_by, created_at
 `
 
 type CreatePurchaseParams struct {
 	TenantID              uuid.UUID
+	ID                    uuid.UUID
 	SupplierID            uuid.UUID
 	LocationID            uuid.UUID
 	SupplierInvoiceNumber *string
@@ -94,6 +96,7 @@ type CreatePurchaseParams struct {
 func (q *Queries) CreatePurchase(ctx context.Context, arg CreatePurchaseParams) (Purchase, error) {
 	row := q.db.QueryRow(ctx, createPurchase,
 		arg.TenantID,
+		arg.ID,
 		arg.SupplierID,
 		arg.LocationID,
 		arg.SupplierInvoiceNumber,
@@ -118,7 +121,6 @@ func (q *Queries) CreatePurchase(ctx context.Context, arg CreatePurchaseParams) 
 }
 
 const createPurchaseItem = `-- name: CreatePurchaseItem :one
-
 INSERT INTO purchase_items (
     tenant_id, purchase_id, line_number, product_id, presentation_id, movement_id,
     quantity, conversion_factor, base_quantity, unit_cost_cents, base_unit_cost, line_total_cents
@@ -142,7 +144,6 @@ type CreatePurchaseItemParams struct {
 	LineTotalCents   int64
 }
 
-// Purchase items ------------------------------------------------------------
 func (q *Queries) CreatePurchaseItem(ctx context.Context, arg CreatePurchaseItemParams) (PurchaseItem, error) {
 	row := q.db.QueryRow(ctx, createPurchaseItem,
 		arg.TenantID,
@@ -318,6 +319,60 @@ func (q *Queries) GetSupplier(ctx context.Context, arg GetSupplierParams) (Suppl
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listPresentationsForPurchase = `-- name: ListPresentationsForPurchase :many
+
+SELECT
+    pp.id AS presentation_id,
+    pp.product_id,
+    pp.conversion_factor,
+    pp.is_active AS presentation_is_active,
+    p.is_active AS product_is_active
+FROM product_presentations AS pp
+JOIN products AS p ON p.tenant_id = pp.tenant_id AND p.id = pp.product_id
+WHERE pp.tenant_id = $1
+  AND pp.id = ANY($2::uuid[])
+`
+
+type ListPresentationsForPurchaseParams struct {
+	TenantID        uuid.UUID
+	PresentationIds []uuid.UUID
+}
+
+type ListPresentationsForPurchaseRow struct {
+	PresentationID       uuid.UUID
+	ProductID            uuid.UUID
+	ConversionFactor     pgtype.Numeric
+	PresentationIsActive bool
+	ProductIsActive      bool
+}
+
+// Purchase items ------------------------------------------------------------
+func (q *Queries) ListPresentationsForPurchase(ctx context.Context, arg ListPresentationsForPurchaseParams) ([]ListPresentationsForPurchaseRow, error) {
+	rows, err := q.db.Query(ctx, listPresentationsForPurchase, arg.TenantID, arg.PresentationIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPresentationsForPurchaseRow{}
+	for rows.Next() {
+		var i ListPresentationsForPurchaseRow
+		if err := rows.Scan(
+			&i.PresentationID,
+			&i.ProductID,
+			&i.ConversionFactor,
+			&i.PresentationIsActive,
+			&i.ProductIsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPurchaseItems = `-- name: ListPurchaseItems :many
@@ -517,7 +572,8 @@ WHERE s.tenant_id = $1
       OR NOT EXISTS (
           SELECT 1
           FROM unnest($3::text[]) AS tok(pat)
-          WHERE public.f_unaccent(s.name || ' ' || COALESCE(s.nit, '')) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+          WHERE public.f_unaccent(s.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+            AND COALESCE(s.nit, '') NOT ILIKE replace(tok.pat, '.', '') ESCAPE '\'
       )
   )
 ORDER BY s.name, s.id

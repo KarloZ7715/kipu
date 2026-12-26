@@ -185,6 +185,7 @@ var tenantTables = []tenantTable{
 		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
 			_, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
 				TenantID:    victim.tenantID,
+				ID:          uuid.New(),
 				SupplierID:  victim.supplierID,
 				LocationID:  victim.locationID,
 				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true},

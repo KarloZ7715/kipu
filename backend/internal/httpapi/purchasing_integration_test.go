@@ -1,0 +1,324 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/KarloZ7715/kipu/backend/internal/auth"
+	"github.com/KarloZ7715/kipu/backend/internal/catalog"
+	"github.com/KarloZ7715/kipu/backend/internal/database"
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
+)
+
+func jsonRequest(t *testing.T, method, path string, payload any, cookie *http.Cookie) *http.Request {
+	t.Helper()
+	var body *bytes.Reader
+	if payload != nil {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+		body = bytes.NewReader(raw)
+	} else {
+		body = bytes.NewReader(nil)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), method, path, body)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	return req
+}
+
+func TestPurchasingRoleMatrixAndSupplierCRUD(t *testing.T) {
+	env, cookiesA, cookieB := setupCatalogTest(t)
+
+	// Unauthenticated is rejected with 401.
+	rec := httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodGet, "/suppliers", nil, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anon GET /suppliers = %d, want 401", rec.Code)
+	}
+
+	// Owner creates a supplier with dotted NIT; NIT is normalized.
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/suppliers", map[string]any{
+		"name": "Distribuidora Andina",
+		"nit":  "900.555.111-1",
+	}, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("owner POST /suppliers = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var sup SupplierBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &sup); err != nil {
+		t.Fatalf("decode supplier: %v", err)
+	}
+	if sup.NIT == nil || *sup.NIT != "900555111-1" || !sup.IsActive {
+		t.Fatalf("unexpected supplier: %+v", sup)
+	}
+
+	// Duplicate NIT (without dots) returns 409.
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/suppliers", map[string]any{
+		"name": "Otro Nombre",
+		"nit":  "900555111-1",
+	}, cookiesA[auth.RoleAdmin]))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("dup NIT POST /suppliers = %d, want 409", rec.Code)
+	}
+
+	// Warehouse can read suppliers, but cannot create or update them.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+		want   int
+	}{
+		{http.MethodGet, "/suppliers", nil, http.StatusOK},
+		{http.MethodGet, "/suppliers/" + sup.ID.String(), nil, http.StatusOK},
+		{http.MethodPost, "/suppliers", map[string]any{"name": "Warehouse Blocked"}, http.StatusForbidden},
+		{http.MethodPut, "/suppliers/" + sup.ID.String(), map[string]any{"name": "X", "is_active": true}, http.StatusForbidden},
+	} {
+		rec = httptest.NewRecorder()
+		env.handler.ServeHTTP(rec, jsonRequest(t, tc.method, tc.path, tc.body, cookiesA[auth.RoleWarehouse]))
+		if rec.Code != tc.want {
+			t.Fatalf("warehouse %s %s = %d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+	}
+
+	// Cashier is forbidden on all purchasing routes (reads and writes expose costs).
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/suppliers", nil},
+		{http.MethodGet, "/suppliers/" + sup.ID.String(), nil},
+		{http.MethodPost, "/suppliers", map[string]any{"name": "Cashier Blocked"}},
+		{http.MethodPut, "/suppliers/" + sup.ID.String(), map[string]any{"name": "Cashier Blocked", "is_active": true}},
+		{http.MethodGet, "/purchases", nil},
+		{http.MethodGet, "/purchases/" + uuid.NewString(), nil},
+		{http.MethodPost, "/purchases", map[string]any{"supplier_id": sup.ID, "purchased_on": "2026-12-20", "items": []map[string]any{}}},
+	} {
+		rec = httptest.NewRecorder()
+		env.handler.ServeHTTP(rec, jsonRequest(t, tc.method, tc.path, tc.body, cookiesA[auth.RoleCashier]))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("cashier %s %s = %d, want 403", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// Searching by dotted NIT finds the stored normalized NIT.
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodGet, "/suppliers?q=900.555.111-1", nil, cookiesA[auth.RoleWarehouse]))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dotted NIT search = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var supList struct {
+		Items []SupplierBody `json:"items"`
+		Total int64          `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &supList); err != nil || supList.Total != 1 || supList.Items[0].ID != sup.ID {
+		t.Fatalf("dotted NIT search result = (%+v, %v), want 1 match", supList, err)
+	}
+
+	// Tenant B cannot see or update Tenant A's supplier.
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodGet, "/suppliers/"+sup.ID.String(), nil, cookieB))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant GET /suppliers = %d, want 404", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPut, "/suppliers/"+sup.ID.String(), map[string]any{
+		"name":      "Hijacked",
+		"is_active": true,
+	}, cookieB))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant PUT /suppliers = %d, want 404", rec.Code)
+	}
+
+	// Admin updates & deactivates supplier.
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPut, "/suppliers/"+sup.ID.String(), map[string]any{
+		"name":      "Distribuidora Andina SAS",
+		"nit":       "900555111-1",
+		"is_active": false,
+	}, cookiesA[auth.RoleAdmin]))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin PUT /suppliers = %d, body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPurchaseReceptionAvgCostIdempotencyAndRollback(t *testing.T) {
+	env, cookiesA, cookieB := setupCatalogTest(t)
+	seedDefaultLocation(t, env.tx, env.tenantA)
+
+	// Create supplier and a product with 2 presentations (Box x12 and Unit x1).
+	rec := httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/suppliers", map[string]any{
+		"name": "Proveedor Central",
+	}, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create supplier = %d", rec.Code)
+	}
+	var sup SupplierBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &sup)
+
+	prod, err := catalog.CreateProduct(env.ctx, env.tx, env.tenantA, catalog.ProductInput{
+		Name: "Agua 600 ml", BaseUnit: "unit", IsActive: true,
+	}, []catalog.PresentationInput{
+		{Name: "Caja x12", ConversionFactor: "12", SalePriceCents: 2_800_000, PriceIncludesTax: true, TaxType: "excluido", TaxRate: "0", IsActive: true},
+		{Name: "Unidad", ConversionFactor: "1", SalePriceCents: 250_000, PriceIncludesTax: true, TaxType: "excluido", TaxRate: "0", IsActive: true},
+	})
+	if err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	var boxID, unitID uuid.UUID
+	for _, pr := range prod.Presentations {
+		if pr.Name == "Caja x12" {
+			boxID = pr.ID
+		} else {
+			unitID = pr.ID
+		}
+	}
+
+	// 1. Warehouse receives 2 boxes @ $24,000 ($2,000/unit) + 6 units @ $2,500 ($2,500/unit).
+	//    Base qty = 24 + 6 = 30 units.
+	//    Weighted avg_cost = (24*2000 + 6*2500) / 30 = 63000 / 30 = $2,100/unit = 2_100_000_000 micros.
+	clientID := uuid.New()
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/purchases", map[string]any{
+		"id":                      clientID,
+		"supplier_id":             sup.ID,
+		"supplier_invoice_number": "FV-2001",
+		"purchased_on":            "2026-12-20",
+		"items": []map[string]any{
+			{"presentation_id": boxID, "quantity": "2", "unit_cost_cents": 2_400_000},
+			{"presentation_id": unitID, "quantity": "6", "unit_cost_cents": 250_000},
+		},
+	}, cookiesA[auth.RoleWarehouse]))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("warehouse POST /purchases = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var detail PurchaseDetailBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("decode purchase: %v", err)
+	}
+	if detail.ID != clientID || detail.TotalCents != 6_300_000 || len(detail.Items) != 2 {
+		t.Fatalf("unexpected purchase detail: %+v", detail)
+	}
+	if detail.Items[0].BaseQuantity != "24.000" || detail.Items[0].BaseUnitCost != "2000.000000" {
+		t.Fatalf("unexpected line 1 conversions: %+v", detail.Items[0])
+	}
+
+	// Verify stock_balances quantity (30.000) and avg_cost (2100.000000) in Postgres.
+	var qtyMilli, avgMicros int64
+	err = database.WithTenant(env.ctx, env.tx, env.tenantA, func(inner pgx.Tx) error {
+		return inner.QueryRow(env.ctx, `
+SELECT (quantity * 1000)::bigint, (avg_cost * 1000000)::bigint
+FROM stock_balances WHERE tenant_id = $1 AND product_id = $2`,
+			env.tenantA, prod.ID).Scan(&qtyMilli, &avgMicros)
+	})
+	if err != nil {
+		t.Fatalf("query balance: %v", err)
+	}
+	if qtyMilli != 30_000 || avgMicros != 2_100*inventory.CostScale {
+		t.Fatalf("balance = (qty=%d, avg=%d), want (30000, %d)", qtyMilli, avgMicros, 2_100*inventory.CostScale)
+	}
+
+	// 2. Retry with the same client ID (even with null invoice) returns 409 without doubling stock.
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/purchases", map[string]any{
+		"id":           clientID,
+		"supplier_id":  sup.ID,
+		"purchased_on": "2026-12-20",
+		"items":        []map[string]any{{"presentation_id": unitID, "quantity": "1", "unit_cost_cents": 100_000}},
+	}, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate client ID = %d, want 409", rec.Code)
+	}
+
+	// 3. Duplicate invoice (different case) returns 409.
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/purchases", map[string]any{
+		"supplier_id":             sup.ID,
+		"supplier_invoice_number": "fv-2001",
+		"purchased_on":            "2026-12-21",
+		"items":                   []map[string]any{{"presentation_id": unitID, "quantity": "1", "unit_cost_cents": 100_000}},
+	}, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate invoice = %d, want 409", rec.Code)
+	}
+
+	// 4. Tenant B cannot read Tenant A's purchase (404) or reference Tenant A's supplier (422).
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodGet, "/purchases/"+detail.ID.String(), nil, cookieB))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant GET /purchases = %d, want 404", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/purchases", map[string]any{
+		"supplier_id":  sup.ID,
+		"purchased_on": "2026-12-21",
+		"items":        []map[string]any{{"presentation_id": unitID, "quantity": "1", "unit_cost_cents": 100_000}},
+	}, cookieB))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("cross-tenant POST /purchases = %d, want 422", rec.Code)
+	}
+
+	// 5. Atomic rollback: two lines of 99999999999 base units overflow balance on line 2
+	//    after the purchase header and line 1 movement were written; nothing may persist.
+	rollbackID := uuid.New()
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/purchases", map[string]any{
+		"id":           rollbackID,
+		"supplier_id":  sup.ID,
+		"purchased_on": "2026-12-21",
+		"items": []map[string]any{
+			{"presentation_id": unitID, "quantity": "99999999999", "unit_cost_cents": 0},
+			{"presentation_id": unitID, "quantity": "99999999999", "unit_cost_cents": 0},
+		},
+	}, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("overflow POST /purchases = %d, want 422 (body=%s)", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodGet, "/purchases/"+rollbackID.String(), nil, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("rolled-back purchase still exists: status=%d", rec.Code)
+	}
+
+	// 6. List purchases ordering & invalid date range (422).
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodGet, "/purchases?date_from=2026-12-25&date_to=2026-12-20", nil, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("inverted date range = %d, want 422", rec.Code)
+	}
+
+	// 7. Retrying an already-posted client ID after supplier deactivation still returns 409 (not 422).
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPut, "/suppliers/"+sup.ID.String(), map[string]any{
+		"name":      sup.Name,
+		"is_active": false,
+	}, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("deactivate supplier = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/purchases", map[string]any{
+		"id":           clientID,
+		"supplier_id":  sup.ID,
+		"purchased_on": "2026-12-20",
+		"items":        []map[string]any{{"presentation_id": unitID, "quantity": "1", "unit_cost_cents": 100_000}},
+	}, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("retry after supplier deactivation = %d, want 409 (body=%s)", rec.Code, rec.Body.String())
+	}
+}

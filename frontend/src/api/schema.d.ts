@@ -358,6 +358,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/purchases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List posted purchases */
+        get: operations["list-purchases"];
+        put?: never;
+        /** Receive and confirm a purchase atomically */
+        post: operations["create-purchase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/purchases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a posted purchase with its items */
+        get: operations["get-purchase"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/suppliers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List suppliers */
+        get: operations["list-suppliers"];
+        put?: never;
+        /** Create a supplier */
+        post: operations["create-supplier"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/suppliers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a supplier by ID */
+        get: operations["get-supplier"];
+        /** Update or deactivate a supplier */
+        put: operations["update-supplier"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -449,6 +520,26 @@ export interface components {
             name: string;
             /** @description Optional initial presentations created atomically with the product. */
             presentations?: components["schemas"]["PresentationCreateFields"][] | null;
+        };
+        CreatePurchaseInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreatePurchaseInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional client-generated UUID for idempotent retries. */
+            id?: string;
+            /** @description Purchase reception lines. */
+            items: components["schemas"]["PurchaseItemCreateFields"][];
+            /** @description Optional location ID (defaults to tenant's sole location). */
+            location_id?: string;
+            /** @description Purchase date (YYYY-MM-DD, not in the future in COT). */
+            purchased_on: string;
+            /** @description Active supplier ID. */
+            supplier_id: string;
+            /** @description Optional supplier invoice number (unique per supplier). */
+            supplier_invoice_number?: string;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -943,6 +1034,157 @@ export interface components {
              */
             total: number;
         };
+        PurchaseBody: {
+            /**
+             * Format: date-time
+             * @description Reception timestamp.
+             */
+            created_at: string;
+            /** @description User ID that recorded the reception. */
+            created_by: string;
+            /** @description Full name of the user that recorded the reception. */
+            created_by_name: string;
+            /** @description Purchase ID. */
+            id: string;
+            /** @description Receiving location ID. */
+            location_id: string;
+            /** @description Receiving location name. */
+            location_name: string;
+            /** @description Purchase date (YYYY-MM-DD). */
+            purchased_on: string;
+            /**
+             * @description Purchase status.
+             * @enum {string}
+             */
+            status: "received";
+            /** @description Supplier ID. */
+            supplier_id: string;
+            /** @description Optional supplier invoice number. */
+            supplier_invoice_number: string | null;
+            /** @description Supplier name. */
+            supplier_name: string;
+            /**
+             * Format: int64
+             * @description Sum of line_total_cents in minor currency units (cents).
+             */
+            total_cents: number;
+        };
+        PurchaseDetailBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PurchaseDetailBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: date-time
+             * @description Reception timestamp.
+             */
+            created_at: string;
+            /** @description User ID that recorded the reception. */
+            created_by: string;
+            /** @description Full name of the user that recorded the reception. */
+            created_by_name: string;
+            /** @description Purchase ID. */
+            id: string;
+            /** @description Ordered lines belonging to this purchase. */
+            items: components["schemas"]["PurchaseItemBody"][];
+            /** @description Receiving location ID. */
+            location_id: string;
+            /** @description Receiving location name. */
+            location_name: string;
+            /** @description Purchase date (YYYY-MM-DD). */
+            purchased_on: string;
+            /**
+             * @description Purchase status.
+             * @enum {string}
+             */
+            status: "received";
+            /** @description Supplier ID. */
+            supplier_id: string;
+            /** @description Optional supplier invoice number. */
+            supplier_invoice_number: string | null;
+            /** @description Supplier name. */
+            supplier_name: string;
+            /**
+             * Format: int64
+             * @description Sum of line_total_cents in minor currency units (cents).
+             */
+            total_cents: number;
+        };
+        PurchaseItemBody: {
+            /** @description Converted base-unit quantity added to stock (3-decimal string). */
+            base_quantity: string;
+            /**
+             * @description Product base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Converted unit cost per base unit in pesos (6-decimal string). */
+            base_unit_cost: string;
+            /** @description Snapshot of base units per presentation (3-decimal string). */
+            conversion_factor: string;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Purchase item ID. */
+            id: string;
+            /**
+             * Format: int32
+             * @description 1-based line order inside the purchase.
+             */
+            line_number: number;
+            /**
+             * Format: int64
+             * @description Rounded line total in minor currency units (cents).
+             */
+            line_total_cents: number;
+            /** @description Linked purchase_in kardex movement ID. */
+            movement_id: string;
+            /** @description Presentation ID. */
+            presentation_id: string;
+            /** @description Presentation name. */
+            presentation_name: string;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Product name. */
+            product_name: string;
+            /** @description Received quantity in presentations (3-decimal string). */
+            quantity: string;
+            /**
+             * Format: int64
+             * @description Unit cost per presentation in minor currency units (cents).
+             */
+            unit_cost_cents: number;
+        };
+        PurchaseItemCreateFields: {
+            /** @description Active presentation ID. */
+            presentation_id: string;
+            /** @description Positive quantity in presentations. */
+            quantity: string;
+            /**
+             * Format: int64
+             * @description Unit cost per presentation in cents.
+             */
+            unit_cost_cents: number;
+        };
+        PurchaseListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PurchaseListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Purchases ordered by purchased_on descending. */
+            items: components["schemas"]["PurchaseBody"][];
+            /**
+             * Format: int64
+             * @description Total number of matching purchases.
+             */
+            total: number;
+        };
         SearchCatalogOutputBody: {
             /**
              * Format: uri
@@ -969,6 +1211,97 @@ export interface components {
             current_password: string;
             /** @description New 4 to 6 digit PIN. */
             pin: string;
+        };
+        SupplierBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SupplierBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional street address. */
+            address: string | null;
+            /** @description Optional primary contact person. */
+            contact_name: string | null;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Optional email address. */
+            email: string | null;
+            /** @description Supplier ID. */
+            id: string;
+            /** @description Whether the supplier can be used in new purchases. */
+            is_active: boolean;
+            /** @description Supplier name unique within the tenant. */
+            name: string;
+            /** @description Optional normalized NIT unique within the tenant. */
+            nit: string | null;
+            /** @description Optional phone number. */
+            phone: string | null;
+            /**
+             * Format: date-time
+             * @description Last update timestamp.
+             */
+            updated_at: string;
+        };
+        SupplierCreateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SupplierCreateInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional street address. */
+            address?: string;
+            /** @description Optional contact person. */
+            contact_name?: string;
+            /** @description Optional email address. */
+            email?: string;
+            /** @description Supplier name. */
+            name: string;
+            /** @description Optional tax ID (dots and spaces are normalized away). */
+            nit?: string;
+            /** @description Optional phone number. */
+            phone?: string;
+        };
+        SupplierListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SupplierListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Suppliers matching the filter. */
+            items: components["schemas"]["SupplierBody"][];
+            /**
+             * Format: int64
+             * @description Total number of matching suppliers.
+             */
+            total: number;
+        };
+        SupplierUpdateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SupplierUpdateInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional street address (null or omitted to clear). */
+            address?: string | null;
+            /** @description Optional contact person (null or omitted to clear). */
+            contact_name?: string | null;
+            /** @description Optional email address (null or omitted to clear). */
+            email?: string | null;
+            /** @description Whether the supplier is active. */
+            is_active: boolean;
+            /** @description Supplier name. */
+            name: string;
+            /** @description Optional tax ID (null or omitted to clear). */
+            nit?: string | null;
+            /** @description Optional phone number (null or omitted to clear). */
+            phone?: string | null;
         };
         UpdatePresentationInputBody: {
             /**
@@ -1971,6 +2304,252 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PresentationBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-purchases": {
+        parameters: {
+            query?: {
+                /** @description Filter by supplier UUID. */
+                supplier_id?: string;
+                /** @description Filter by location UUID. */
+                location_id?: string;
+                /** @description Filter purchased_on >= YYYY-MM-DD. */
+                date_from?: string;
+                /** @description Filter purchased_on <= YYYY-MM-DD. */
+                date_to?: string;
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseListOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-purchase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePurchaseInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDetailBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-purchase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDetailBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-suppliers": {
+        parameters: {
+            query?: {
+                /** @description Search by supplier name or NIT. */
+                q?: string;
+                /** @description Filter by active status (true or false). */
+                is_active?: "true" | "false";
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierListOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-supplier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierCreateInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-supplier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-supplier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Supplier ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierUpdateInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierBody"];
                 };
             };
             /** @description Error */
