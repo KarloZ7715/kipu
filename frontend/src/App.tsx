@@ -3,6 +3,7 @@ import routerProvider from '@refinedev/react-router'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { KipuToastProvider } from '@/components/brand/kipu-toasts'
 import { AppShell } from '@/components/layout/app-shell'
+import { FiscalProfilePage } from '@/pages/business/fiscal-profile-page'
 import { CategoriesPage } from '@/pages/catalog/categories-page'
 import { ImportCatalogPage } from '@/pages/catalog/import-catalog-page'
 import { ProductsPage } from '@/pages/catalog/products-page'
@@ -73,6 +74,10 @@ export default function App() {
               <Route path="catalogo/productos" element={<ProductsPage />} />
               <Route path="catalogo/importar" element={<ImportCatalogPage />} />
               <Route path="catalogo/categorias" element={<CategoriesPage />} />
+              <Route
+                path="negocio/perfil-fiscal"
+                element={<FiscalProfilePage />}
+              />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

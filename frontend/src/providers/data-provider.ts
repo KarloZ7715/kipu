@@ -29,7 +29,7 @@ export interface CatalogHttpError extends HttpError {
   problemErrors?: components['schemas']['ErrorDetail'][] | null
 }
 
-function toHttpError(
+export function toHttpError(
   statusCode: number,
   problem: ProblemError,
   fallbackMessage: string,
