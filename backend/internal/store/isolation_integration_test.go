@@ -220,6 +220,48 @@ var tenantTables = []tenantTable{
 			return err
 		},
 	},
+	{
+		name:     "sales",
+		countAll: "SELECT count(*) FROM sales",
+		countOf:  "SELECT count(*) FROM sales WHERE tenant_id = $1",
+		// kipu_app can only update the fiscal columns of a sale, and cannot
+		// delete it, so moveAll is rejected by the missing privilege.
+		updateOf: "UPDATE sales SET fiscal_status = 'pending' WHERE tenant_id = $1",
+		deleteOf: "",
+		moveAll:  "UPDATE sales SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateSale(ctx, saleParams(victim))
+			return err
+		},
+	},
+	{
+		name:     "sale_items",
+		countAll: "SELECT count(*) FROM sale_items",
+		countOf:  "SELECT count(*) FROM sale_items WHERE tenant_id = $1",
+		// Items are immutable, like inventory_movements.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE sale_items SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			params := saleItemParams(victim, victim.saleID)
+			params.LineNumber = 2
+			_, err := q.CreateSaleItem(ctx, params)
+			return err
+		},
+	},
+	{
+		name:     "sale_payments",
+		countAll: "SELECT count(*) FROM sale_payments",
+		countOf:  "SELECT count(*) FROM sale_payments WHERE tenant_id = $1",
+		// Payments are immutable, like inventory_movements.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE sale_payments SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateSalePayment(ctx, paymentParams(victim, victim.saleID, "cash", 1))
+			return err
+		},
+	},
 }
 
 // seedTwoTenants seeds a victim and an attacker and leaves the transaction
@@ -227,8 +269,8 @@ var tenantTables = []tenantTable{
 func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, victim seededUser) {
 	t.Helper()
 
-	victim = seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com"))))
-	attacker = seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com"))))
+	victim = seedSale(ctx, t, tx, seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com")))))
+	attacker = seedSale(ctx, t, tx, seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com")))))
 	return attacker, victim
 }
 
