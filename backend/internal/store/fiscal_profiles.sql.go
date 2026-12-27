@@ -21,7 +21,7 @@ INSERT INTO tenant_fiscal_profiles (
     invoicing_obligation, issuance_mode, created_by
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING tenant_id, id, valid_from, person_type, document_type, document_number, verification_digit, legal_name, tax_regime, is_simple_regime, rut_responsibilities, invoicing_obligation, issuance_mode, created_by, created_at
+RETURNING tenant_id, id, valid_from, person_type, document_type, document_number, verification_digit, legal_name, tax_regime, is_simple_regime, rut_responsibilities, invoicing_obligation, issuance_mode, created_by, created_at, revision, correction_reason
 `
 
 type CreateFiscalProfileParams struct {
@@ -41,6 +41,7 @@ type CreateFiscalProfileParams struct {
 }
 
 // Fiscal profiles are append-only: never add UPDATE or DELETE queries for them.
+// CreateFiscalProfile adds the first revision of a start date.
 func (q *Queries) CreateFiscalProfile(ctx context.Context, arg CreateFiscalProfileParams) (TenantFiscalProfile, error) {
 	row := q.db.QueryRow(ctx, createFiscalProfile,
 		arg.TenantID,
@@ -74,14 +75,66 @@ func (q *Queries) CreateFiscalProfile(ctx context.Context, arg CreateFiscalProfi
 		&i.IssuanceMode,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Revision,
+		&i.CorrectionReason,
 	)
 	return i, err
 }
 
+const createFiscalProfileRevision = `-- name: CreateFiscalProfileRevision :exec
+INSERT INTO tenant_fiscal_profiles (
+    tenant_id, valid_from, revision, person_type, document_type, document_number, verification_digit,
+    legal_name, tax_regime, is_simple_regime, rut_responsibilities,
+    invoicing_obligation, issuance_mode, correction_reason, created_by
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+`
+
+type CreateFiscalProfileRevisionParams struct {
+	TenantID            uuid.UUID
+	ValidFrom           pgtype.Date
+	Revision            int32
+	PersonType          *string
+	DocumentType        string
+	DocumentNumber      string
+	VerificationDigit   *int16
+	LegalName           string
+	TaxRegime           string
+	IsSimpleRegime      bool
+	RutResponsibilities []string
+	InvoicingObligation string
+	IssuanceMode        string
+	CorrectionReason    *string
+	CreatedBy           *uuid.UUID
+}
+
+// CreateFiscalProfileRevision corrects a start date. Compute the next revision
+// while holding LockTenant.
+func (q *Queries) CreateFiscalProfileRevision(ctx context.Context, arg CreateFiscalProfileRevisionParams) error {
+	_, err := q.db.Exec(ctx, createFiscalProfileRevision,
+		arg.TenantID,
+		arg.ValidFrom,
+		arg.Revision,
+		arg.PersonType,
+		arg.DocumentType,
+		arg.DocumentNumber,
+		arg.VerificationDigit,
+		arg.LegalName,
+		arg.TaxRegime,
+		arg.IsSimpleRegime,
+		arg.RutResponsibilities,
+		arg.InvoicingObligation,
+		arg.IssuanceMode,
+		arg.CorrectionReason,
+		arg.CreatedBy,
+	)
+	return err
+}
+
 const getFiscalProfileOn = `-- name: GetFiscalProfileOn :one
-SELECT tenant_id, id, valid_from, person_type, document_type, document_number, verification_digit, legal_name, tax_regime, is_simple_regime, rut_responsibilities, invoicing_obligation, issuance_mode, created_by, created_at FROM tenant_fiscal_profiles
+SELECT tenant_id, id, valid_from, person_type, document_type, document_number, verification_digit, legal_name, tax_regime, is_simple_regime, rut_responsibilities, invoicing_obligation, issuance_mode, created_by, created_at, revision, correction_reason FROM tenant_fiscal_profiles
 WHERE tenant_id = $1
-ORDER BY valid_from <= $2::date DESC, abs(valid_from - $2::date)
+ORDER BY valid_from <= $2::date DESC, abs(valid_from - $2::date), revision DESC
 LIMIT 1
 `
 
@@ -91,7 +144,7 @@ type GetFiscalProfileOnParams struct {
 }
 
 // GetFiscalProfileOn returns the profile in force on a date: the latest one
-// that started by then. Dates before the first profile get the first one,
+// that started by then, in its highest revision. Dates before the first profile get the first one,
 // because a purchase may be dated before the tenant joined Kipu. Use it
 // through fiscal.ProfileOn.
 func (q *Queries) GetFiscalProfileOn(ctx context.Context, arg GetFiscalProfileOnParams) (TenantFiscalProfile, error) {
@@ -113,16 +166,18 @@ func (q *Queries) GetFiscalProfileOn(ctx context.Context, arg GetFiscalProfileOn
 		&i.IssuanceMode,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Revision,
+		&i.CorrectionReason,
 	)
 	return i, err
 }
 
 const listFiscalProfiles = `-- name: ListFiscalProfiles :many
-SELECT p.tenant_id, p.id, p.valid_from, p.person_type, p.document_type, p.document_number, p.verification_digit, p.legal_name, p.tax_regime, p.is_simple_regime, p.rut_responsibilities, p.invoicing_obligation, p.issuance_mode, p.created_by, p.created_at, u.full_name AS created_by_name
+SELECT p.tenant_id, p.id, p.valid_from, p.person_type, p.document_type, p.document_number, p.verification_digit, p.legal_name, p.tax_regime, p.is_simple_regime, p.rut_responsibilities, p.invoicing_obligation, p.issuance_mode, p.created_by, p.created_at, p.revision, p.correction_reason, u.full_name AS created_by_name
 FROM tenant_fiscal_profiles AS p
 LEFT JOIN users AS u ON u.tenant_id = p.tenant_id AND u.id = p.created_by
 WHERE p.tenant_id = $1
-ORDER BY p.valid_from DESC
+ORDER BY p.valid_from DESC, p.revision DESC
 `
 
 type ListFiscalProfilesRow struct {
@@ -141,9 +196,13 @@ type ListFiscalProfilesRow struct {
 	IssuanceMode        string
 	CreatedBy           *uuid.UUID
 	CreatedAt           time.Time
+	Revision            int32
+	CorrectionReason    *string
 	CreatedByName       *string
 }
 
+// ListFiscalProfiles returns every revision: newest start date first, and the
+// revision in force first within each date.
 func (q *Queries) ListFiscalProfiles(ctx context.Context, tenantID uuid.UUID) ([]ListFiscalProfilesRow, error) {
 	rows, err := q.db.Query(ctx, listFiscalProfiles, tenantID)
 	if err != nil {
@@ -169,6 +228,8 @@ func (q *Queries) ListFiscalProfiles(ctx context.Context, tenantID uuid.UUID) ([
 			&i.IssuanceMode,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.Revision,
+			&i.CorrectionReason,
 			&i.CreatedByName,
 		); err != nil {
 			return nil, err

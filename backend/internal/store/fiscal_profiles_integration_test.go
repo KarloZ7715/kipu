@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,4 +126,34 @@ func TestFiscalProfileCannotReferenceAnotherTenantsUser(t *testing.T) {
 		_, err := store.New(tx).CreateFiscalProfile(ctx, params)
 		requirePgError(t, err, pgForeignKeyViolation)
 	})
+}
+
+func TestFiscalProfileRevisions(t *testing.T) {
+	pool := appPool(t)
+
+	insert := func(revision int, reason string) string {
+		return fmt.Sprintf(`INSERT INTO tenant_fiscal_profiles
+			(tenant_id, valid_from, revision, document_type, document_number, legal_name, tax_regime, correction_reason)
+			VALUES ($1, '2026-01-01', %d, 'nit', '1', 'X', 'no_responsable', %s)`, revision, reason)
+	}
+	for _, tt := range []struct{ name, sql, code string }{
+		{"next revision", insert(2, "NULL"), ""},
+		{"next revision with a reason", insert(2, "'Typo'"), ""},
+		{"repeated revision", insert(1, "NULL"), pgUniqueViolation},
+		{"revision zero", insert(0, "NULL"), pgCheckViolation},
+		{"blank reason", insert(2, "' '"), pgCheckViolation},
+		{"reason on an original", strings.Replace(insert(1, "'Typo'"), "2026-01-01", "2026-02-01", 1), pgCheckViolation},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				owner := seedUser(ctx, t, tx, "fiscal-"+uuid.NewString()+"@example.com")
+				_, err := tx.Exec(ctx, tt.sql, owner.tenantID)
+				if tt.code != "" {
+					requirePgError(t, err, tt.code)
+				} else if err != nil {
+					t.Fatalf("error = %v, want the row to be accepted", err)
+				}
+			})
+		})
+	}
 }
