@@ -88,15 +88,24 @@ func SetPIN(ctx context.Context, db DB, p Principal, currentPassword, pin string
 			return ErrPINNotAllowed
 		}
 
-		hash, err := HashPassword(pin)
-		if err != nil {
-			return fmt.Errorf("auth: hash PIN: %w", err)
-		}
-		if err := q.SetUserPIN(ctx, store.SetUserPINParams{PinHash: &hash, TenantID: p.TenantID, ID: p.UserID}); err != nil {
-			return fmt.Errorf("auth: set PIN: %w", err)
-		}
-		return nil
+		return AssignPIN(ctx, tx, p.TenantID, p.UserID, pin)
 	})
+}
+
+// AssignPIN sets the PIN of a user and clears any lockout. The caller checks
+// that the user is a cashier. tx must be scoped to tenantID.
+func AssignPIN(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, pin string) error {
+	if !pinPattern.MatchString(pin) {
+		return ErrInvalidPINFormat
+	}
+	hash, err := HashPassword(pin)
+	if err != nil {
+		return fmt.Errorf("auth: hash PIN: %w", err)
+	}
+	if err := store.New(tx).SetUserPIN(ctx, store.SetUserPINParams{PinHash: &hash, TenantID: tenantID, ID: userID}); err != nil {
+		return fmt.Errorf("auth: set PIN: %w", err)
+	}
+	return nil
 }
 
 // SwitchByPIN verifies the PIN of userID inside tenantID and returns that
@@ -167,7 +176,10 @@ func SwitchByPIN(ctx context.Context, db DB, tenantID, userID uuid.UUID, pin str
 			}
 		}
 
-		p = Principal{TenantID: tenantID, UserID: row.UserID, FullName: row.FullName, Role: row.Role}
+		p = Principal{
+			TenantID: tenantID, UserID: row.UserID, FullName: row.FullName, Role: row.Role,
+			SessionVersion: row.SessionVersion,
+		}
 		return nil
 	})
 	if err != nil {

@@ -23,6 +23,7 @@ const (
 
 	sessionKeyTenantID = "tenant_id"
 	sessionKeyUserID   = "user_id"
+	sessionKeyVersion  = "version"
 
 	tenantStatusActive = "active"
 )
@@ -48,6 +49,8 @@ type Principal struct {
 	UserID   uuid.UUID
 	FullName string
 	Role     string
+	// SessionVersion is the users.session_version a session must have.
+	SessionVersion int32
 }
 
 type principalContextKey struct{}
@@ -77,14 +80,21 @@ func NewSessionManager(sessionStore scs.Store, cookieSecure bool) *scs.SessionMa
 }
 
 // PutSession rotates the session token to prevent fixation and stores only the
-// tenant and user IDs. Live role and tenant status are always loaded from Postgres.
+// tenant and user IDs and the session version. Live role and tenant status are always loaded from Postgres.
 func PutSession(ctx context.Context, sm *scs.SessionManager, p Principal) error {
 	if err := sm.RenewToken(ctx); err != nil {
 		return fmt.Errorf("auth: renew session token: %w", err)
 	}
 	sm.Put(ctx, sessionKeyTenantID, p.TenantID.String())
 	sm.Put(ctx, sessionKeyUserID, p.UserID.String())
+	sm.Put(ctx, sessionKeyVersion, int(p.SessionVersion))
 	return nil
+}
+
+// SessionEnded reports whether p's sessions were closed after the active one was
+// opened, for example by deactivating the user.
+func SessionEnded(ctx context.Context, sm *scs.SessionManager, p Principal) bool {
+	return sm.GetInt(ctx, sessionKeyVersion) != int(p.SessionVersion)
 }
 
 // SessionIDs extracts the tenant and user IDs stored in the active session.
@@ -142,6 +152,8 @@ func Login(ctx context.Context, db DB, email, password string) (Principal, error
 			UserID:   row.UserID,
 			FullName: row.FullName,
 			Role:     row.Role,
+
+			SessionVersion: row.SessionVersion,
 		}
 		return nil
 	})
@@ -183,6 +195,8 @@ func Load(ctx context.Context, db DB, tenantID, userID uuid.UUID) (Principal, er
 			UserID:   row.UserID,
 			FullName: row.FullName,
 			Role:     row.Role,
+
+			SessionVersion: row.SessionVersion,
 		}
 		return nil
 	})

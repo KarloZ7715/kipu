@@ -11,10 +11,31 @@ import (
 	"github.com/google/uuid"
 )
 
+const countActiveUsers = `-- name: CountActiveUsers :one
+SELECT count(*) FILTER (WHERE role <> 'cashier') AS admin_users,
+       count(*) FILTER (WHERE role = 'owner') AS owners
+FROM users
+WHERE tenant_id = $1 AND is_active
+`
+
+type CountActiveUsersRow struct {
+	AdminUsers int64
+	Owners     int64
+}
+
+// CountActiveUsers counts the users that use up admin_user_limit, and the
+// owners.
+func (q *Queries) CountActiveUsers(ctx context.Context, tenantID uuid.UUID) (CountActiveUsersRow, error) {
+	row := q.db.QueryRow(ctx, countActiveUsers, tenantID)
+	var i CountActiveUsersRow
+	err := row.Scan(&i.AdminUsers, &i.Owners)
+	return i, err
+}
+
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (tenant_id, full_name, role, password_hash)
 VALUES ($1, $2, $3, $4)
-RETURNING tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until, password_setup_hash, password_setup_expires_at
+RETURNING tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until, password_setup_hash, password_setup_expires_at, session_version
 `
 
 type CreateUserParams struct {
@@ -46,12 +67,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.PinLockedUntil,
 		&i.PasswordSetupHash,
 		&i.PasswordSetupExpiresAt,
+		&i.SessionVersion,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until, password_setup_hash, password_setup_expires_at FROM users
+SELECT tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until, password_setup_hash, password_setup_expires_at, session_version FROM users
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -77,6 +99,93 @@ func (q *Queries) GetUser(ctx context.Context, arg GetUserParams) (User, error) 
 		&i.PinLockedUntil,
 		&i.PasswordSetupHash,
 		&i.PasswordSetupExpiresAt,
+		&i.SessionVersion,
 	)
 	return i, err
+}
+
+const listUsers = `-- name: ListUsers :many
+SELECT u.id, u.full_name, u.role, u.is_active, a.email_normalized AS email,
+       (u.pin_hash IS NOT NULL)::boolean AS has_pin,
+       (u.password_setup_hash IS NOT NULL)::boolean AS awaiting_password
+FROM users AS u
+LEFT JOIN auth_identities AS a ON a.tenant_id = u.tenant_id AND a.user_id = u.id
+WHERE u.tenant_id = $1
+  AND ($2::uuid IS NULL OR u.id = $2::uuid)
+ORDER BY u.is_active DESC, lower(u.full_name), u.id
+`
+
+type ListUsersParams struct {
+	TenantID uuid.UUID
+	UserID   *uuid.UUID
+}
+
+type ListUsersRow struct {
+	ID               uuid.UUID
+	FullName         string
+	Role             string
+	IsActive         bool
+	Email            *string
+	HasPin           bool
+	AwaitingPassword bool
+}
+
+// ListUsers returns the users of the business, or only user_id when it is set.
+// It never returns hashes.
+func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error) {
+	rows, err := q.db.Query(ctx, listUsers, arg.TenantID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsersRow{}
+	for rows.Next() {
+		var i ListUsersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FullName,
+			&i.Role,
+			&i.IsActive,
+			&i.Email,
+			&i.HasPin,
+			&i.AwaitingPassword,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateUser = `-- name: UpdateUser :exec
+UPDATE users
+SET full_name = $1, role = $2, is_active = $3,
+    session_version = session_version + $4::boolean::integer
+WHERE tenant_id = $5 AND id = $6
+`
+
+type UpdateUserParams struct {
+	FullName    string
+	Role        string
+	IsActive    bool
+	EndSessions bool
+	TenantID    uuid.UUID
+	ID          uuid.UUID
+}
+
+// UpdateUser depends on CountActiveUsers, so run both while holding LockTenant.
+// end_sessions closes every session of the user.
+func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {
+	_, err := q.db.Exec(ctx, updateUser,
+		arg.FullName,
+		arg.Role,
+		arg.IsActive,
+		arg.EndSessions,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
 }

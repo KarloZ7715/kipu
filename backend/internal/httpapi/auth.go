@@ -119,6 +119,12 @@ func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func
 			return
 		}
 
+		if auth.SessionEnded(ctx.Context(), sessions, principal) {
+			_ = sessions.Destroy(ctx.Context())
+			_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required.")
+			return
+		}
+
 		if len(roles) > 0 && !auth.HasRole(principal.Role, roles...) {
 			_ = huma.WriteErr(api, ctx, http.StatusForbidden, "Insufficient permissions.")
 			return

@@ -14,7 +14,7 @@ import (
 const createTenant = `-- name: CreateTenant :one
 INSERT INTO tenants (id)
 VALUES ($1)
-RETURNING id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at
+RETURNING id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit
 `
 
 // CreateTenant creates the tenant row only. Callers must also create its first
@@ -30,12 +30,13 @@ func (q *Queries) CreateTenant(ctx context.Context, id uuid.UUID) (Tenant, error
 		&i.DianConfig,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AdminUserLimit,
 	)
 	return i, err
 }
 
 const getTenant = `-- name: GetTenant :one
-SELECT id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at FROM tenants
+SELECT id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit FROM tenants
 WHERE id = $1
 `
 
@@ -50,6 +51,7 @@ func (q *Queries) GetTenant(ctx context.Context, id uuid.UUID) (Tenant, error) {
 		&i.DianConfig,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AdminUserLimit,
 	)
 	return i, err
 }

@@ -13,7 +13,7 @@ import (
 )
 
 const getPINCandidateForUpdate = `-- name: GetPINCandidateForUpdate :one
-SELECT id AS user_id, full_name, role, is_active, pin_hash, pin_failed_attempts, pin_locked_until
+SELECT id AS user_id, full_name, role, is_active, session_version, pin_hash, pin_failed_attempts, pin_locked_until
 FROM users
 WHERE tenant_id = $1 AND id = $2
 FOR UPDATE
@@ -29,6 +29,7 @@ type GetPINCandidateForUpdateRow struct {
 	FullName          string
 	Role              string
 	IsActive          bool
+	SessionVersion    int32
 	PinHash           *string
 	PinFailedAttempts int32
 	PinLockedUntil    *time.Time
@@ -44,6 +45,7 @@ func (q *Queries) GetPINCandidateForUpdate(ctx context.Context, arg GetPINCandid
 		&i.FullName,
 		&i.Role,
 		&i.IsActive,
+		&i.SessionVersion,
 		&i.PinHash,
 		&i.PinFailedAttempts,
 		&i.PinLockedUntil,
