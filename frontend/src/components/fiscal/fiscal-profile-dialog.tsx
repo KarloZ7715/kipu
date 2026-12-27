@@ -5,6 +5,7 @@ import {
   PERSON_TYPE_LABELS,
   TAX_REGIME_LABELS,
   formatDocument,
+  isUnconfirmed,
   toOptions,
 } from '@/components/fiscal/fiscal-labels'
 import { OptionSelect } from '@/components/fiscal/option-select'
@@ -190,14 +191,14 @@ export function FiscalProfileDialog({
 
   const title = !target
     ? 'Registrar un cambio'
-    : confirmedPerson
-      ? 'Corregir datos'
-      : 'Confirmar datos'
+    : isUnconfirmed(target)
+      ? 'Confirmar datos'
+      : 'Corregir datos'
   const description = !target
     ? 'Úsalo cuando algo cambió en una fecha, como el régimen de IVA. Lo que ya registraste no cambia.'
-    : confirmedPerson
-      ? `Corrige lo que estaba mal desde el ${formatLongDate(target.valid_from)}. Si algo cambió después, registra un cambio.`
-      : `Copia los datos de tu RUT. Aplican desde el ${formatLongDate(target.valid_from)}.`
+    : isUnconfirmed(target)
+      ? `Copia los datos de tu RUT. Aplican desde el ${formatLongDate(target.valid_from)}.`
+      : `Corrige lo que estaba mal desde el ${formatLongDate(target.valid_from)}. Si algo cambió después, registra un cambio.`
 
   return (
     <Dialog

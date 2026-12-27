@@ -349,7 +349,7 @@ export function FiscalProfilePage() {
         history,
         saved?.id === target.id
           ? 'Los datos ya estaban así'
-          : target.person_type === null
+          : isUnconfirmed(target)
             ? 'Datos confirmados'
             : 'Datos corregidos',
       )
