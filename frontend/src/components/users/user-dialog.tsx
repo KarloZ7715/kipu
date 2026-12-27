@@ -78,7 +78,7 @@ export function UserDialog({
     .filter((value) => value !== 'owner' || canManageOwners)
     .map((value) => ({ value, label: ROLE_LABELS[value] }))
   const isCashier = role === 'cashier'
-  const needsPin = isCashier && !(user?.role === 'cashier' && user.has_pin)
+  const needsPin = isCashier && user?.role !== 'cashier'
   const needsEmail = !isCashier && !user?.email
 
   const clearError = (field: UserField) => {
@@ -284,7 +284,9 @@ export function UserDialog({
                   De 4 a 6 números.{' '}
                   {needsPin
                     ? 'Díselo solo a esta persona.'
-                    : 'Déjalo vacío para conservar el actual.'}
+                    : user?.has_pin
+                      ? 'Déjalo vacío para conservar el actual.'
+                      : 'Déjalo vacío si solo entra con su correo.'}
                 </FieldDescription>
               </Field>
             )}

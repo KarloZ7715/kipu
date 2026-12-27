@@ -72,8 +72,8 @@ const FIELD_MESSAGES: Record<UserField, string> = {
 }
 
 const CONFLICT_MESSAGES: Record<string, string> = {
-  'The business needs an active owner.':
-    'Es el único propietario activo. Primero dale ese rol a otra persona.',
+  'The business needs an active owner with a password.':
+    'Es el único propietario que puede entrar. Primero, otro propietario debe crear su contraseña.',
   'The limit of active users who are not cashiers was reached.':
     'Llegaste al máximo de usuarios que no son cajeros. Desactiva a uno para agregar otro.',
   'The user is inactive or already has a password.':
