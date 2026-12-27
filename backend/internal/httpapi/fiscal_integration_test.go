@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
+	"github.com/KarloZ7715/kipu/backend/internal/database"
 )
 
 type fiscalHistory struct {
@@ -30,7 +32,6 @@ func fiscalDay(offset int) string {
 func fiscalChange(validFrom string, overrides map[string]any) map[string]any {
 	body := map[string]any{
 		"valid_from":           validFrom,
-		"person_type":          "legal",
 		"legal_name":           "Farmacia Nueva SAS",
 		"tax_regime":           "responsable_iva",
 		"is_simple_regime":     false,
@@ -47,14 +48,32 @@ func fiscalChange(validFrom string, overrides map[string]any) map[string]any {
 	return body
 }
 
-// fiscalCorrection returns fiscalChange's data without a start date, unless
-// an override adds one.
+// fiscalCorrection returns fiscalChange's data with a person type instead of a
+// start date.
 func fiscalCorrection(overrides map[string]any) map[string]any {
-	body := fiscalChange("", overrides)
-	if _, ok := overrides["valid_from"]; !ok {
-		delete(body, "valid_from")
+	body := fiscalChange("", map[string]any{"person_type": "legal"})
+	delete(body, "valid_from")
+	maps.Copy(body, overrides)
+	for k, v := range overrides {
+		if v == nil {
+			delete(body, k)
+		}
 	}
 	return body
+}
+
+// confirmFiscal confirms the only profile of the cookie's tenant, keeping its
+// other data, so changes can be registered.
+func (e *catalogTestEnv) confirmFiscal(t *testing.T, personType string, cookie *http.Cookie) FiscalProfileBody {
+	t.Helper()
+	h, _ := e.fiscal(t, http.MethodGet, nil, cookie, http.StatusOK)
+	p := h.Items[0]
+	h, _ = e.fiscalAt(t, http.MethodPost, "/"+p.ID.String()+"/corrections", map[string]any{
+		"person_type": personType, "legal_name": p.LegalName, "tax_regime": p.TaxRegime,
+		"is_simple_regime": p.IsSimpleRegime, "rut_responsibilities": p.RUTResponsibilities,
+		"invoicing_obligation": p.InvoicingObligation, "issuance_mode": p.IssuanceMode,
+	}, cookie, http.StatusCreated)
+	return h.Items[0]
 }
 
 func fiscalIdentity(overrides map[string]any) map[string]any {
@@ -122,6 +141,10 @@ func TestRegisterFiscalChanges(t *testing.T) {
 		t.Fatalf("initial history = %+v, want one unconfirmed current profile", initial)
 	}
 
+	// Changes wait until the person type is confirmed.
+	env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(1), nil), owner, http.StatusConflict)
+	first = env.confirmFiscal(t, "legal", owner)
+
 	// A future change is recorded but does not apply yet.
 	future, _ := env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(1), map[string]any{"issuance_mode": "external"}), owner, http.StatusCreated)
 	if len(future.Items) != 2 || *future.CurrentID != first.ID {
@@ -143,7 +166,7 @@ func TestRegisterFiscalChanges(t *testing.T) {
 	if len(today.Items) != 3 || *today.CurrentID != today.Items[1].ID || today.Items[1].ValidFrom != fiscalDay(0) {
 		t.Fatalf("history after today's change = %+v, want today's profile current", today)
 	}
-	if last := today.Items[2]; last.ID != first.ID || last.TaxRegime != "no_responsable" || last.PersonType != nil {
+	if last := today.Items[2]; last.ID != first.ID || last.TaxRegime != "no_responsable" {
 		t.Errorf("first profile = %+v, want it unchanged", last)
 	}
 
@@ -157,6 +180,7 @@ func TestRegisterFiscalChanges(t *testing.T) {
 func TestRegisterFiscalChangeRejections(t *testing.T) {
 	env, cookies, _ := setupCatalogTest(t)
 	owner := cookies[auth.RoleOwner]
+	env.confirmFiscal(t, "legal", owner)
 	env.fiscal(t, http.MethodPost, fiscalChange("2026-06-01", nil), owner, http.StatusCreated)
 
 	tests := []struct {
@@ -170,12 +194,11 @@ func TestRegisterFiscalChangeRejections(t *testing.T) {
 		{"first profile's start", "2026-01-01", nil, http.StatusConflict, "body.valid_from"},
 		{"before the first profile", "2025-12-31", nil, http.StatusUnprocessableEntity, "body.valid_from"},
 		{"impossible date", "2026-02-30", nil, http.StatusUnprocessableEntity, "body.valid_from"},
-		{"different person type", "2026-07-01", map[string]any{"person_type": "natural"}, http.StatusUnprocessableEntity, "body.person_type"},
+		{"a person type", "2026-07-01", map[string]any{"person_type": "natural"}, http.StatusUnprocessableEntity, "person_type"},
 		{"mistyped year", "2207-01-01", nil, http.StatusUnprocessableEntity, "body.valid_from"},
 		{"dian is not available yet", "2026-07-01", map[string]any{"issuance_mode": "dian"}, http.StatusUnprocessableEntity, "body.issuance_mode"},
 		{"NUL in the legal name", "2026-07-01", map[string]any{"legal_name": "Farmacia\x00"}, http.StatusUnprocessableEntity, "body.legal_name"},
 		{"blank legal name", "2026-07-01", map[string]any{"legal_name": "  "}, http.StatusUnprocessableEntity, "body.legal_name"},
-		{"missing person type", "2026-07-01", map[string]any{"person_type": nil}, http.StatusUnprocessableEntity, "person_type"},
 		{"responsibility in invoice form", "2026-07-01", map[string]any{"rut_responsibilities": []string{"O-13"}}, http.StatusUnprocessableEntity, "rut_responsibilities"},
 		{"repeated responsibility", "2026-07-01", map[string]any{"rut_responsibilities": []string{"13", "13"}}, http.StatusUnprocessableEntity, "rut_responsibilities"},
 		{"another document", "2026-07-01", map[string]any{"document_number": "1"}, http.StatusUnprocessableEntity, "document_number"},
@@ -238,6 +261,7 @@ func TestCorrectFiscalProfile(t *testing.T) {
 	correct(uuid.New(), nil, owner, http.StatusNotFound)
 	correct(got.ID, nil, cookieB, http.StatusNotFound)
 	correct(got.ID, map[string]any{"person_type": "natural"}, owner, http.StatusUnprocessableEntity)
+	correct(got.ID, map[string]any{"person_type": nil}, owner, http.StatusUnprocessableEntity)
 	correct(got.ID, map[string]any{"valid_from": fiscalDay(1)}, owner, http.StatusUnprocessableEntity)
 
 	// The date is still taken for a new change.
@@ -247,10 +271,15 @@ func TestCorrectFiscalProfile(t *testing.T) {
 func TestConfirmingPersonTypeAppliesToTheWholeHistory(t *testing.T) {
 	env, cookies, _ := setupCatalogTest(t)
 	owner := cookies[auth.RoleOwner]
-	h, _ := env.fiscal(t, http.MethodPost, fiscalChange("2026-06-01", nil), owner, http.StatusCreated)
-	if h.Items[1].PersonType != nil {
-		t.Fatalf("first profile = %+v, want it unconfirmed", h.Items[1])
+	// The API no longer creates several unconfirmed profiles, but they may exist.
+	if err := database.WithTenant(env.ctx, env.tx, env.tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(env.ctx, `INSERT INTO tenant_fiscal_profiles (tenant_id, valid_from, document_type, document_number, legal_name, tax_regime)
+			VALUES ($1, '2026-06-01', 'nit', '890903938', 'Second', 'no_responsable')`, env.tenantA)
+		return err
+	}); err != nil {
+		t.Fatalf("insert profile: %v", err)
 	}
+	h, _ := env.fiscal(t, http.MethodGet, nil, owner, http.StatusOK)
 
 	h, _ = env.fiscalAt(t, http.MethodPost, "/"+h.Items[0].ID.String()+"/corrections",
 		fiscalCorrection(map[string]any{"legal_name": "Other SAS"}), owner, http.StatusCreated)
@@ -264,8 +293,9 @@ func TestConfirmingPersonTypeAppliesToTheWholeHistory(t *testing.T) {
 func TestCorrectFiscalIdentity(t *testing.T) {
 	env, cookies, cookieB := setupCatalogTest(t)
 	owner := cookies[auth.RoleOwner]
-	env.fiscal(t, http.MethodPost, fiscalChange("2026-06-01", map[string]any{"person_type": "natural"}), owner, http.StatusCreated)
-	before, _ := env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(30), map[string]any{"person_type": "natural"}), owner, http.StatusCreated)
+	env.confirmFiscal(t, "natural", owner)
+	env.fiscal(t, http.MethodPost, fiscalChange("2026-06-01", nil), owner, http.StatusCreated)
+	before, _ := env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(30), nil), owner, http.StatusCreated)
 
 	correct := func(overrides map[string]any, want int, location string) fiscalHistory {
 		t.Helper()
@@ -284,12 +314,12 @@ func TestCorrectFiscalIdentity(t *testing.T) {
 
 	// Every profile, past, current, and scheduled, gets the new identity only.
 	after := correct(nil, http.StatusCreated, "")
-	if len(after.Items) != 3 || len(after.Superseded) != 3 {
-		t.Fatalf("history = %+v, want three profiles and three superseded ones", after)
+	if len(after.Items) != 3 || len(after.Superseded) != len(before.Superseded)+3 {
+		t.Fatalf("history = %+v, want three profiles and three more superseded", after)
 	}
 	for i, p := range after.Items {
 		old := before.Items[i]
-		if p.Revision != 2 || p.DocumentNumber != "800197268" || *p.VerificationDigit != 4 || *p.PersonType != "legal" ||
+		if p.Revision != old.Revision+1 || p.DocumentNumber != "800197268" || *p.VerificationDigit != 4 || *p.PersonType != "legal" ||
 			p.CorrectionReason == nil || *p.CorrectionReason != "Mistyped at signup" {
 			t.Errorf("profile = %+v, want the corrected identity and its reason", p)
 		}
@@ -299,8 +329,8 @@ func TestCorrectFiscalIdentity(t *testing.T) {
 			t.Errorf("profile = %+v, want the rest as in %+v", p, old)
 		}
 	}
-	if again := correct(nil, http.StatusCreated, ""); len(again.Superseded) != 3 {
-		t.Errorf("superseded after repeating = %d, want 3", len(again.Superseded))
+	if again := correct(nil, http.StatusCreated, ""); len(again.Superseded) != len(after.Superseded) {
+		t.Errorf("superseded after repeating = %d, want %d", len(again.Superseded), len(after.Superseded))
 	}
 
 	// A cédula replaces the NIT and drops its check digit.

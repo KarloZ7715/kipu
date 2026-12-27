@@ -135,9 +135,9 @@ func ownerOf(ctx context.Context, t *testing.T, db database.Beginner, tenant uui
 	return auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, UserID: userID, Role: auth.RoleOwner})
 }
 
-func situation(personType, name string) fiscal.Situation {
+func situation(name string) fiscal.Situation {
 	return fiscal.Situation{
-		PersonType: personType, LegalName: name, TaxRegime: "responsable_iva",
+		LegalName: name, TaxRegime: "responsable_iva",
 		RUTResponsibilities: []string{"48"}, InvoicingObligation: "obligated", IssuanceMode: "internal",
 	}
 }
@@ -164,7 +164,7 @@ func TestConfirmingOnTheFirstDayRevisesTheFirstProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListProfiles() error = %v", err)
 	}
-	after, err := fiscal.CorrectProfile(ctx, tx, before.Profiles[0].ID, situation("legal", "Confirmed SAS"))
+	after, err := fiscal.CorrectProfile(ctx, tx, before.Profiles[0].ID, "legal", situation("Confirmed SAS"))
 	if err != nil {
 		t.Fatalf("CorrectProfile() error = %v", err)
 	}
@@ -253,9 +253,9 @@ func TestSimultaneousWrites(t *testing.T) {
 		}
 		return h
 	}
-	change := func(validFrom, personType string) func(database.Beginner) error {
+	correct := func(id uuid.UUID, personType, name string) func(database.Beginner) error {
 		return func(db database.Beginner) error {
-			_, err := fiscal.RegisterChange(ctx, db, validFrom, situation(personType, "Change"))
+			_, err := fiscal.CorrectProfile(ctx, db, id, personType, situation(name))
 			return err
 		}
 	}
@@ -266,11 +266,12 @@ func TestSimultaneousWrites(t *testing.T) {
 		}
 	}
 
-	t.Run("changes confirm one person type", func(t *testing.T) {
-		err := simultaneously(t, change("2026-02-01", "natural"), change("2026-03-01", "legal"))
-		var ve *fiscal.ValidationError
-		if !errors.As(err, &ve) || ve.Field != "person_type" {
-			t.Fatalf("second change error = %v, want a person_type validation error", err)
+	t.Run("a change waits for the confirmation", func(t *testing.T) {
+		if err := simultaneously(t, correct(history(t).Profiles[0].ID, "natural", "Confirmed"), func(db database.Beginner) error {
+			_, err := fiscal.RegisterChange(ctx, db, "2026-02-01", situation("Change"))
+			return err
+		}); err != nil {
+			t.Fatalf("change error = %v, want it to see the confirmation", err)
 		}
 	})
 
@@ -279,21 +280,20 @@ func TestSimultaneousWrites(t *testing.T) {
 			t.Fatalf("second correction error = %v", err)
 		}
 		for _, p := range history(t).Profiles {
-			if p.Revision != 3 || p.DocumentNumber != "800197268" {
-				t.Errorf("profile = %+v, want revision 3 with the last document", p)
+			// The first profile already had a second revision: its confirmation.
+			want := int32(3)
+			if p.ValidFrom.Time.Month() == time.January {
+				want = 4
+			}
+			if p.Revision != want || p.DocumentNumber != "800197268" {
+				t.Errorf("profile = %+v, want revision %d with the last document", p, want)
 			}
 		}
 	})
 
 	t.Run("a correction of old data is rejected", func(t *testing.T) {
 		id := history(t).Profiles[0].ID
-		correct := func(name string) func(database.Beginner) error {
-			return func(db database.Beginner) error {
-				_, err := fiscal.CorrectProfile(ctx, db, id, situation("natural", name))
-				return err
-			}
-		}
-		if err := simultaneously(t, correct("First"), correct("Second")); !errors.Is(err, fiscal.ErrProfileSuperseded) {
+		if err := simultaneously(t, correct(id, "natural", "First"), correct(id, "natural", "Second")); !errors.Is(err, fiscal.ErrProfileSuperseded) {
 			t.Fatalf("second correction error = %v, want ErrProfileSuperseded", err)
 		}
 		if got := history(t).Profiles[0].LegalName; got != "First" {

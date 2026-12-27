@@ -41,6 +41,9 @@ var personTypes = []string{"natural", "legal"}
 var (
 	// ErrNoPrincipal is returned when the context has no authenticated user.
 	ErrNoPrincipal = errors.New("fiscal: no authenticated user in context")
+	// ErrNotConfirmed is returned when registering a change before confirming
+	// the person type, which is done by correcting a profile.
+	ErrNotConfirmed = errors.New("fiscal: the person type is not confirmed yet")
 	// ErrDuplicateStart is returned when a profile already starts on that date.
 	ErrDuplicateStart = errors.New("fiscal: a profile already starts on that date")
 )
@@ -66,10 +69,9 @@ type History struct {
 	CurrentID *uuid.UUID
 }
 
-// Situation is the fiscal data an owner confirms or changes. It has no
-// document: a change never touches it, and CorrectIdentity fixes a wrong one.
+// Situation is the fiscal data that can change over time. The document and the
+// person type are not part of it: they are the same in the whole history.
 type Situation struct {
-	PersonType          string
 	LegalName           string
 	TaxRegime           string
 	IsSimpleRegime      bool
@@ -119,7 +121,6 @@ func (c *Situation) normalize() error {
 		field, value string
 		allowed      []string
 	}{
-		{"person_type", c.PersonType, personTypes},
 		{"tax_regime", c.TaxRegime, []string{"responsable_iva", "no_responsable"}},
 		{"invoicing_obligation", c.InvoicingObligation, []string{"unknown", "not_obligated", "voluntary", "obligated"}},
 		// Kipu cannot issue DIAN documents yet, so nobody can choose dian.
@@ -233,19 +234,6 @@ func writeProfiles(ctx context.Context, db database.Beginner,
 	return h, nil
 }
 
-// checkPersonType rejects a person type other than the confirmed one.
-func checkPersonType(profiles []Profile, personType string) error {
-	for _, p := range profiles {
-		if p.PersonType != nil && *p.PersonType != personType {
-			return &ValidationError{
-				Field:   "person_type",
-				Message: "differs from the confirmed one; correct it together with the document",
-			}
-		}
-	}
-	return nil
-}
-
 // RegisterChange adds a profile from a new start date for the principal's
 // tenant. Existing profiles are never modified.
 func RegisterChange(ctx context.Context, db database.Beginner, validFrom string, in Situation) (History, error) {
@@ -265,15 +253,14 @@ func RegisterChange(ctx context.Context, db database.Beginner, validFrom string,
 				Message: "must be after the first profile, which starts on " + first.ValidFrom.Time.Format(time.DateOnly),
 			}
 		}
-		if err := checkPersonType(before.Profiles, in.PersonType); err != nil {
-			return err
-		}
-
 		latest := before.Profiles[0]
+		if latest.PersonType == nil {
+			return ErrNotConfirmed
+		}
 		if _, err := q.CreateFiscalProfile(ctx, store.CreateFiscalProfileParams{
 			TenantID:            principal.TenantID,
 			ValidFrom:           pgtype.Date{Time: start, Valid: true},
-			PersonType:          &in.PersonType,
+			PersonType:          latest.PersonType,
 			DocumentType:        latest.DocumentType,
 			DocumentNumber:      latest.DocumentNumber,
 			VerificationDigit:   verificationDigit(latest),

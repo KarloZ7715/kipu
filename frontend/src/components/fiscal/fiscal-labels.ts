@@ -28,13 +28,20 @@ export const ISSUANCE_LABELS: Record<FiscalProfile['issuance_mode'], string> = {
   dian: 'Factura electrónica desde Kipu',
 }
 
-const DOCUMENT_LABELS: Record<FiscalProfile['document_type'], string> = {
+export const DOCUMENT_LABELS: Record<FiscalProfile['document_type'], string> = {
   nit: 'NIT',
   cc: 'Cédula de ciudadanía',
   ce: 'Cédula de extranjería',
   passport: 'Pasaporte',
   pep: 'PEP',
   ppt: 'PPT',
+}
+
+export function toOptions<T extends string>(labels: Record<T, string>) {
+  return (Object.keys(labels) as T[]).map((value) => ({
+    value,
+    label: labels[value],
+  }))
 }
 
 export function formatDocument(profile: FiscalProfile): string {

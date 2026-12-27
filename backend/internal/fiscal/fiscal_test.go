@@ -95,7 +95,6 @@ func TestSituationNormalize(t *testing.T) {
 		{"long name", func(s *Situation) { s.LegalName = strings.Repeat("ñ", 241) }, "legal_name"},
 		{"NUL in name", func(s *Situation) { s.LegalName = "a\x00b" }, "legal_name"},
 		{"invalid UTF-8 in name", func(s *Situation) { s.LegalName = "a\xff" }, "legal_name"},
-		{"unknown person type", func(s *Situation) { s.PersonType = "other" }, "person_type"},
 		{"unknown regime", func(s *Situation) { s.TaxRegime = "" }, "tax_regime"},
 		{"unknown obligation", func(s *Situation) { s.InvoicingObligation = "maybe" }, "invoicing_obligation"},
 		{"dian mode", func(s *Situation) { s.IssuanceMode = "dian" }, "issuance_mode"},
@@ -106,7 +105,7 @@ func TestSituationNormalize(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := Situation{
-				PersonType: "legal", LegalName: "Farmacia SAS", TaxRegime: "responsable_iva",
+				LegalName: "Farmacia SAS", TaxRegime: "responsable_iva",
 				RUTResponsibilities: []string{"13", "48"}, InvoicingObligation: "obligated", IssuanceMode: "internal",
 			}
 			tt.mutate(&s)
