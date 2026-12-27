@@ -5,22 +5,73 @@
 
 -- name: CreateMovement :one
 INSERT INTO inventory_movements (
-    tenant_id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by
+    tenant_id, location_id, product_id, batch_id, movement_type,
+    quantity_delta, unit_cost, created_by,
+    source_type, source_id, reason, balance_after, avg_cost_after
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING *;
 
 -- name: BatchCreateMovements :batchexec
 INSERT INTO inventory_movements (
-    tenant_id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by
+    tenant_id, location_id, product_id, batch_id, movement_type,
+    quantity_delta, unit_cost, created_by,
+    source_type, source_id, reason, balance_after, avg_cost_after
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
 
+-- ListProductMovements returns movements for one product ordered by seq DESC so
+-- the newest row per balance key always reflects the current stock_balances row.
 -- name: ListProductMovements :many
-SELECT * FROM inventory_movements
-WHERE tenant_id = sqlc.arg(tenant_id) AND product_id = sqlc.arg(product_id)
-ORDER BY created_at DESC, id DESC
-LIMIT sqlc.arg(row_limit);
+SELECT m.id,
+       m.seq,
+       m.location_id,
+       l.name AS location_name,
+       m.product_id,
+       m.batch_id,
+       m.movement_type,
+       m.quantity_delta,
+       m.unit_cost,
+       m.balance_after,
+       m.avg_cost_after,
+       m.source_type,
+       m.source_id,
+       m.reason,
+       m.created_by,
+       u.full_name AS created_by_name,
+       m.created_at,
+       p.supplier_invoice_number AS purchase_invoice_number,
+       s.name AS purchase_supplier_name
+FROM inventory_movements AS m
+JOIN locations AS l
+    ON l.tenant_id = m.tenant_id AND l.id = m.location_id
+JOIN users AS u
+    ON u.tenant_id = m.tenant_id AND u.id = m.created_by
+LEFT JOIN purchases AS p
+    ON m.source_type = 'purchase' AND p.tenant_id = m.tenant_id AND p.id = m.source_id
+LEFT JOIN suppliers AS s
+    ON s.tenant_id = p.tenant_id AND s.id = p.supplier_id
+WHERE m.tenant_id = sqlc.arg(tenant_id)
+  AND m.product_id = sqlc.arg(product_id)
+  AND (sqlc.narg(location_id)::uuid IS NULL OR m.location_id = sqlc.narg(location_id)::uuid)
+  AND (sqlc.narg(batch_id)::uuid IS NULL OR m.batch_id = sqlc.narg(batch_id)::uuid)
+  AND (sqlc.narg(movement_type)::text IS NULL OR m.movement_type = sqlc.narg(movement_type)::text)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR m.created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_to)::timestamptz IS NULL OR m.created_at < sqlc.narg(created_to)::timestamptz)
+ORDER BY m.seq DESC
+LIMIT sqlc.arg(row_limit)
+OFFSET sqlc.arg(row_offset);
+
+-- name: CountProductMovements :one
+SELECT count(*)
+FROM inventory_movements AS m
+WHERE m.tenant_id = sqlc.arg(tenant_id)
+  AND m.product_id = sqlc.arg(product_id)
+  AND (sqlc.narg(location_id)::uuid IS NULL OR m.location_id = sqlc.narg(location_id)::uuid)
+  AND (sqlc.narg(batch_id)::uuid IS NULL OR m.batch_id = sqlc.narg(batch_id)::uuid)
+  AND (sqlc.narg(movement_type)::text IS NULL OR m.movement_type = sqlc.narg(movement_type)::text)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR m.created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_to)::timestamptz IS NULL OR m.created_at < sqlc.narg(created_to)::timestamptz);
 
 -- name: SumMovementQuantity :one
 SELECT COALESCE(sum(quantity_delta), 0)::numeric(14, 3) AS quantity
@@ -61,6 +112,20 @@ RETURNING *;
 SELECT * FROM stock_balances
 WHERE tenant_id = $1 AND product_id = $2
 ORDER BY location_id, batch_id NULLS FIRST;
+
+-- name: ListProductStockBalancesWithLocation :many
+SELECT sb.id,
+       sb.location_id,
+       l.name AS location_name,
+       sb.product_id,
+       sb.batch_id,
+       sb.quantity,
+       sb.avg_cost
+FROM stock_balances AS sb
+JOIN locations AS l
+    ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
+WHERE sb.tenant_id = $1 AND sb.product_id = $2
+ORDER BY l.name, sb.location_id, sb.batch_id NULLS FIRST;
 
 -- Negative-stock rules --------------------------------------------------------
 

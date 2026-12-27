@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -124,18 +125,28 @@ func (f fixture) ctx(t *testing.T) context.Context {
 
 func (f fixture) apply(t *testing.T, db database.Beginner, movements ...inventory.Movement) ([]store.InventoryMovement, error) {
 	t.Helper()
+	return f.applyWithSource(t, db, inventory.Source{Type: inventory.SourceAdjustment}, movements...)
+}
+
+func (f fixture) applyWithSource(t *testing.T, db database.Beginner, source inventory.Source, movements ...inventory.Movement) ([]store.InventoryMovement, error) {
+	t.Helper()
 
 	ctx := f.ctx(t)
 	var rows []store.InventoryMovement
 	err := database.WithTenant(ctx, db, f.tenantID, func(tx pgx.Tx) error {
 		var err error
-		rows, err = inventory.ApplyMovements(ctx, tx, movements)
+		rows, err = inventory.ApplyMovements(ctx, tx, source, movements)
 		return err
 	})
 	return rows, err
 }
 
 func (f fixture) movement(product int, batchID *uuid.UUID, typ inventory.MovementType, qtyMilli int64) inventory.Movement {
+	var reason *string
+	if typ == inventory.MovementAdjustmentIn || typ == inventory.MovementAdjustmentOut || typ == inventory.MovementWriteoff {
+		r := "test adjustment"
+		reason = &r
+	}
 	return inventory.Movement{
 		LocationID:     f.locationID,
 		ProductID:      f.products[product],
@@ -143,6 +154,7 @@ func (f fixture) movement(product int, batchID *uuid.UUID, typ inventory.Movemen
 		Type:           typ,
 		QtyMilli:       qtyMilli,
 		UnitCostMicros: 1_250_500_000,
+		Reason:         reason,
 	}
 }
 
@@ -431,7 +443,7 @@ func TestApplyInitialStockWeightedAvgCostAndZeroQtyCost(t *testing.T) {
 
 	ctx := f.ctx(t)
 	err := database.WithTenant(ctx, tx, f.tenantID, func(inner pgx.Tx) error {
-		return inventory.ApplyInitialStock(ctx, inner, items)
+		return inventory.ApplyInitialStock(ctx, inner, inventory.Source{Type: inventory.SourceCatalogImport}, items)
 	})
 	if err != nil {
 		t.Fatalf("ApplyInitialStock: %v", err)
@@ -481,7 +493,7 @@ WHERE tenant_id = $1 AND product_id = $2`,
 
 	// Calling ApplyInitialStock again for product 0 must fail loudly (no ON CONFLICT).
 	err = database.WithTenant(ctx, tx, f.tenantID, func(inner pgx.Tx) error {
-		return inventory.ApplyInitialStock(ctx, inner, []inventory.InitialStockItem{{
+		return inventory.ApplyInitialStock(ctx, inner, inventory.Source{Type: inventory.SourceCatalogImport}, []inventory.InitialStockItem{{
 			LocationID:     f.locationID,
 			ProductID:      f.products[0],
 			QtyMilli:       1_000,
@@ -500,7 +512,7 @@ func TestApplyInitialStockRejectsAnotherTenantsProduct(t *testing.T) {
 
 	ctx := attacker.ctx(t)
 	err := database.WithTenant(ctx, tx, attacker.tenantID, func(inner pgx.Tx) error {
-		return inventory.ApplyInitialStock(ctx, inner, []inventory.InitialStockItem{{
+		return inventory.ApplyInitialStock(ctx, inner, inventory.Source{Type: inventory.SourceCatalogImport}, []inventory.InitialStockItem{{
 			LocationID:     attacker.locationID,
 			ProductID:      victim.products[0],
 			QtyMilli:       1_000,
@@ -680,5 +692,176 @@ func TestConcurrentPurchasesMaintainAccurateMovingAverageCost(t *testing.T) {
 	if diff > workers/2 {
 		t.Fatalf("avg_cost = %d, want within %d micros of exact weighted avg %d (diff=%d)",
 			gotAvg, workers/2, exactWeightedAvg, diff)
+	}
+}
+
+func TestKardexSeqAndResultingBalances(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	f := seed(t, tx, false, nil)
+	ctx := f.ctx(t)
+
+	// 1. Initial stock: 2 items for product 0 (3 @ 100, 1 @ 200 -> qty 4, avg 125).
+	if err := database.WithTenant(ctx, tx, f.tenantID, func(inner pgx.Tx) error {
+		return inventory.ApplyInitialStock(ctx, inner, inventory.Source{Type: inventory.SourceCatalogImport}, []inventory.InitialStockItem{
+			{LocationID: f.locationID, ProductID: f.products[0], QtyMilli: 3_000, UnitCostMicros: 100_000_000},
+			{LocationID: f.locationID, ProductID: f.products[0], QtyMilli: 1_000, UnitCostMicros: 200_000_000},
+		})
+	}); err != nil {
+		t.Fatalf("ApplyInitialStock: %v", err)
+	}
+
+	// 2. Two purchase lines for the same product in one call, plus an adjustment with trimmed reason.
+	purchaseID := uuid.New()
+	if _, err := f.applyWithSource(t, tx, inventory.Source{Type: inventory.SourcePurchase, ID: &purchaseID},
+		f.purchase(0, nil, 4_000, 225_000_000), // qty 8, avg (4*125 + 4*225)/8 = 175
+		f.purchase(0, nil, 2_000, 325_000_000), // qty 10, avg (8*175 + 2*325)/10 = 205
+	); err != nil {
+		t.Fatalf("purchase apply: %v", err)
+	}
+
+	reason := "  damaged box  "
+	adj := f.movement(0, nil, inventory.MovementAdjustmentOut, -2_000)
+	adj.Reason = &reason
+	if _, err := f.applyWithSource(t, tx, inventory.Source{Type: inventory.SourceAdjustment}, adj); err != nil {
+		t.Fatalf("adjustment apply: %v", err)
+	}
+
+	var rows []store.ListProductMovementsRow
+	if err := database.WithTenant(ctx, tx, f.tenantID, func(inner pgx.Tx) error {
+		var err error
+		rows, err = store.New(inner).ListProductMovements(ctx, store.ListProductMovementsParams{
+			TenantID: f.tenantID, ProductID: f.products[0], RowLimit: 10, RowOffset: 0,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("ListProductMovements: %v", err)
+	}
+	if len(rows) != 5 {
+		t.Fatalf("got %d movements, want 5", len(rows))
+	}
+	for i := 1; i < len(rows); i++ {
+		if rows[i-1].Seq <= rows[i].Seq {
+			t.Fatalf("seq not strictly descending: rows[%d].Seq=%d <= rows[%d].Seq=%d", i-1, rows[i-1].Seq, i, rows[i].Seq)
+		}
+	}
+	if rows[0].Reason == nil || *rows[0].Reason != "damaged box" {
+		t.Fatalf("trimmed reason = %v, want %q", rows[0].Reason, "damaged box")
+	}
+
+	// Latest movement's balance_after and avg_cost_after must match stock_balances.
+	qty, avg, ok := f.balanceWithAvgCost(t, tx, 0, nil)
+	if !ok || qty != 8_000 || avg != 205_000_000 {
+		t.Fatalf("stock_balances = (%d, %d, %v), want (8000, 205000000, true)", qty, avg, ok)
+	}
+	var topBal, topAvg int64
+	if err := database.WithTenant(ctx, tx, f.tenantID, func(inner pgx.Tx) error {
+		return inner.QueryRow(ctx, `
+SELECT (balance_after * 1000)::bigint, (avg_cost_after * 1000000)::bigint
+FROM inventory_movements
+WHERE tenant_id = $1 AND id = $2`, f.tenantID, rows[0].ID).Scan(&topBal, &topAvg)
+	}); err != nil {
+		t.Fatalf("read top movement: %v", err)
+	}
+	if topBal != qty || topAvg != avg {
+		t.Fatalf("latest movement (%d, %d) != stock_balances (%d, %d)", topBal, topAvg, qty, avg)
+	}
+}
+
+// TestConcurrentPurchasesOrderBySeqMatchesFinalBalance proves that ordering by
+// seq DESC puts the true final balance on top even when an earlier transaction
+// (earlier created_at) waits on the balance lock and applies second.
+func TestConcurrentPurchasesOrderBySeqMatchesFinalBalance(t *testing.T) {
+	pool := appPool(t, 4)
+	f := seed(t, pool, false, nil)
+	ctx := f.ctx(t)
+
+	// Seed initial balance so both transactions contend on the existing row.
+	p0 := uuid.New()
+	if _, err := f.applyWithSource(t, pool, inventory.Source{Type: inventory.SourcePurchase, ID: &p0},
+		f.purchase(0, nil, 10_000, 100_000_000)); err != nil {
+		t.Fatalf("seed purchase: %v", err)
+	}
+
+	// Start txA first so its transaction timestamp (created_at) is earlier.
+	txA, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin txA: %v", err)
+	}
+	defer func() { _ = txA.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := txA.Exec(ctx, "SELECT 1"); err != nil {
+		t.Fatalf("txA warmup: %v", err)
+	}
+	time.Sleep(25 * time.Millisecond)
+
+	// Start txB later, lock the balance, and apply its purchase first.
+	txB, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin txB: %v", err)
+	}
+	defer func() { _ = txB.Rollback(context.WithoutCancel(ctx)) }()
+	pB := uuid.New()
+	if _, err := f.applyWithSource(t, txB, inventory.Source{Type: inventory.SourcePurchase, ID: &pB},
+		f.purchase(0, nil, 10_000, 200_000_000)); err != nil {
+		t.Fatalf("txB purchase: %v", err)
+	}
+
+	// Now txA tries to apply while txB still holds the lock, so txA blocks.
+	doneA := make(chan error, 1)
+	go func() {
+		pA := uuid.New()
+		_, err := f.applyWithSource(t, txA, inventory.Source{Type: inventory.SourcePurchase, ID: &pA},
+			f.purchase(0, nil, 10_000, 300_000_000))
+		if err != nil {
+			doneA <- err
+			return
+		}
+		doneA <- txA.Commit(ctx)
+	}()
+
+	select {
+	case err := <-doneA:
+		t.Fatalf("txA did not wait for txB's lock: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	if err := txB.Commit(ctx); err != nil {
+		t.Fatalf("commit txB: %v", err)
+	}
+	if err := <-doneA; err != nil {
+		t.Fatalf("txA failed: %v", err)
+	}
+
+	// Top movement by seq DESC must match stock_balances (30 units, avg 200).
+	qty, avg, ok := f.balanceWithAvgCost(t, pool, 0, nil)
+	if !ok || qty != 30_000 || avg != 200_000_000 {
+		t.Fatalf("stock_balances = (%d, %d, %v), want (30000, 200000000, true)", qty, avg, ok)
+	}
+	var topRows []store.ListProductMovementsRow
+	if err := database.WithTenant(ctx, pool, f.tenantID, func(inner pgx.Tx) error {
+		var err error
+		topRows, err = store.New(inner).ListProductMovements(ctx, store.ListProductMovementsParams{
+			TenantID: f.tenantID, ProductID: f.products[0], RowLimit: 2, RowOffset: 0,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("ListProductMovements: %v", err)
+	}
+	if len(topRows) != 2 {
+		t.Fatalf("got %d rows, want 2", len(topRows))
+	}
+	if !topRows[0].CreatedAt.Before(topRows[1].CreatedAt) {
+		t.Fatalf("expected txA created_at (%s) to be strictly before txB (%s)", topRows[0].CreatedAt, topRows[1].CreatedAt)
+	}
+	var topBal, topAvg int64
+	if err := database.WithTenant(ctx, pool, f.tenantID, func(inner pgx.Tx) error {
+		return inner.QueryRow(ctx, `
+SELECT (balance_after * 1000)::bigint, (avg_cost_after * 1000000)::bigint
+FROM inventory_movements
+WHERE tenant_id = $1 AND id = $2`, f.tenantID, topRows[0].ID).Scan(&topBal, &topAvg)
+	}); err != nil {
+		t.Fatalf("read top movement: %v", err)
+	}
+	if topBal != qty || topAvg != avg {
+		t.Fatalf("top movement by seq (%d, %d) != stock_balances (%d, %d)", topBal, topAvg, qty, avg)
 	}
 }

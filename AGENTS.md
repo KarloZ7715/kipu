@@ -19,7 +19,7 @@
 - A tenant's document, legal name, and tax regime live only in `tenant_fiscal_profiles`, which is append-only. Resolve them with `fiscal.ProfileOn` for the operation's date, and create the first profile in the same transaction as the tenant. A correction is a new `revision` of the same `valid_from`, written while holding `LockTenant`; the highest revision is the one in force.
 - A migration that reads or changes rows must lift `FORCE ROW LEVEL SECURITY` on that table and restore it in the same transaction: `FORCE` also hides every row from `kipu_migrator`, without an error.
 - A closed `cash_register_sessions` row never changes, enforced by a trigger. Anything that adds cash to a session must lock its row (`FOR SHARE` or stronger) and check that it is open in the same transaction, as the `cash_movements` trigger does. Closing a session must lock its row (`LockCashSession`, `FOR UPDATE`) first and compute `expected_cash_cents` in a subsequent statement so concurrent movements are never missed. Never return `expected_cash_cents` to a `cashier`.
-- `inventory_movements` is append-only: its migration must `REVOKE UPDATE, DELETE ON inventory_movements FROM kipu_app`, since default privileges grant both.
+- `inventory_movements` is append-only: its migration must `REVOKE UPDATE, DELETE ON inventory_movements FROM kipu_app`, since default privileges grant both. Order kardex reads by `seq DESC` (not `created_at`, which is transaction start time), never expose `seq` in the API, and pass an explicit `inventory.Source` on every stock write.
 - Lock stock rows with `SELECT ... FOR UPDATE` ordered by `(product_id, batch_id)` ascending to avoid deadlocks between concurrent sales.
 
 ## Code

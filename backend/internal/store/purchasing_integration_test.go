@@ -241,10 +241,9 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 		}
 
 		// Movement from another product in the same tenant fails with 23503.
-		otherMov, err := q.CreateMovement(ctx, store.CreateMovementParams{
-			TenantID: owner.tenantID, LocationID: owner.locationID, ProductID: otherProd.ID,
-			MovementType: "purchase_in", QuantityDelta: numeric("1"), UnitCost: numeric("100"), CreatedBy: owner.userID,
-		})
+		otherMovParams := movementParams(owner, "purchase_in", "1")
+		otherMovParams.ProductID = otherProd.ID
+		otherMov, err := q.CreateMovement(ctx, otherMovParams)
 		if err != nil {
 			t.Fatalf("create other movement: %v", err)
 		}

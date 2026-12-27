@@ -7,19 +7,59 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countProductMovements = `-- name: CountProductMovements :one
+SELECT count(*)
+FROM inventory_movements AS m
+WHERE m.tenant_id = $1
+  AND m.product_id = $2
+  AND ($3::uuid IS NULL OR m.location_id = $3::uuid)
+  AND ($4::uuid IS NULL OR m.batch_id = $4::uuid)
+  AND ($5::text IS NULL OR m.movement_type = $5::text)
+  AND ($6::timestamptz IS NULL OR m.created_at >= $6::timestamptz)
+  AND ($7::timestamptz IS NULL OR m.created_at < $7::timestamptz)
+`
+
+type CountProductMovementsParams struct {
+	TenantID     uuid.UUID
+	ProductID    uuid.UUID
+	LocationID   *uuid.UUID
+	BatchID      *uuid.UUID
+	MovementType *string
+	CreatedFrom  *time.Time
+	CreatedTo    *time.Time
+}
+
+func (q *Queries) CountProductMovements(ctx context.Context, arg CountProductMovementsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProductMovements,
+		arg.TenantID,
+		arg.ProductID,
+		arg.LocationID,
+		arg.BatchID,
+		arg.MovementType,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createMovement = `-- name: CreateMovement :one
 
 
 INSERT INTO inventory_movements (
-    tenant_id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by
+    tenant_id, location_id, product_id, batch_id, movement_type,
+    quantity_delta, unit_cost, created_by,
+    source_type, source_id, reason, balance_after, avg_cost_after
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+RETURNING tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at, seq, source_type, source_id, reason, balance_after, avg_cost_after
 `
 
 type CreateMovementParams struct {
@@ -31,6 +71,11 @@ type CreateMovementParams struct {
 	QuantityDelta pgtype.Numeric
 	UnitCost      pgtype.Numeric
 	CreatedBy     uuid.UUID
+	SourceType    *string
+	SourceID      *uuid.UUID
+	Reason        *string
+	BalanceAfter  pgtype.Numeric
+	AvgCostAfter  pgtype.Numeric
 }
 
 // All inventory queries must run inside WithTenant. inventory_movements is
@@ -46,6 +91,11 @@ func (q *Queries) CreateMovement(ctx context.Context, arg CreateMovementParams) 
 		arg.QuantityDelta,
 		arg.UnitCost,
 		arg.CreatedBy,
+		arg.SourceType,
+		arg.SourceID,
+		arg.Reason,
+		arg.BalanceAfter,
+		arg.AvgCostAfter,
 	)
 	var i InventoryMovement
 	err := row.Scan(
@@ -59,6 +109,12 @@ func (q *Queries) CreateMovement(ctx context.Context, arg CreateMovementParams) 
 		&i.UnitCost,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Seq,
+		&i.SourceType,
+		&i.SourceID,
+		&i.Reason,
+		&i.BalanceAfter,
+		&i.AvgCostAfter,
 	)
 	return i, err
 }
@@ -131,38 +187,121 @@ func (q *Queries) ListNegativeStockRules(ctx context.Context, arg ListNegativeSt
 }
 
 const listProductMovements = `-- name: ListProductMovements :many
-SELECT tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at FROM inventory_movements
-WHERE tenant_id = $1 AND product_id = $2
-ORDER BY created_at DESC, id DESC
-LIMIT $3
+SELECT m.id,
+       m.seq,
+       m.location_id,
+       l.name AS location_name,
+       m.product_id,
+       m.batch_id,
+       m.movement_type,
+       m.quantity_delta,
+       m.unit_cost,
+       m.balance_after,
+       m.avg_cost_after,
+       m.source_type,
+       m.source_id,
+       m.reason,
+       m.created_by,
+       u.full_name AS created_by_name,
+       m.created_at,
+       p.supplier_invoice_number AS purchase_invoice_number,
+       s.name AS purchase_supplier_name
+FROM inventory_movements AS m
+JOIN locations AS l
+    ON l.tenant_id = m.tenant_id AND l.id = m.location_id
+JOIN users AS u
+    ON u.tenant_id = m.tenant_id AND u.id = m.created_by
+LEFT JOIN purchases AS p
+    ON m.source_type = 'purchase' AND p.tenant_id = m.tenant_id AND p.id = m.source_id
+LEFT JOIN suppliers AS s
+    ON s.tenant_id = p.tenant_id AND s.id = p.supplier_id
+WHERE m.tenant_id = $1
+  AND m.product_id = $2
+  AND ($3::uuid IS NULL OR m.location_id = $3::uuid)
+  AND ($4::uuid IS NULL OR m.batch_id = $4::uuid)
+  AND ($5::text IS NULL OR m.movement_type = $5::text)
+  AND ($6::timestamptz IS NULL OR m.created_at >= $6::timestamptz)
+  AND ($7::timestamptz IS NULL OR m.created_at < $7::timestamptz)
+ORDER BY m.seq DESC
+LIMIT $9
+OFFSET $8
 `
 
 type ListProductMovementsParams struct {
-	TenantID  uuid.UUID
-	ProductID uuid.UUID
-	RowLimit  int32
+	TenantID     uuid.UUID
+	ProductID    uuid.UUID
+	LocationID   *uuid.UUID
+	BatchID      *uuid.UUID
+	MovementType *string
+	CreatedFrom  *time.Time
+	CreatedTo    *time.Time
+	RowOffset    int32
+	RowLimit     int32
 }
 
-func (q *Queries) ListProductMovements(ctx context.Context, arg ListProductMovementsParams) ([]InventoryMovement, error) {
-	rows, err := q.db.Query(ctx, listProductMovements, arg.TenantID, arg.ProductID, arg.RowLimit)
+type ListProductMovementsRow struct {
+	ID                    uuid.UUID
+	Seq                   int64
+	LocationID            uuid.UUID
+	LocationName          string
+	ProductID             uuid.UUID
+	BatchID               *uuid.UUID
+	MovementType          string
+	QuantityDelta         pgtype.Numeric
+	UnitCost              pgtype.Numeric
+	BalanceAfter          pgtype.Numeric
+	AvgCostAfter          pgtype.Numeric
+	SourceType            *string
+	SourceID              *uuid.UUID
+	Reason                *string
+	CreatedBy             uuid.UUID
+	CreatedByName         string
+	CreatedAt             time.Time
+	PurchaseInvoiceNumber *string
+	PurchaseSupplierName  *string
+}
+
+// ListProductMovements returns movements for one product ordered by seq DESC so
+// the newest row per balance key always reflects the current stock_balances row.
+func (q *Queries) ListProductMovements(ctx context.Context, arg ListProductMovementsParams) ([]ListProductMovementsRow, error) {
+	rows, err := q.db.Query(ctx, listProductMovements,
+		arg.TenantID,
+		arg.ProductID,
+		arg.LocationID,
+		arg.BatchID,
+		arg.MovementType,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []InventoryMovement{}
+	items := []ListProductMovementsRow{}
 	for rows.Next() {
-		var i InventoryMovement
+		var i ListProductMovementsRow
 		if err := rows.Scan(
-			&i.TenantID,
 			&i.ID,
+			&i.Seq,
 			&i.LocationID,
+			&i.LocationName,
 			&i.ProductID,
 			&i.BatchID,
 			&i.MovementType,
 			&i.QuantityDelta,
 			&i.UnitCost,
+			&i.BalanceAfter,
+			&i.AvgCostAfter,
+			&i.SourceType,
+			&i.SourceID,
+			&i.Reason,
 			&i.CreatedBy,
+			&i.CreatedByName,
 			&i.CreatedAt,
+			&i.PurchaseInvoiceNumber,
+			&i.PurchaseSupplierName,
 		); err != nil {
 			return nil, err
 		}
@@ -204,6 +343,64 @@ func (q *Queries) ListProductStockBalances(ctx context.Context, arg ListProductS
 			&i.AvgCost,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductStockBalancesWithLocation = `-- name: ListProductStockBalancesWithLocation :many
+SELECT sb.id,
+       sb.location_id,
+       l.name AS location_name,
+       sb.product_id,
+       sb.batch_id,
+       sb.quantity,
+       sb.avg_cost
+FROM stock_balances AS sb
+JOIN locations AS l
+    ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
+WHERE sb.tenant_id = $1 AND sb.product_id = $2
+ORDER BY l.name, sb.location_id, sb.batch_id NULLS FIRST
+`
+
+type ListProductStockBalancesWithLocationParams struct {
+	TenantID  uuid.UUID
+	ProductID uuid.UUID
+}
+
+type ListProductStockBalancesWithLocationRow struct {
+	ID           uuid.UUID
+	LocationID   uuid.UUID
+	LocationName string
+	ProductID    uuid.UUID
+	BatchID      *uuid.UUID
+	Quantity     pgtype.Numeric
+	AvgCost      pgtype.Numeric
+}
+
+func (q *Queries) ListProductStockBalancesWithLocation(ctx context.Context, arg ListProductStockBalancesWithLocationParams) ([]ListProductStockBalancesWithLocationRow, error) {
+	rows, err := q.db.Query(ctx, listProductStockBalancesWithLocation, arg.TenantID, arg.ProductID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProductStockBalancesWithLocationRow{}
+	for rows.Next() {
+		var i ListProductStockBalancesWithLocationRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LocationID,
+			&i.LocationName,
+			&i.ProductID,
+			&i.BatchID,
+			&i.Quantity,
+			&i.AvgCost,
 		); err != nil {
 			return nil, err
 		}

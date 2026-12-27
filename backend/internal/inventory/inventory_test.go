@@ -3,6 +3,7 @@ package inventory
 import (
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -11,12 +12,17 @@ import (
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
 )
 
+func validSource() Source {
+	id := uuid.New()
+	return Source{Type: SourceSale, ID: &id}
+}
+
 func TestApplyMovementsRequiresPrincipal(t *testing.T) {
-	if _, err := ApplyMovements(t.Context(), nil, []Movement{validMovement()}); !errors.Is(err, ErrNoPrincipal) {
+	if _, err := ApplyMovements(t.Context(), nil, validSource(), []Movement{validMovement()}); !errors.Is(err, ErrNoPrincipal) {
 		t.Fatalf("missing principal: err = %v, want ErrNoPrincipal", err)
 	}
 	zeroCtx := auth.WithPrincipal(t.Context(), auth.Principal{})
-	if _, err := ApplyMovements(zeroCtx, nil, []Movement{validMovement()}); !errors.Is(err, ErrNoPrincipal) {
+	if _, err := ApplyMovements(zeroCtx, nil, validSource(), []Movement{validMovement()}); !errors.Is(err, ErrNoPrincipal) {
 		t.Fatalf("zero principal: err = %v, want ErrNoPrincipal", err)
 	}
 }
@@ -35,24 +41,29 @@ func TestApplyMovementsRejectsInvalidMovementsBeforeTouchingTheDatabase(t *testi
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{TenantID: uuid.New(), UserID: uuid.New()})
 
 	tests := map[string]func(m *Movement){
-		"unknown type":             func(m *Movement) { m.Type = "transfer" },
-		"missing location":         func(m *Movement) { m.LocationID = uuid.Nil },
-		"missing product":          func(m *Movement) { m.ProductID = uuid.Nil },
-		"zero batch pointer":       func(m *Movement) { z := uuid.Nil; m.BatchID = &z },
-		"outbound with positive":   func(m *Movement) { m.QtyMilli = 1500 },
-		"outbound with zero":       func(m *Movement) { m.QtyMilli = 0 },
-		"inbound with negative":    func(m *Movement) { m.Type = MovementPurchaseIn },
-		"quantity out of range":    func(m *Movement) { m.QtyMilli = -maxQtyMilli - 1 },
-		"negative unit cost":       func(m *Movement) { m.UnitCostMicros = -1 },
-		"unit cost out of range":   func(m *Movement) { m.UnitCostMicros = maxCostMicros + 1 },
-		"inbound quantity too big": func(m *Movement) { m.Type = MovementPurchaseIn; m.QtyMilli = maxQtyMilli + 1 },
+		"unknown type":              func(m *Movement) { m.Type = "transfer" },
+		"missing location":          func(m *Movement) { m.LocationID = uuid.Nil },
+		"missing product":           func(m *Movement) { m.ProductID = uuid.Nil },
+		"zero batch pointer":        func(m *Movement) { z := uuid.Nil; m.BatchID = &z },
+		"outbound with positive":    func(m *Movement) { m.QtyMilli = 1500 },
+		"outbound with zero":        func(m *Movement) { m.QtyMilli = 0 },
+		"inbound with negative":     func(m *Movement) { m.Type = MovementPurchaseIn },
+		"quantity out of range":     func(m *Movement) { m.QtyMilli = -maxQtyMilli - 1 },
+		"negative unit cost":        func(m *Movement) { m.UnitCostMicros = -1 },
+		"unit cost out of range":    func(m *Movement) { m.UnitCostMicros = maxCostMicros + 1 },
+		"inbound quantity too big":  func(m *Movement) { m.Type = MovementPurchaseIn; m.QtyMilli = maxQtyMilli + 1 },
+		"adjustment without reason": func(m *Movement) { m.Type = MovementAdjustmentIn; m.QtyMilli = 1000; m.Reason = nil },
+		"writeoff without reason":   func(m *Movement) { m.Type = MovementWriteoff; m.QtyMilli = -1000; m.Reason = nil },
+		"blank reason":              func(m *Movement) { r := "   "; m.Reason = &r },
+		"reason too long":           func(m *Movement) { r := strings.Repeat("a", MaxReasonLength+1); m.Reason = &r },
+		"reason with control char":  func(m *Movement) { r := "bad\x00reason"; m.Reason = &r },
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
 			bad := validMovement()
 			mutate(&bad)
 			// A nil tx proves validation fails before any query runs.
-			_, err := ApplyMovements(ctx, nil, []Movement{validMovement(), bad})
+			_, err := ApplyMovements(ctx, nil, validSource(), []Movement{validMovement(), bad})
 			if !errors.Is(err, ErrInvalidMovement) {
 				t.Fatalf("err = %v, want ErrInvalidMovement", err)
 			}
@@ -60,7 +71,34 @@ func TestApplyMovementsRejectsInvalidMovementsBeforeTouchingTheDatabase(t *testi
 	}
 }
 
+func TestSourceValidation(t *testing.T) {
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{TenantID: uuid.New(), UserID: uuid.New()})
+	id := uuid.New()
+	zero := uuid.Nil
+
+	invalidSources := map[string]Source{
+		"empty type":          {},
+		"unknown type":        {Type: "transfer"},
+		"purchase without id": {Type: SourcePurchase},
+		"sale without id":     {Type: SourceSale},
+		"import with id":      {Type: SourceCatalogImport, ID: &id},
+		"adjustment zero id":  {Type: SourceAdjustment, ID: &zero},
+		"purchase zero id":    {Type: SourcePurchase, ID: &zero},
+	}
+	for name, src := range invalidSources {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ApplyMovements(ctx, nil, src, []Movement{validMovement()}); !errors.Is(err, ErrInvalidMovement) {
+				t.Fatalf("ApplyMovements(%+v) = %v, want ErrInvalidMovement", src, err)
+			}
+			if err := ApplyInitialStock(ctx, nil, src, nil); !errors.Is(err, ErrInvalidMovement) {
+				t.Fatalf("ApplyInitialStock(%+v) = %v, want ErrInvalidMovement", src, err)
+			}
+		})
+	}
+}
+
 func TestEveryMovementTypeHasADirection(t *testing.T) {
+	reason := "physical count"
 	for _, typ := range []MovementType{
 		MovementInitialStock, MovementPurchaseIn, MovementReturnIn, MovementAdjustmentIn,
 		MovementSaleOut, MovementAdjustmentOut, MovementWriteoff,
@@ -71,12 +109,15 @@ func TestEveryMovementTypeHasADirection(t *testing.T) {
 		}
 		m := validMovement()
 		m.Type = typ
+		if requiresReason(typ) {
+			m.Reason = &reason
+		}
 		if in {
 			m.QtyMilli = 1
 		} else {
 			m.QtyMilli = -1
 		}
-		if err := m.validate(); err != nil {
+		if _, err := m.validate(); err != nil {
 			t.Fatalf("%s: %v", typ, err)
 		}
 	}

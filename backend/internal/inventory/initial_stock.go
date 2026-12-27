@@ -70,15 +70,19 @@ type initialBalanceAcc struct {
 // caller commits or rolls it back together with the newly created products.
 // Because stock_balances are inserted without ON CONFLICT, calling this for a
 // (location, product, batch) that already has a balance fails loudly.
-func ApplyInitialStock(ctx context.Context, tx pgx.Tx, items []InitialStockItem) error {
+func ApplyInitialStock(ctx context.Context, tx pgx.Tx, source Source, items []InitialStockItem) error {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil {
 		return ErrNoPrincipal
+	}
+	if err := source.validate(); err != nil {
+		return err
 	}
 	if len(items) == 0 {
 		return nil
 	}
 
+	sourceType := string(source.Type)
 	movParams := make([]store.BatchCreateMovementsParams, 0, len(items))
 	accOrder := make([]initialBalanceKey, 0, len(items))
 	accByKey := make(map[initialBalanceKey]*initialBalanceAcc, len(items))
@@ -118,6 +122,11 @@ func ApplyInitialStock(ctx context.Context, tx pgx.Tx, items []InitialStockItem)
 			term := new(big.Int).Mul(big.NewInt(item.QtyMilli), big.NewInt(item.UnitCostMicros))
 			acc.totalValueNano.Add(acc.totalValueNano, term)
 
+			runningAvg, err := roundHalfUpDiv(acc.totalValueNano, big.NewInt(acc.totalQtyMilli))
+			if err != nil {
+				return fmt.Errorf("inventory: average cost for product %s: %w", acc.productID, err)
+			}
+
 			movParams = append(movParams, store.BatchCreateMovementsParams{
 				TenantID:      principal.TenantID,
 				LocationID:    item.LocationID,
@@ -127,6 +136,11 @@ func ApplyInitialStock(ctx context.Context, tx pgx.Tx, items []InitialStockItem)
 				QuantityDelta: toNumeric(item.QtyMilli, qtyExp),
 				UnitCost:      toNumeric(item.UnitCostMicros, costExp),
 				CreatedBy:     principal.UserID,
+				SourceType:    &sourceType,
+				SourceID:      source.ID,
+				Reason:        nil,
+				BalanceAfter:  toNumeric(acc.totalQtyMilli, qtyExp),
+				AvgCostAfter:  toNumeric(runningAvg, costExp),
 			})
 		} else {
 			acc.zeroQtyCost = item.UnitCostMicros

@@ -365,7 +365,10 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 		}
 
 		// 5. Apply purchase_in movements (updates kardex, quantity, and avg_cost).
-		createdMovs, err := inventory.ApplyMovements(ctx, tx, movements)
+		createdMovs, err := inventory.ApplyMovements(ctx, tx, inventory.Source{
+			Type: inventory.SourcePurchase,
+			ID:   &purchaseID,
+		}, movements)
 		if err != nil {
 			var pgErr *pgconn.PgError
 			switch {

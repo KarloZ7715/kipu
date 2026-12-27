@@ -75,6 +75,12 @@ type InventoryMovement struct {
 	UnitCost      pgtype.Numeric
 	CreatedBy     uuid.UUID
 	CreatedAt     time.Time
+	Seq           int64
+	SourceType    *string
+	SourceID      *uuid.UUID
+	Reason        *string
+	BalanceAfter  pgtype.Numeric
+	AvgCostAfter  pgtype.Numeric
 }
 
 type Location struct {
