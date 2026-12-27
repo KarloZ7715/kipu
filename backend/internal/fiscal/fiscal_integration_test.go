@@ -119,15 +119,11 @@ func TestProfileOn(t *testing.T) {
 	})
 }
 
-// A change that starts while another one is still uncommitted must wait for it
-// and then see its person type. This test commits, so it leaves one test
-// tenant in the database.
-func TestSimultaneousChangesConfirmOnePersonType(t *testing.T) {
-	ctx := t.Context()
-	pool := appPool(t)
-	tenant := createTenant(ctx, t, pool, "2026-01-01")
+// ownerOf adds an owner to tenant and returns a context authenticated as them.
+func ownerOf(ctx context.Context, t *testing.T, db database.Beginner, tenant uuid.UUID) context.Context {
+	t.Helper()
 	var userID uuid.UUID
-	if err := database.WithTenant(ctx, pool, tenant, func(tx pgx.Tx) error {
+	if err := database.WithTenant(ctx, db, tenant, func(tx pgx.Tx) error {
 		u, err := store.New(tx).CreateUser(ctx, store.CreateUserParams{ //nolint:gosec // G101: fixture value, not a credential.
 			TenantID: tenant, FullName: "Owner", Role: auth.RoleOwner, PasswordHash: "not-a-real-hash",
 		})
@@ -136,40 +132,172 @@ func TestSimultaneousChangesConfirmOnePersonType(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	ctx = auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, UserID: userID, Role: auth.RoleOwner})
+	return auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, UserID: userID, Role: auth.RoleOwner})
+}
 
-	change := func(validFrom, personType string) fiscal.Change {
-		return fiscal.Change{
-			ValidFrom: validFrom, PersonType: personType, LegalName: "Simultaneous",
-			TaxRegime: "no_responsable", InvoicingObligation: "unknown", IssuanceMode: "internal",
-		}
+func situation(personType, name string) fiscal.Situation {
+	return fiscal.Situation{
+		PersonType: personType, LegalName: name, TaxRegime: "responsable_iva",
+		RUTResponsibilities: []string{"48"}, InvoicingObligation: "obligated", IssuanceMode: "internal",
 	}
+}
 
-	first, err := pool.Begin(ctx)
+func nit(personType, number string) fiscal.Identity {
+	dv, _ := fiscal.CheckDigit(number)
+	return fiscal.Identity{PersonType: personType, DocumentType: "nit", DocumentNumber: number, VerificationDigit: &dv}
+}
+
+// A business created today confirms its data the same day, and purchases dated
+// before it joined use the confirmed regime.
+func TestConfirmingOnTheFirstDayRevisesTheFirstProfile(t *testing.T) {
+	pool := appPool(t)
+	tx, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	defer func() { _ = first.Rollback(context.WithoutCancel(ctx)) }()
-	if _, err := fiscal.RegisterChange(ctx, first, change("2026-02-01", "natural")); err != nil {
-		t.Fatalf("first change: %v", err)
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	today := fiscal.DateOf(time.Now())
+	tenant := createTenant(t.Context(), t, tx, today.Time.Format(time.DateOnly))
+	ctx := ownerOf(t.Context(), t, tx, tenant)
+
+	before, err := fiscal.ListProfiles(ctx, tx, tenant)
+	if err != nil {
+		t.Fatalf("ListProfiles() error = %v", err)
+	}
+	after, err := fiscal.CorrectProfile(ctx, tx, before.Profiles[0].ID, situation("legal", "Confirmed SAS"))
+	if err != nil {
+		t.Fatalf("CorrectProfile() error = %v", err)
+	}
+	if len(after.Profiles) != 1 || len(after.Superseded) != 1 || after.Superseded[0].ID != before.Profiles[0].ID {
+		t.Fatalf("history = %+v, want one profile and the original superseded", after)
+	}
+	got := after.Profiles[0]
+	if got.Revision != 2 || !got.ValidFrom.Time.Equal(today.Time) || *after.CurrentID != got.ID {
+		t.Errorf("profile = %+v, want revision 2 from today and current", got)
 	}
 
-	second := make(chan error, 1)
-	go func() {
-		_, err := fiscal.RegisterChange(ctx, pool, change("2026-03-01", "legal"))
-		second <- err
-	}()
-	select {
-	case err := <-second:
-		t.Fatalf("second change finished before the first one committed: %v", err)
-	case <-time.After(500 * time.Millisecond):
+	for _, day := range []pgtype.Date{today, date(t, "2020-01-01")} {
+		if err := database.WithTenant(ctx, tx, tenant, func(tx pgx.Tx) error {
+			p, err := fiscal.ProfileOn(ctx, tx, tenant, day)
+			if err == nil && (p.ID != got.ID || p.TaxRegime != "responsable_iva") {
+				t.Errorf("ProfileOn(%v) = %+v, want the confirmed revision", day.Time, p)
+			}
+			return err
+		}); err != nil {
+			t.Fatalf("ProfileOn() error = %v", err)
+		}
 	}
-	if err := first.Commit(ctx); err != nil {
-		t.Fatalf("commit: %v", err)
+}
+
+func TestIdentityIsLockedAfterChoosingDIAN(t *testing.T) {
+	pool := appPool(t)
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	tenant := createTenant(t.Context(), t, tx, "2026-01-01")
+	ctx := ownerOf(t.Context(), t, tx, tenant)
+	// The API cannot choose dian yet. It stays locked even if a later revision
+	// goes back to internal.
+	for revision, mode := range map[int]string{2: "dian", 3: "internal"} {
+		if err := database.WithTenant(ctx, tx, tenant, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO tenant_fiscal_profiles
+				(tenant_id, valid_from, revision, document_type, document_number, legal_name, tax_regime, invoicing_obligation, issuance_mode)
+				VALUES ($1, '2026-01-01', $2, 'nit', '900123456', 'X', 'responsable_iva', 'obligated', $3)`, tenant, revision, mode)
+			return err
+		}); err != nil {
+			t.Fatalf("insert %s revision: %v", mode, err)
+		}
 	}
 
-	var ve *fiscal.ValidationError
-	if err := <-second; !errors.As(err, &ve) || ve.Field != "person_type" {
-		t.Fatalf("second change error = %v, want a person_type validation error", err)
+	if _, err := fiscal.CorrectIdentity(ctx, tx, nit("legal", "890903938"), "Typo"); !errors.Is(err, fiscal.ErrIdentityLocked) {
+		t.Errorf("error = %v, want ErrIdentityLocked", err)
 	}
+}
+
+// Writes that start while another one is uncommitted wait for it and then see
+// its result. This test commits, so it leaves one test tenant in the database.
+func TestSimultaneousWrites(t *testing.T) {
+	pool := appPool(t)
+	tenant := createTenant(t.Context(), t, pool, "2026-01-01")
+	ctx := ownerOf(t.Context(), t, pool, tenant)
+
+	simultaneously := func(t *testing.T, first, second func(db database.Beginner) error) error {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		if err := first(tx); err != nil {
+			t.Fatalf("first write: %v", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- second(pool) }()
+		select {
+		case err := <-done:
+			t.Fatalf("second write finished before the first one committed: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+		return <-done
+	}
+	history := func(t *testing.T) fiscal.History {
+		t.Helper()
+		h, err := fiscal.ListProfiles(ctx, pool, tenant)
+		if err != nil {
+			t.Fatalf("ListProfiles() error = %v", err)
+		}
+		return h
+	}
+	change := func(validFrom, personType string) func(database.Beginner) error {
+		return func(db database.Beginner) error {
+			_, err := fiscal.RegisterChange(ctx, db, validFrom, situation(personType, "Change"))
+			return err
+		}
+	}
+	identity := func(number string) func(database.Beginner) error {
+		return func(db database.Beginner) error {
+			_, err := fiscal.CorrectIdentity(ctx, db, nit("natural", number), "Typo")
+			return err
+		}
+	}
+
+	t.Run("changes confirm one person type", func(t *testing.T) {
+		err := simultaneously(t, change("2026-02-01", "natural"), change("2026-03-01", "legal"))
+		var ve *fiscal.ValidationError
+		if !errors.As(err, &ve) || ve.Field != "person_type" {
+			t.Fatalf("second change error = %v, want a person_type validation error", err)
+		}
+	})
+
+	t.Run("identity corrections take consecutive revisions", func(t *testing.T) {
+		if err := simultaneously(t, identity("890903938"), identity("800197268")); err != nil {
+			t.Fatalf("second correction error = %v", err)
+		}
+		for _, p := range history(t).Profiles {
+			if p.Revision != 3 || p.DocumentNumber != "800197268" {
+				t.Errorf("profile = %+v, want revision 3 with the last document", p)
+			}
+		}
+	})
+
+	t.Run("a correction of old data is rejected", func(t *testing.T) {
+		id := history(t).Profiles[0].ID
+		correct := func(name string) func(database.Beginner) error {
+			return func(db database.Beginner) error {
+				_, err := fiscal.CorrectProfile(ctx, db, id, situation("natural", name))
+				return err
+			}
+		}
+		if err := simultaneously(t, correct("First"), correct("Second")); !errors.Is(err, fiscal.ErrProfileSuperseded) {
+			t.Fatalf("second correction error = %v, want ErrProfileSuperseded", err)
+		}
+		if got := history(t).Profiles[0].LegalName; got != "First" {
+			t.Errorf("legal name = %s, want the first correction", got)
+		}
+	})
 }

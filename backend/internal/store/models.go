@@ -256,6 +256,8 @@ type TenantFiscalProfile struct {
 	IssuanceMode        string
 	CreatedBy           *uuid.UUID
 	CreatedAt           time.Time
+	Revision            int32
+	CorrectionReason    *string
 }
 
 type User struct {

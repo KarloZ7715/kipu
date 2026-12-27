@@ -15,8 +15,9 @@ import (
 )
 
 type fiscalHistory struct {
-	CurrentID *uuid.UUID          `json:"current_id"`
-	Items     []FiscalProfileBody `json:"items"`
+	CurrentID  *uuid.UUID          `json:"current_id"`
+	Items      []FiscalProfileBody `json:"items"`
+	Superseded []FiscalProfileBody `json:"superseded"`
 }
 
 // fiscalDay returns the Colombian date offset days from today.
@@ -46,12 +47,41 @@ func fiscalChange(validFrom string, overrides map[string]any) map[string]any {
 	return body
 }
 
+// fiscalCorrection returns fiscalChange's data without a start date, unless
+// an override adds one.
+func fiscalCorrection(overrides map[string]any) map[string]any {
+	body := fiscalChange("", overrides)
+	if _, ok := overrides["valid_from"]; !ok {
+		delete(body, "valid_from")
+	}
+	return body
+}
+
+func fiscalIdentity(overrides map[string]any) map[string]any {
+	body := map[string]any{
+		"person_type": "legal", "document_type": "nit", "document_number": "800197268", "verification_digit": 4,
+		"reason": "Mistyped at signup",
+	}
+	maps.Copy(body, overrides)
+	for k, v := range overrides {
+		if v == nil {
+			delete(body, k)
+		}
+	}
+	return body
+}
+
 func (e *catalogTestEnv) fiscal(t *testing.T, method string, payload any, cookie *http.Cookie, want int) (fiscalHistory, string) {
 	t.Helper()
+	return e.fiscalAt(t, method, "", payload, cookie, want)
+}
+
+func (e *catalogTestEnv) fiscalAt(t *testing.T, method, subpath string, payload any, cookie *http.Cookie, want int) (fiscalHistory, string) {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	e.handler.ServeHTTP(rec, jsonRequest(t, method, "/fiscal-profiles", payload, cookie))
+	e.handler.ServeHTTP(rec, jsonRequest(t, method, "/fiscal-profiles"+subpath, payload, cookie))
 	if rec.Code != want {
-		t.Fatalf("%s /fiscal-profiles = %d, want %d; body=%s", method, rec.Code, want, rec.Body.String())
+		t.Fatalf("%s /fiscal-profiles%s = %d, want %d; body=%s", method, subpath, rec.Code, want, rec.Body.String())
 	}
 	var h fiscalHistory
 	if want < 300 {
@@ -67,9 +97,13 @@ func TestFiscalProfilesAreOwnerOnly(t *testing.T) {
 
 	env.fiscal(t, http.MethodGet, nil, nil, http.StatusUnauthorized)
 	env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(0), nil), nil, http.StatusUnauthorized)
+	env.fiscalAt(t, http.MethodPost, "/"+uuid.NewString()+"/corrections", fiscalCorrection(nil), nil, http.StatusUnauthorized)
+	env.fiscalAt(t, http.MethodPost, "/identity-corrections", fiscalIdentity(nil), nil, http.StatusUnauthorized)
 	for _, role := range []string{auth.RoleAdmin, auth.RoleCashier, auth.RoleWarehouse} {
 		env.fiscal(t, http.MethodGet, nil, cookies[role], http.StatusForbidden)
 		env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(0), nil), cookies[role], http.StatusForbidden)
+		env.fiscalAt(t, http.MethodPost, "/"+uuid.NewString()+"/corrections", fiscalCorrection(nil), cookies[role], http.StatusForbidden)
+		env.fiscalAt(t, http.MethodPost, "/identity-corrections", fiscalIdentity(nil), cookies[role], http.StatusForbidden)
 	}
 	h, _ := env.fiscal(t, http.MethodGet, nil, cookies[auth.RoleOwner], http.StatusOK)
 	if len(h.Items) != 1 {
@@ -158,5 +192,124 @@ func TestRegisterFiscalChangeRejections(t *testing.T) {
 	h, _ := env.fiscal(t, http.MethodGet, nil, owner, http.StatusOK)
 	if len(h.Items) != 2 {
 		t.Errorf("profiles after rejections = %d, want 2", len(h.Items))
+	}
+}
+
+func TestCorrectFiscalProfile(t *testing.T) {
+	env, cookies, cookieB := setupCatalogTest(t)
+	owner := cookies[auth.RoleOwner]
+	initial, _ := env.fiscal(t, http.MethodGet, nil, owner, http.StatusOK)
+	first := initial.Items[0]
+	if first.Revision != 1 || len(initial.Superseded) != 0 {
+		t.Fatalf("initial history = %+v, want one original profile", initial)
+	}
+	correct := func(id uuid.UUID, overrides map[string]any, cookie *http.Cookie, want int) fiscalHistory {
+		h, _ := env.fiscalAt(t, http.MethodPost, "/"+id.String()+"/corrections", fiscalCorrection(overrides), cookie, want)
+		return h
+	}
+
+	// The first confirmation keeps the start date and the document.
+	confirmed := correct(first.ID, nil, owner, http.StatusCreated)
+	got := confirmed.Items[0]
+	if len(confirmed.Items) != 1 || got.Revision != 2 || got.ValidFrom != first.ValidFrom || got.PersonType == nil ||
+		*got.PersonType != "legal" || got.TaxRegime != "responsable_iva" || got.DocumentNumber != first.DocumentNumber ||
+		got.VerificationDigit == nil || *got.VerificationDigit != 8 || got.CreatedByName == nil || got.CorrectionReason != nil ||
+		*confirmed.CurrentID != got.ID {
+		t.Fatalf("confirmed history = %+v, want revision 2 of the first profile in force", confirmed)
+	}
+	if len(confirmed.Superseded) != 1 || confirmed.Superseded[0].ID != first.ID || confirmed.Superseded[0].TaxRegime != "no_responsable" {
+		t.Errorf("superseded = %+v, want the original unchanged", confirmed.Superseded)
+	}
+
+	// A scheduled profile can be corrected without touching the current one.
+	scheduled, _ := env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(30), nil), owner, http.StatusCreated)
+	fixed := correct(scheduled.Items[0].ID, map[string]any{"legal_name": "Fixed SAS", "rut_responsibilities": []string{}}, owner, http.StatusCreated)
+	if len(fixed.Items) != 2 || fixed.Items[0].Revision != 2 || fixed.Items[0].LegalName != "Fixed SAS" ||
+		fixed.Items[0].ValidFrom != fiscalDay(30) || fixed.Items[1].ID != got.ID || *fixed.CurrentID != got.ID {
+		t.Fatalf("history = %+v, want only the scheduled profile revised", fixed)
+	}
+
+	// Repeating the same correction changes nothing; old revisions are stale.
+	repeated := correct(fixed.Items[0].ID, map[string]any{"legal_name": "Fixed SAS", "rut_responsibilities": []string{}}, owner, http.StatusCreated)
+	if repeated.Items[0].ID != fixed.Items[0].ID || len(repeated.Superseded) != len(fixed.Superseded) {
+		t.Errorf("history = %+v, want it unchanged", repeated)
+	}
+	correct(first.ID, nil, owner, http.StatusConflict)
+	correct(uuid.New(), nil, owner, http.StatusNotFound)
+	correct(got.ID, nil, cookieB, http.StatusNotFound)
+	correct(got.ID, map[string]any{"person_type": "natural"}, owner, http.StatusUnprocessableEntity)
+	correct(got.ID, map[string]any{"valid_from": fiscalDay(1)}, owner, http.StatusUnprocessableEntity)
+
+	// The date is still taken for a new change.
+	env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(30), nil), owner, http.StatusConflict)
+}
+
+func TestConfirmingPersonTypeAppliesToTheWholeHistory(t *testing.T) {
+	env, cookies, _ := setupCatalogTest(t)
+	owner := cookies[auth.RoleOwner]
+	h, _ := env.fiscal(t, http.MethodPost, fiscalChange("2026-06-01", nil), owner, http.StatusCreated)
+	if h.Items[1].PersonType != nil {
+		t.Fatalf("first profile = %+v, want it unconfirmed", h.Items[1])
+	}
+
+	h, _ = env.fiscalAt(t, http.MethodPost, "/"+h.Items[0].ID.String()+"/corrections",
+		fiscalCorrection(map[string]any{"legal_name": "Other SAS"}), owner, http.StatusCreated)
+	first := h.Items[1]
+	if first.PersonType == nil || *first.PersonType != "legal" || first.Revision != 2 ||
+		first.LegalName != "Tenant A SAS" || first.TaxRegime != "no_responsable" {
+		t.Errorf("first profile = %+v, want only its person type filled in", first)
+	}
+}
+
+func TestCorrectFiscalIdentity(t *testing.T) {
+	env, cookies, cookieB := setupCatalogTest(t)
+	owner := cookies[auth.RoleOwner]
+	env.fiscal(t, http.MethodPost, fiscalChange("2026-06-01", map[string]any{"person_type": "natural"}), owner, http.StatusCreated)
+	before, _ := env.fiscal(t, http.MethodPost, fiscalChange(fiscalDay(30), map[string]any{"person_type": "natural"}), owner, http.StatusCreated)
+
+	correct := func(overrides map[string]any, want int, location string) fiscalHistory {
+		t.Helper()
+		h, body := env.fiscalAt(t, http.MethodPost, "/identity-corrections", fiscalIdentity(overrides), owner, want)
+		if !strings.Contains(body, location) {
+			t.Errorf("body = %s, want an error at %s", body, location)
+		}
+		return h
+	}
+	correct(map[string]any{"verification_digit": 5}, http.StatusUnprocessableEntity, "body.verification_digit")
+	correct(map[string]any{"verification_digit": nil}, http.StatusUnprocessableEntity, "body.verification_digit")
+	correct(map[string]any{"document_type": "cc"}, http.StatusUnprocessableEntity, "body.verification_digit")
+	correct(map[string]any{"document_number": "800.197.268"}, http.StatusUnprocessableEntity, "body.document_number")
+	correct(map[string]any{"reason": "  "}, http.StatusUnprocessableEntity, "body.reason")
+	correct(map[string]any{"reason": nil}, http.StatusUnprocessableEntity, "reason")
+
+	// Every profile, past, current, and scheduled, gets the new identity only.
+	after := correct(nil, http.StatusCreated, "")
+	if len(after.Items) != 3 || len(after.Superseded) != 3 {
+		t.Fatalf("history = %+v, want three profiles and three superseded ones", after)
+	}
+	for i, p := range after.Items {
+		old := before.Items[i]
+		if p.Revision != 2 || p.DocumentNumber != "800197268" || *p.VerificationDigit != 4 || *p.PersonType != "legal" ||
+			p.CorrectionReason == nil || *p.CorrectionReason != "Mistyped at signup" {
+			t.Errorf("profile = %+v, want the corrected identity and its reason", p)
+		}
+		if p.ValidFrom != old.ValidFrom || p.LegalName != old.LegalName || p.TaxRegime != old.TaxRegime ||
+			p.InvoicingObligation != old.InvoicingObligation || p.IssuanceMode != old.IssuanceMode ||
+			strings.Join(p.RUTResponsibilities, ",") != strings.Join(old.RUTResponsibilities, ",") {
+			t.Errorf("profile = %+v, want the rest as in %+v", p, old)
+		}
+	}
+	if again := correct(nil, http.StatusCreated, ""); len(again.Superseded) != 3 {
+		t.Errorf("superseded after repeating = %d, want 3", len(again.Superseded))
+	}
+
+	// A cédula replaces the NIT and drops its check digit.
+	cc := correct(map[string]any{"person_type": "natural", "document_type": "cc", "document_number": "1020304050", "verification_digit": nil}, http.StatusCreated, "")
+	if p := cc.Items[0]; p.DocumentType != "cc" || p.VerificationDigit != nil || p.Revision != 3 {
+		t.Errorf("profile = %+v, want a cc without check digit", p)
+	}
+
+	if other, _ := env.fiscal(t, http.MethodGet, nil, cookieB, http.StatusOK); other.Items[0].Revision != 1 {
+		t.Errorf("tenant B profile = %+v, want it untouched", other.Items[0])
 	}
 }

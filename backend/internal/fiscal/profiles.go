@@ -22,18 +22,21 @@ import (
 )
 
 const (
-	documentNIT = "nit"
+	documentNIT  = "nit"
+	issuanceDIAN = "dian"
 
 	maxLegalName        = 240
 	maxResponsibilities = 30
 
-	pgUniqueViolation   = "23505"
-	constraintValidFrom = "tenant_fiscal_profiles_valid_from_key"
+	pgUniqueViolation  = "23505"
+	constraintRevision = "tenant_fiscal_profiles_revision_key"
 )
 
 // rutCode is a responsibility as printed on the RUT, such as 48. The O-48 form
 // belongs to the electronic invoice XML and is built when issuing it.
 var rutCode = regexp.MustCompile(`^[0-9]{2}$`)
+
+var personTypes = []string{"natural", "legal"}
 
 var (
 	// ErrNoPrincipal is returned when the context has no authenticated user.
@@ -50,17 +53,22 @@ type ValidationError struct {
 
 func (e *ValidationError) Error() string { return "fiscal: " + e.Field + ": " + e.Message }
 
+// Profile is one revision of a fiscal profile, with its author's name.
+type Profile = store.ListFiscalProfilesRow
+
 // History is every profile of a tenant, newest start date first.
 type History struct {
-	Profiles []store.ListFiscalProfilesRow
+	// Profiles has one entry per start date: its revision in force.
+	Profiles []Profile
+	// Superseded has the revisions replaced by a correction.
+	Superseded []Profile
 	// CurrentID is the profile in force today, or nil without profiles.
 	CurrentID *uuid.UUID
 }
 
-// Change is a new fiscal situation. It has no document: a different NIT is a
-// different business, so the document always comes from the existing profiles.
-type Change struct {
-	ValidFrom           string // YYYY-MM-DD
+// Situation is the fiscal data an owner confirms or changes. It has no
+// document: a change never touches it, and CorrectIdentity fixes a wrong one.
+type Situation struct {
 	PersonType          string
 	LegalName           string
 	TaxRegime           string
@@ -70,55 +78,72 @@ type Change struct {
 	IssuanceMode        string
 }
 
-// validate normalizes the change and returns its start date. It checks every
-// rule that does not need the existing profiles, so callers other than the
-// HTTP API get the same errors.
-func (c *Change) validate(today pgtype.Date) (time.Time, error) {
-	start, err := time.Parse(time.DateOnly, c.ValidFrom)
+// parseStart returns the start date of a change. Profiles cannot be deleted,
+// so a mistyped year would stay forever.
+func parseStart(raw string, today pgtype.Date) (time.Time, error) {
+	start, err := time.Parse(time.DateOnly, raw)
 	if err != nil {
 		return time.Time{}, &ValidationError{Field: "valid_from", Message: "must be a valid date (YYYY-MM-DD)"}
 	}
-	// Profiles cannot be deleted, so a mistyped year would stay forever.
 	if start.After(today.Time.AddDate(1, 0, 0)) {
 		return time.Time{}, &ValidationError{Field: "valid_from", Message: "must be within one year from today"}
 	}
+	return start, nil
+}
 
-	c.LegalName = strings.TrimSpace(c.LegalName)
+// normalizeText trims a required text and rejects what PostgreSQL or an
+// invoice could not hold.
+func normalizeText(field, raw string, maxLen int) (string, error) {
+	text := strings.TrimSpace(raw)
 	switch {
-	case c.LegalName == "":
-		return time.Time{}, &ValidationError{Field: "legal_name", Message: "must not be blank"}
-	case utf8.RuneCountInString(c.LegalName) > maxLegalName:
-		return time.Time{}, &ValidationError{Field: "legal_name", Message: fmt.Sprintf("must have at most %d characters", maxLegalName)}
-	case !utf8.ValidString(c.LegalName) || strings.ContainsFunc(c.LegalName, unicode.IsControl):
-		return time.Time{}, &ValidationError{Field: "legal_name", Message: "must not contain control characters"}
+	case text == "":
+		return "", &ValidationError{Field: field, Message: "must not be blank"}
+	case utf8.RuneCountInString(text) > maxLen:
+		return "", &ValidationError{Field: field, Message: fmt.Sprintf("must have at most %d characters", maxLen)}
+	case !utf8.ValidString(text) || strings.ContainsFunc(text, unicode.IsControl):
+		return "", &ValidationError{Field: field, Message: "must not contain control characters"}
 	}
+	return text, nil
+}
+
+// normalize checks every rule that does not need the existing profiles, so
+// callers other than the HTTP API get the same errors.
+func (c *Situation) normalize() error {
+	name, err := normalizeText("legal_name", c.LegalName, maxLegalName)
+	if err != nil {
+		return err
+	}
+	c.LegalName = name
 
 	for _, f := range []struct {
 		field, value string
 		allowed      []string
 	}{
-		{"person_type", c.PersonType, []string{"natural", "legal"}},
+		{"person_type", c.PersonType, personTypes},
 		{"tax_regime", c.TaxRegime, []string{"responsable_iva", "no_responsable"}},
 		{"invoicing_obligation", c.InvoicingObligation, []string{"unknown", "not_obligated", "voluntary", "obligated"}},
 		// Kipu cannot issue DIAN documents yet, so nobody can choose dian.
 		{"issuance_mode", c.IssuanceMode, []string{"internal", "external"}},
 	} {
 		if !slices.Contains(f.allowed, f.value) {
-			return time.Time{}, &ValidationError{Field: f.field, Message: "must be one of: " + strings.Join(f.allowed, ", ")}
+			return &ValidationError{Field: f.field, Message: "must be one of: " + strings.Join(f.allowed, ", ")}
 		}
 	}
 
 	if len(c.RUTResponsibilities) > maxResponsibilities {
-		return time.Time{}, &ValidationError{Field: "rut_responsibilities", Message: fmt.Sprintf("must have at most %d codes", maxResponsibilities)}
+		return &ValidationError{Field: "rut_responsibilities", Message: fmt.Sprintf("must have at most %d codes", maxResponsibilities)}
 	}
 	seen := make(map[string]bool, len(c.RUTResponsibilities))
 	for _, code := range c.RUTResponsibilities {
 		if !rutCode.MatchString(code) || seen[code] {
-			return time.Time{}, &ValidationError{Field: "rut_responsibilities", Message: "must be distinct two-digit RUT codes"}
+			return &ValidationError{Field: "rut_responsibilities", Message: "must be distinct two-digit RUT codes"}
 		}
 		seen[code] = true
 	}
-	return start, nil
+	if c.RUTResponsibilities == nil {
+		c.RUTResponsibilities = []string{}
+	}
+	return nil
 }
 
 // ListProfiles returns the fiscal history of tenantID.
@@ -133,16 +158,34 @@ func ListProfiles(ctx context.Context, db database.Beginner, tenantID uuid.UUID)
 }
 
 func loadHistory(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) (History, error) {
-	profiles, err := store.New(tx).ListFiscalProfiles(ctx, tenantID)
+	revisions, err := store.New(tx).ListFiscalProfiles(ctx, tenantID)
 	if err != nil {
 		return History{}, fmt.Errorf("fiscal: list profiles: %w", err)
 	}
-	return History{Profiles: profiles, CurrentID: currentID(profiles, DateOf(time.Now()))}, nil
+	var h History
+	h.Profiles, h.Superseded = splitRevisions(revisions)
+	h.CurrentID = currentID(h.Profiles, DateOf(time.Now()))
+	return h, nil
+}
+
+// splitRevisions separates the revision in force of each start date from the
+// ones it replaced. revisions must come in ListFiscalProfiles order.
+func splitRevisions(revisions []Profile) (inForce, superseded []Profile) {
+	var last pgtype.Date
+	for _, p := range revisions {
+		if p.ValidFrom == last {
+			superseded = append(superseded, p)
+			continue
+		}
+		inForce = append(inForce, p)
+		last = p.ValidFrom
+	}
+	return inForce, superseded
 }
 
 // currentID applies the rule of GetFiscalProfileOn to profiles already loaded
 // newest first, so the history and its current profile come from one query.
-func currentID(profiles []store.ListFiscalProfilesRow, today pgtype.Date) *uuid.UUID {
+func currentID(profiles []Profile, today pgtype.Date) *uuid.UUID {
 	if len(profiles) == 0 {
 		return nil
 	}
@@ -154,55 +197,79 @@ func currentID(profiles []store.ListFiscalProfilesRow, today pgtype.Date) *uuid.
 	return &profiles[len(profiles)-1].ID
 }
 
-// RegisterChange adds a profile for the principal's tenant and returns the
-// updated history. Existing profiles are never modified.
-func RegisterChange(ctx context.Context, db database.Beginner, in Change) (History, error) {
+// writeProfiles runs write with the principal's history while nobody else can
+// change it, and returns the resulting one. The history has a profile.
+func writeProfiles(ctx context.Context, db database.Beginner,
+	write func(q *store.Queries, principal auth.Principal, before History) error,
+) (History, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok {
 		return History{}, ErrNoPrincipal
 	}
 
-	start, err := in.validate(DateOf(time.Now()))
-	if err != nil {
-		return History{}, err
-	}
-
 	var h History
-	err = database.WithTenant(ctx, db, principal.TenantID, func(tx pgx.Tx) error {
+	err := database.WithTenant(ctx, db, principal.TenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		// Two changes at once must not confirm different person types.
+		// Serializes revisions and keeps one identity in the whole history.
 		if _, err := q.LockTenant(ctx, principal.TenantID); err != nil {
 			return fmt.Errorf("fiscal: lock tenant: %w", err)
 		}
-		profiles, err := q.ListFiscalProfiles(ctx, principal.TenantID)
+		before, err := loadHistory(ctx, tx, principal.TenantID)
 		if err != nil {
-			return fmt.Errorf("fiscal: list profiles: %w", err)
+			return err
 		}
-		if len(profiles) == 0 {
+		if len(before.Profiles) == 0 {
 			return ErrNoProfile
 		}
+		if err := write(q, principal, before); err != nil {
+			return err
+		}
+		h, err = loadHistory(ctx, tx, principal.TenantID)
+		return err
+	})
+	if err != nil {
+		return History{}, err
+	}
+	return h, nil
+}
 
-		first := profiles[len(profiles)-1]
+// checkPersonType rejects a person type other than the confirmed one.
+func checkPersonType(profiles []Profile, personType string) error {
+	for _, p := range profiles {
+		if p.PersonType != nil && *p.PersonType != personType {
+			return &ValidationError{
+				Field:   "person_type",
+				Message: "differs from the confirmed one; correct it together with the document",
+			}
+		}
+	}
+	return nil
+}
+
+// RegisterChange adds a profile from a new start date for the principal's
+// tenant. Existing profiles are never modified.
+func RegisterChange(ctx context.Context, db database.Beginner, validFrom string, in Situation) (History, error) {
+	start, err := parseStart(validFrom, DateOf(time.Now()))
+	if err != nil {
+		return History{}, err
+	}
+	if err := in.normalize(); err != nil {
+		return History{}, err
+	}
+
+	return writeProfiles(ctx, db, func(q *store.Queries, principal auth.Principal, before History) error {
+		first := before.Profiles[len(before.Profiles)-1]
 		if start.Before(first.ValidFrom.Time) {
 			return &ValidationError{
 				Field:   "valid_from",
 				Message: "must be after the first profile, which starts on " + first.ValidFrom.Time.Format(time.DateOnly),
 			}
 		}
-		for _, p := range profiles {
-			if p.PersonType != nil && *p.PersonType != in.PersonType {
-				return &ValidationError{
-					Field:   "person_type",
-					Message: "cannot change once confirmed: a different person type is a different NIT and needs a new business",
-				}
-			}
+		if err := checkPersonType(before.Profiles, in.PersonType); err != nil {
+			return err
 		}
 
-		latest := profiles[0]
-		responsibilities := in.RUTResponsibilities
-		if responsibilities == nil {
-			responsibilities = []string{}
-		}
+		latest := before.Profiles[0]
 		if _, err := q.CreateFiscalProfile(ctx, store.CreateFiscalProfileParams{
 			TenantID:            principal.TenantID,
 			ValidFrom:           pgtype.Date{Time: start, Valid: true},
@@ -213,30 +280,24 @@ func RegisterChange(ctx context.Context, db database.Beginner, in Change) (Histo
 			LegalName:           in.LegalName,
 			TaxRegime:           in.TaxRegime,
 			IsSimpleRegime:      in.IsSimpleRegime,
-			RutResponsibilities: responsibilities,
+			RutResponsibilities: in.RUTResponsibilities,
 			InvoicingObligation: in.InvoicingObligation,
 			IssuanceMode:        in.IssuanceMode,
 			CreatedBy:           &principal.UserID,
 		}); err != nil {
 			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == constraintValidFrom {
+			if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == constraintRevision {
 				return ErrDuplicateStart
 			}
 			return fmt.Errorf("fiscal: create profile: %w", err)
 		}
-
-		h, err = loadHistory(ctx, tx, principal.TenantID)
-		return err
+		return nil
 	})
-	if err != nil {
-		return History{}, err
-	}
-	return h, nil
 }
 
 // verificationDigit keeps the recorded check digit, or computes it for a
 // numeric NIT that has none.
-func verificationDigit(p store.ListFiscalProfilesRow) *int16 {
+func verificationDigit(p Profile) *int16 {
 	if p.VerificationDigit != nil || p.DocumentType != documentNIT {
 		return p.VerificationDigit
 	}

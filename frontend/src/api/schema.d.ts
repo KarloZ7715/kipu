@@ -319,9 +319,49 @@ export interface paths {
         put?: never;
         /**
          * Register a fiscal change from a date
-         * @description Adds a profile; existing ones are never edited. The document cannot change: a different NIT is a different business.
+         * @description Adds a profile with a new start date; existing ones are never edited. Correct a profile instead when its data was wrong from the start.
          */
         post: operations["create-fiscal-profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fiscal-profiles/identity-corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct a mistyped document or person type
+         * @description Adds a revision to every profile, because the identity is the same in the whole history. A business that became another legal entity needs a new business instead.
+         */
+        post: operations["correct-fiscal-identity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fiscal-profiles/{id}/corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm or correct a fiscal profile
+         * @description Adds a revision on the same start date. Use it for data that was always so; register a change when something changed on a date.
+         */
+        post: operations["correct-fiscal-profile"];
         delete?: never;
         options?: never;
         head?: never;
@@ -764,7 +804,7 @@ export interface components {
             /** @description Legal name. */
             legal_name: string;
             /**
-             * @description Person type. It cannot change once confirmed.
+             * @description Person type. It must match the confirmed one, if any.
              * @enum {string}
              */
             person_type: "natural" | "legal";
@@ -778,6 +818,40 @@ export interface components {
             /** @description First day in force (YYYY-MM-DD). It must be free, after the first profile, and within one year from today. */
             valid_from: string;
         };
+        FiscalCorrectionInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/FiscalCorrectionInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description Obligation to issue electronic invoices.
+             * @enum {string}
+             */
+            invoicing_obligation: "unknown" | "not_obligated" | "voluntary" | "obligated";
+            /** @description Whether the tenant is in the SIMPLE regime. */
+            is_simple_regime: boolean;
+            /**
+             * @description How sales documents are issued. dian is not available until Kipu can issue electronic documents.
+             * @enum {string}
+             */
+            issuance_mode: "internal" | "external";
+            /** @description Legal name. */
+            legal_name: string;
+            /**
+             * @description Person type. It must match the confirmed one, if any.
+             * @enum {string}
+             */
+            person_type: "natural" | "legal";
+            /** @description Two-digit responsibility codes on the RUT, such as 48. */
+            rut_responsibilities: string[];
+            /**
+             * @description IVA regime.
+             * @enum {string}
+             */
+            tax_regime: "responsable_iva" | "no_responsable";
+        };
         FiscalHistoryOutputBody: {
             /**
              * Format: uri
@@ -787,16 +861,47 @@ export interface components {
             readonly $schema?: string;
             /** @description ID of the profile in force today in Colombia. */
             current_id: string | null;
-            /** @description Profiles, newest start date first. */
+            /** @description One profile per start date, in its revision in force, newest start date first. */
             items: components["schemas"]["FiscalProfileBody"][];
+            /** @description Revisions replaced by a correction, newest start date and revision first. */
+            superseded: components["schemas"]["FiscalProfileBody"][];
+        };
+        FiscalIdentityInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/FiscalIdentityInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Document number without dots, spaces, or check digit. */
+            document_number: string;
+            /**
+             * @description Document type.
+             * @enum {string}
+             */
+            document_type: "nit" | "cc" | "ce" | "passport" | "pep" | "ppt";
+            /**
+             * @description Person type.
+             * @enum {string}
+             */
+            person_type: "natural" | "legal";
+            /** @description Why the identity was wrong. */
+            reason: string;
+            /**
+             * Format: int32
+             * @description Check digit (DV) printed on the RUT. Required for a NIT and only valid for one.
+             */
+            verification_digit?: number;
         };
         FiscalProfileBody: {
+            /** @description Why the document or person type was corrected in this revision. */
+            correction_reason: string | null;
             /**
              * Format: date-time
              * @description Registration timestamp.
              */
             created_at: string;
-            /** @description User that registered the change, or null for the initial profile. */
+            /** @description User that registered this revision, or null for the initial profile. */
             created_by_name: string | null;
             /** @description Document number without check digit. */
             document_number: string;
@@ -826,6 +931,11 @@ export interface components {
              * @enum {string|null}
              */
             person_type: "natural" | "legal" | null;
+            /**
+             * Format: int32
+             * @description 1 for the original, and one more for each correction of the same date.
+             */
+            revision: number;
             /** @description Two-digit responsibility codes on the RUT. */
             rut_responsibilities: string[];
             /**
@@ -2388,6 +2498,75 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["FiscalChangeInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalHistoryOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "correct-fiscal-identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalIdentityInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalHistoryOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "correct-fiscal-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the profile to correct, in its revision in force. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalCorrectionInputBody"];
             };
         };
         responses: {
