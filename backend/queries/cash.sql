@@ -8,6 +8,33 @@ INSERT INTO cash_registers (tenant_id, location_id, code, name)
 VALUES ($1, $2, $3, $4)
 RETURNING *;
 
+-- ListCashRegisters returns every register, or only register_id when set, with
+-- its open session. It must never select the expected cash: cashiers read it.
+-- name: ListCashRegisters :many
+SELECT r.id, r.location_id, l.name AS location_name, r.code, r.name, r.is_active,
+       r.created_at, r.updated_at,
+       s.id AS session_id, s.opened_at, u.full_name AS opened_by_name
+FROM cash_registers AS r
+JOIN locations AS l ON l.tenant_id = r.tenant_id AND l.id = r.location_id
+LEFT JOIN cash_register_sessions AS s
+    ON s.tenant_id = r.tenant_id AND s.register_id = r.id AND s.closed_at IS NULL
+LEFT JOIN users AS u ON u.tenant_id = s.tenant_id AND u.id = s.opened_by
+WHERE r.tenant_id = sqlc.arg(tenant_id)
+  AND (sqlc.narg(register_id)::uuid IS NULL OR r.id = sqlc.narg(register_id)::uuid)
+ORDER BY r.code;
+
+-- LockCashRegister makes opening a session and deactivating the register wait
+-- for each other. NO KEY UPDATE does not block rows that reference it.
+-- name: LockCashRegister :one
+SELECT * FROM cash_registers
+WHERE tenant_id = $1 AND id = $2
+FOR NO KEY UPDATE;
+
+-- name: UpdateCashRegister :exec
+UPDATE cash_registers
+SET code = sqlc.arg(code), name = sqlc.arg(name), is_active = sqlc.arg(is_active)
+WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id);
+
 -- Cash register sessions ------------------------------------------------------
 
 -- name: CreateCashSession :one

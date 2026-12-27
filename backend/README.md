@@ -57,7 +57,7 @@ goose -dir migrations create add_something sql
 sqlc generate
 ```
 
-Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
+Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind, except the concurrency tests of the cash, fiscal, inventory, and store packages: they need committed rows, so each run leaves a few test tenants in the database. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
 
 `internal/store/isolation_integration_test.go` holds the cross-tenant leak matrix. It also fails when any tenant table in `public` lacks `ENABLE` + `FORCE ROW LEVEL SECURITY` or a policy with an explicit `WITH CHECK`; `auth_identities` is the only exception to `FORCE`, and `goose_db_version` and `sessions` (pre-auth opaque tokens for `scs/pgxstore`) are the only non-tenant tables excluded. Every tenant table must also appear in its `tenantTables` matrix, so add each new tenant table there in the same PR that creates it; the test fails on missing or stale entries.
 
@@ -80,6 +80,9 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 - `GET /fiscal-profiles`, `POST /fiscal-profiles`: the business's fiscal history and a new change from a date (`owner` only). Profiles are never edited: a repeated start date returns `409`.
 - `POST /fiscal-profiles/{id}/corrections`: confirms or corrects a profile with a new revision on its same start date (`owner` only). Correcting a revision that is no longer in force returns `409`.
 - `POST /fiscal-profiles/identity-corrections`: corrects a mistyped document or person type in every profile, with a reason (`owner` only). The NIT must match its check digit.
+- `GET /cash-registers`: registers with their open session (`owner`, `admin`, `cashier`). It never returns the expected cash.
+- `POST /cash-registers`, `PUT /cash-registers/{id}`: create, rename, deactivate, or reactivate a register (`owner`, `admin`). Deactivating one with an open session returns `409`.
+- `POST /cash-registers/{id}/sessions`: opens a session with its opening cash (`owner`, `admin`, `cashier`). A register has one open session at a time (`409`).
 - `GET /suppliers`, `GET /suppliers/{id}`, `POST /suppliers`, `PUT /suppliers/{id}`: tenant-scoped supplier management (`owner`/`admin` write; `owner`/`admin`/`warehouse` read).
 - `GET /purchases`, `GET /purchases/{id}`, `POST /purchases`: atomic purchase reception (`purchase_in` kardex + moving weighted average cost) and history (`owner`/`admin`/`warehouse`).
 - `GET /openapi.json` and `GET /openapi.yaml`: generated OpenAPI 3.1 spec.
