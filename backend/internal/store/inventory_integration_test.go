@@ -3,9 +3,11 @@ package store_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
@@ -13,6 +15,24 @@ import (
 // movementParams returns a movement of owner's product at owner's main
 // location, without a lot, at a unit cost of 1250.5.
 func movementParams(owner seededUser, movementType, delta string) store.CreateMovementParams {
+	sourceType := "adjustment"
+	var sourceID *uuid.UUID
+	var reason *string
+	switch movementType {
+	case "initial_stock":
+		sourceType = "catalog_import"
+	case "purchase_in":
+		sourceType = "purchase"
+		id := uuid.New()
+		sourceID = &id
+	case "sale_out", "return_in":
+		sourceType = "sale"
+		id := uuid.New()
+		sourceID = &id
+	case "adjustment_in", "adjustment_out", "writeoff":
+		r := "test adjustment"
+		reason = &r
+	}
 	return store.CreateMovementParams{
 		TenantID:      owner.tenantID,
 		LocationID:    owner.locationID,
@@ -21,6 +41,11 @@ func movementParams(owner seededUser, movementType, delta string) store.CreateMo
 		QuantityDelta: numeric(delta),
 		UnitCost:      numeric("1250.5"),
 		CreatedBy:     owner.userID,
+		SourceType:    &sourceType,
+		SourceID:      sourceID,
+		Reason:        reason,
+		BalanceAfter:  numeric(delta),
+		AvgCostAfter:  numeric("1250.5"),
 	}
 }
 
@@ -72,7 +97,9 @@ func TestMovementsAreAppendOnly(t *testing.T) {
 		name string
 		sql  string
 	}{
-		{name: "update", sql: "UPDATE inventory_movements SET quantity_delta = 99 WHERE tenant_id = $1"},
+		{name: "update quantity", sql: "UPDATE inventory_movements SET quantity_delta = 99 WHERE tenant_id = $1"},
+		{name: "update reason", sql: "UPDATE inventory_movements SET reason = 'edited' WHERE tenant_id = $1"},
+		{name: "update source_id", sql: "UPDATE inventory_movements SET source_id = NULL WHERE tenant_id = $1"},
 		{name: "delete", sql: "DELETE FROM inventory_movements WHERE tenant_id = $1"},
 	}
 
@@ -393,4 +420,161 @@ func TestProductWithStockCannotBeDeleted(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestMovementOriginAndReasonConstraints(t *testing.T) {
+	pool := appPool(t)
+
+	tests := []struct {
+		name   string
+		mutate func(p *store.CreateMovementParams)
+	}{
+		{
+			name:   "missing source_type",
+			mutate: func(p *store.CreateMovementParams) { p.SourceType = nil; p.SourceID = nil },
+		},
+		{
+			name:   "missing avg_cost_after",
+			mutate: func(p *store.CreateMovementParams) { p.AvgCostAfter = pgtype.Numeric{} },
+		},
+		{
+			name: "purchase without source_id",
+			mutate: func(p *store.CreateMovementParams) {
+				s := "purchase"
+				p.SourceType = &s
+				p.SourceID = nil
+			},
+		},
+		{
+			name: "catalog_import with source_id",
+			mutate: func(p *store.CreateMovementParams) {
+				s := "catalog_import"
+				id := uuid.New()
+				p.SourceType = &s
+				p.SourceID = &id
+			},
+		},
+		{
+			name: "adjustment without reason",
+			mutate: func(p *store.CreateMovementParams) {
+				p.MovementType = "adjustment_in"
+				p.Reason = nil
+			},
+		},
+		{
+			name: "writeoff without reason",
+			mutate: func(p *store.CreateMovementParams) {
+				p.MovementType = "writeoff"
+				p.QuantityDelta = numeric("-1")
+				p.Reason = nil
+			},
+		},
+		{
+			name: "blank reason",
+			mutate: func(p *store.CreateMovementParams) {
+				r := "   "
+				p.Reason = &r
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				owner := seedInventoryOwner(ctx, t, tx, "origin-check")
+				params := movementParams(owner, "initial_stock", "5")
+				tt.mutate(&params)
+
+				_, err := store.New(tx).CreateMovement(ctx, params)
+				requirePgError(t, err, pgCheckViolation)
+			})
+		})
+	}
+}
+
+func TestListProductMovementsJoinsAndTenantIsolation(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		owner, other := seedTwoTenants(ctx, t, tx)
+		q := store.New(tx)
+
+		// Seed a purchase in tenant A so ListProductMovements joins invoice & supplier.
+		setTenant(ctx, t, tx, owner.tenantID)
+		sup, err := q.CreateSupplier(ctx, store.CreateSupplierParams{
+			TenantID: owner.tenantID, Name: "Distribuidora Norte",
+		})
+		if err != nil {
+			t.Fatalf("create supplier: %v", err)
+		}
+		purchaseID := uuid.New()
+		invNum := "FV-9001"
+		if _, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
+			TenantID:              owner.tenantID,
+			ID:                    purchaseID,
+			SupplierID:            sup.ID,
+			LocationID:            owner.locationID,
+			SupplierInvoiceNumber: &invNum,
+			PurchasedOn:           pgtype.Date{Time: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), Valid: true},
+			TotalCents:            500_000,
+			CreatedBy:             owner.userID,
+		}); err != nil {
+			t.Fatalf("create purchase: %v", err)
+		}
+
+		pMov := movementParams(owner, "purchase_in", "10")
+		pMov.SourceID = &purchaseID
+		pMov.BalanceAfter = numeric("10")
+		if _, err := q.CreateMovement(ctx, pMov); err != nil {
+			t.Fatalf("create purchase movement: %v", err)
+		}
+
+		adjMov := movementParams(owner, "adjustment_out", "-2")
+		adjMov.BalanceAfter = numeric("8")
+		if _, err := q.CreateMovement(ctx, adjMov); err != nil {
+			t.Fatalf("create adjustment movement: %v", err)
+		}
+
+		rows, err := q.ListProductMovements(ctx, store.ListProductMovementsParams{
+			TenantID: owner.tenantID, ProductID: owner.productID, RowLimit: 10, RowOffset: 0,
+		})
+		if err != nil {
+			t.Fatalf("ListProductMovements: %v", err)
+		}
+		if len(rows) != 3 {
+			t.Fatalf("got %d rows, want 3", len(rows))
+		}
+		// Newest by seq first: adjustment_out, purchase_in, then seeded initial_stock.
+		if rows[0].MovementType != "adjustment_out" || rows[1].MovementType != "purchase_in" || rows[2].MovementType != "initial_stock" {
+			t.Fatalf("order = [%s, %s, %s], want [adjustment_out, purchase_in, initial_stock]",
+				rows[0].MovementType, rows[1].MovementType, rows[2].MovementType)
+		}
+		if rows[1].PurchaseInvoiceNumber == nil || *rows[1].PurchaseInvoiceNumber != invNum {
+			t.Fatalf("purchase invoice = %v, want %q", rows[1].PurchaseInvoiceNumber, invNum)
+		}
+		if rows[1].PurchaseSupplierName == nil || *rows[1].PurchaseSupplierName != "Distribuidora Norte" {
+			t.Fatalf("purchase supplier = %v, want Distribuidora Norte", rows[1].PurchaseSupplierName)
+		}
+
+		// Filter by movement_type + count.
+		mt := "purchase_in"
+		cnt, err := q.CountProductMovements(ctx, store.CountProductMovementsParams{
+			TenantID: owner.tenantID, ProductID: owner.productID, MovementType: &mt,
+		})
+		if err != nil || cnt != 1 {
+			t.Fatalf("CountProductMovements(purchase_in) = %d, %v; want 1, nil", cnt, err)
+		}
+
+		// Tenant B sees zero movements for tenant A's product.
+		setTenant(ctx, t, tx, other.tenantID)
+		otherRows, err := q.ListProductMovements(ctx, store.ListProductMovementsParams{
+			TenantID: other.tenantID, ProductID: owner.productID, RowLimit: 10, RowOffset: 0,
+		})
+		if err != nil {
+			t.Fatalf("tenant B ListProductMovements: %v", err)
+		}
+		if len(otherRows) != 0 {
+			t.Fatalf("tenant B saw %d movements of tenant A", len(otherRows))
+		}
+	})
 }

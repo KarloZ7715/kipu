@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -24,6 +27,9 @@ const (
 	// NUMERIC(18,6), carried in Go as millionths.
 	CostScale = 1_000_000
 
+	// MaxReasonLength is the maximum length of a movement reason in runes.
+	MaxReasonLength = 500
+
 	qtyExp  = 3
 	costExp = 6
 
@@ -31,6 +37,46 @@ const (
 	maxQtyMilli   = 99_999_999_999_999
 	maxCostMicros = 999_999_999_999_999_999
 )
+
+// SourceType identifies the document or operation that caused a kardex
+// movement.
+type SourceType string
+
+const (
+	SourceCatalogImport SourceType = "catalog_import"
+	SourcePurchase      SourceType = "purchase"
+	SourceSale          SourceType = "sale"
+	SourceAdjustment    SourceType = "adjustment"
+)
+
+// Source identifies the document or operation that caused a batch of
+// movements. ID is required for SourcePurchase and SourceSale, must be nil
+// for SourceCatalogImport, and is optional for SourceAdjustment.
+type Source struct {
+	Type SourceType
+	ID   *uuid.UUID
+}
+
+func (s Source) validate() error {
+	if s.ID != nil && *s.ID == uuid.Nil {
+		return fmt.Errorf("%w: source_id must be nil or non-zero", ErrInvalidMovement)
+	}
+	switch s.Type {
+	case SourcePurchase, SourceSale:
+		if s.ID == nil {
+			return fmt.Errorf("%w: %s requires source_id", ErrInvalidMovement, s.Type)
+		}
+	case SourceCatalogImport:
+		if s.ID != nil {
+			return fmt.Errorf("%w: %s must not have source_id", ErrInvalidMovement, s.Type)
+		}
+	case SourceAdjustment:
+		// ID is optional.
+	default:
+		return fmt.Errorf("%w: unknown source type %q", ErrInvalidMovement, s.Type)
+	}
+	return nil
+}
 
 // MovementType is the kind of a kardex movement. Inbound types add stock and
 // outbound types remove it; the migration enforces the same sign rule.
@@ -103,33 +149,59 @@ type Movement struct {
 	QtyMilli int64
 	// UnitCostMicros is the cost of one base unit, in millionths.
 	UnitCostMicros int64
+	// Reason explains adjustments and writeoffs (required for adjustment_in,
+	// adjustment_out, and writeoff).
+	Reason *string
 }
 
-func (m Movement) validate() error {
+func requiresReason(t MovementType) bool {
+	return t == MovementAdjustmentIn || t == MovementAdjustmentOut || t == MovementWriteoff
+}
+
+func normalizeReason(t MovementType, raw *string) (*string, error) {
+	if raw == nil {
+		if requiresReason(t) {
+			return nil, fmt.Errorf("%w: %s requires a reason", ErrInvalidMovement, t)
+		}
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*raw)
+	switch {
+	case trimmed == "":
+		return nil, fmt.Errorf("%w: reason must not be blank", ErrInvalidMovement)
+	case utf8.RuneCountInString(trimmed) > MaxReasonLength:
+		return nil, fmt.Errorf("%w: reason exceeds %d characters", ErrInvalidMovement, MaxReasonLength)
+	case !utf8.ValidString(trimmed) || strings.ContainsFunc(trimmed, unicode.IsControl):
+		return nil, fmt.Errorf("%w: reason must not contain control characters", ErrInvalidMovement)
+	}
+	return &trimmed, nil
+}
+
+func (m Movement) validate() (*string, error) {
 	in, ok := inbound[m.Type]
 	switch {
 	case !ok:
-		return fmt.Errorf("%w: unknown type %q", ErrInvalidMovement, m.Type)
+		return nil, fmt.Errorf("%w: unknown type %q", ErrInvalidMovement, m.Type)
 	case m.LocationID == uuid.Nil || m.ProductID == uuid.Nil:
-		return fmt.Errorf("%w: location and product are required", ErrInvalidMovement)
+		return nil, fmt.Errorf("%w: location and product are required", ErrInvalidMovement)
 	case m.BatchID != nil && *m.BatchID == uuid.Nil:
-		return fmt.Errorf("%w: batch_id must be nil or non-zero", ErrInvalidMovement)
+		return nil, fmt.Errorf("%w: batch_id must be nil or non-zero", ErrInvalidMovement)
 	case in && m.QtyMilli <= 0:
-		return fmt.Errorf("%w: %s quantity must be positive", ErrInvalidMovement, m.Type)
+		return nil, fmt.Errorf("%w: %s quantity must be positive", ErrInvalidMovement, m.Type)
 	case !in && m.QtyMilli >= 0:
-		return fmt.Errorf("%w: %s quantity must be negative", ErrInvalidMovement, m.Type)
+		return nil, fmt.Errorf("%w: %s quantity must be negative", ErrInvalidMovement, m.Type)
 	case m.QtyMilli > maxQtyMilli || m.QtyMilli < -maxQtyMilli:
-		return fmt.Errorf("%w: quantity out of range", ErrInvalidMovement)
+		return nil, fmt.Errorf("%w: quantity out of range", ErrInvalidMovement)
 	case m.UnitCostMicros < 0 || m.UnitCostMicros > maxCostMicros:
-		return fmt.Errorf("%w: unit cost out of range", ErrInvalidMovement)
+		return nil, fmt.Errorf("%w: unit cost out of range", ErrInvalidMovement)
 	}
-	return nil
+	return normalizeReason(m.Type, m.Reason)
 }
 
 // ApplyMovements records movements in the kardex and updates the stock
 // balances they change, inside tx. tx must come from database.WithTenant for
 // the principal's tenant, and the caller commits it together with the
-// document (sale, purchase, adjustment) that caused the movements.
+// document (sale, purchase, adjustment) identified by source.
 //
 // The principal in ctx is the tenant and the created_by of every movement.
 // Balances are locked in (product_id, batch_id, location_id) ascending order,
@@ -145,15 +217,21 @@ func (m Movement) validate() error {
 // ApplyInitialStock.
 //
 // The returned rows are in the same order as movements.
-func ApplyMovements(ctx context.Context, tx pgx.Tx, movements []Movement) ([]store.InventoryMovement, error) {
+func ApplyMovements(ctx context.Context, tx pgx.Tx, source Source, movements []Movement) ([]store.InventoryMovement, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil {
 		return nil, ErrNoPrincipal
 	}
+	if err := source.validate(); err != nil {
+		return nil, err
+	}
+	reasons := make([]*string, len(movements))
 	for i, m := range movements {
-		if err := m.validate(); err != nil {
+		reason, err := m.validate()
+		if err != nil {
 			return nil, fmt.Errorf("movement %d: %w", i, err)
 		}
+		reasons[i] = reason
 	}
 	if len(movements) == 0 {
 		return []store.InventoryMovement{}, nil
@@ -173,7 +251,7 @@ func ApplyMovements(ctx context.Context, tx pgx.Tx, movements []Movement) ([]sto
 			end++
 		}
 		group := order[start:end]
-		if err := applyToBalance(ctx, q, principal, allowNegative[movements[group[0]].ProductID], movements, group, created); err != nil {
+		if err := applyToBalance(ctx, q, principal, source, allowNegative[movements[group[0]].ProductID], movements, reasons, group, created); err != nil {
 			return nil, err
 		}
 		start = end
@@ -238,8 +316,8 @@ func negativeStockRules(ctx context.Context, q *store.Queries, tenantID uuid.UUI
 
 // applyToBalance locks the balance shared by movements[group...], records
 // those movements in order, and writes the resulting quantity.
-func applyToBalance(ctx context.Context, q *store.Queries, p auth.Principal, allowNegative bool,
-	movements []Movement, group []int, created []store.InventoryMovement,
+func applyToBalance(ctx context.Context, q *store.Queries, p auth.Principal, source Source, allowNegative bool,
+	movements []Movement, reasons []*string, group []int, created []store.InventoryMovement,
 ) error {
 	first := movements[group[0]]
 	key := store.LockStockBalanceParams{
@@ -264,6 +342,7 @@ func applyToBalance(ctx context.Context, q *store.Queries, p auth.Principal, all
 		return fmt.Errorf("inventory: read stock avg_cost %s: %w", balance.ID, err)
 	}
 
+	sourceType := string(source.Type)
 	for _, i := range group {
 		m := movements[i]
 		next := qty + m.QtyMilli
@@ -297,6 +376,11 @@ func applyToBalance(ctx context.Context, q *store.Queries, p auth.Principal, all
 			QuantityDelta: toNumeric(m.QtyMilli, qtyExp),
 			UnitCost:      toNumeric(m.UnitCostMicros, costExp),
 			CreatedBy:     p.UserID,
+			SourceType:    &sourceType,
+			SourceID:      source.ID,
+			Reason:        reasons[i],
+			BalanceAfter:  toNumeric(next, qtyExp),
+			AvgCostAfter:  toNumeric(avg, costExp),
 		})
 		if err != nil {
 			return fmt.Errorf("inventory: create movement: %w", err)

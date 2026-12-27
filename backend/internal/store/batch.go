@@ -72,9 +72,11 @@ func (b *BatchCreateCategoriesBatchResults) Close() error {
 
 const batchCreateMovements = `-- name: BatchCreateMovements :batchexec
 INSERT INTO inventory_movements (
-    tenant_id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by
+    tenant_id, location_id, product_id, batch_id, movement_type,
+    quantity_delta, unit_cost, created_by,
+    source_type, source_id, reason, balance_after, avg_cost_after
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
 type BatchCreateMovementsBatchResults struct {
@@ -92,6 +94,11 @@ type BatchCreateMovementsParams struct {
 	QuantityDelta pgtype.Numeric
 	UnitCost      pgtype.Numeric
 	CreatedBy     uuid.UUID
+	SourceType    *string
+	SourceID      *uuid.UUID
+	Reason        *string
+	BalanceAfter  pgtype.Numeric
+	AvgCostAfter  pgtype.Numeric
 }
 
 func (q *Queries) BatchCreateMovements(ctx context.Context, arg []BatchCreateMovementsParams) *BatchCreateMovementsBatchResults {
@@ -106,6 +113,11 @@ func (q *Queries) BatchCreateMovements(ctx context.Context, arg []BatchCreateMov
 			a.QuantityDelta,
 			a.UnitCost,
 			a.CreatedBy,
+			a.SourceType,
+			a.SourceID,
+			a.Reason,
+			a.BalanceAfter,
+			a.AvgCostAfter,
 		}
 		batch.Queue(batchCreateMovements, vals...)
 	}

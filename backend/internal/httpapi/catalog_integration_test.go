@@ -957,6 +957,7 @@ func TestCatalogBatchPresentationsAtomicCreateCountsSearchAndBaseUnitLock(t *tes
 		if err := cost.Scan("1000.000000"); err != nil {
 			return err
 		}
+		sourceType := "catalog_import"
 		_, err = q.CreateMovement(env.ctx, store.CreateMovementParams{
 			TenantID:      env.tenantA,
 			LocationID:    loc.ID,
@@ -965,6 +966,9 @@ func TestCatalogBatchPresentationsAtomicCreateCountsSearchAndBaseUnitLock(t *tes
 			QuantityDelta: qty,
 			UnitCost:      cost,
 			CreatedBy:     env.ownerAID,
+			SourceType:    &sourceType,
+			BalanceAfter:  qty,
+			AvgCostAfter:  cost,
 		})
 		return err
 	})

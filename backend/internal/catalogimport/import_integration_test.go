@@ -154,7 +154,11 @@ WHERE sb.tenant_id = $1 AND p.name = 'Agua 600 ml'`, f.tenantID).Scan(&qtyMilli,
 SELECT count(*)
 FROM inventory_movements im
 JOIN products p ON p.tenant_id = im.tenant_id AND p.id = im.product_id
-WHERE im.tenant_id = $1 AND p.name = 'Agua 600 ml' AND im.movement_type = 'initial_stock' AND im.created_by = $2`,
+WHERE im.tenant_id = $1 AND p.name = 'Agua 600 ml'
+  AND im.movement_type = 'initial_stock'
+  AND im.source_type = 'catalog_import'
+  AND im.source_id IS NULL
+  AND im.created_by = $2`,
 			f.tenantID, f.userID).Scan(&movCount)
 	})
 	if err != nil {

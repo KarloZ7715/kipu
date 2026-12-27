@@ -188,7 +188,9 @@ func Commit(ctx context.Context, db database.Beginner, tenantID uuid.UUID, data 
 			return err
 		}
 
-		if err := inventory.ApplyInitialStock(ctx, tx, plan.stockItems); err != nil {
+		if err := inventory.ApplyInitialStock(ctx, tx, inventory.Source{
+			Type: inventory.SourceCatalogImport,
+		}, plan.stockItems); err != nil {
 			return err
 		}
 

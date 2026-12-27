@@ -218,16 +218,30 @@ func TestPurchaseReceptionAvgCostIdempotencyAndRollback(t *testing.T) {
 		t.Fatalf("unexpected line 1 conversions: %+v", detail.Items[0])
 	}
 
-	// Verify stock_balances quantity (30.000) and avg_cost (2100.000000) in Postgres.
+	// Verify stock_balances quantity (30.000), avg_cost (2100.000000), and movement origin in Postgres.
 	var qtyMilli, avgMicros int64
+	var purchaseMovCount int
 	err = database.WithTenant(env.ctx, env.tx, env.tenantA, func(inner pgx.Tx) error {
-		return inner.QueryRow(env.ctx, `
+		if err := inner.QueryRow(env.ctx, `
 SELECT (quantity * 1000)::bigint, (avg_cost * 1000000)::bigint
 FROM stock_balances WHERE tenant_id = $1 AND product_id = $2`,
-			env.tenantA, prod.ID).Scan(&qtyMilli, &avgMicros)
+			env.tenantA, prod.ID).Scan(&qtyMilli, &avgMicros); err != nil {
+			return err
+		}
+		return inner.QueryRow(env.ctx, `
+SELECT count(*)
+FROM inventory_movements
+WHERE tenant_id = $1 AND product_id = $2
+  AND movement_type = 'purchase_in'
+  AND source_type = 'purchase'
+  AND source_id = $3`,
+			env.tenantA, prod.ID, detail.ID).Scan(&purchaseMovCount)
 	})
 	if err != nil {
 		t.Fatalf("query balance: %v", err)
+	}
+	if purchaseMovCount != 2 {
+		t.Fatalf("purchase movements with source_id=%s: got %d, want 2", detail.ID, purchaseMovCount)
 	}
 	if qtyMilli != 30_000 || avgMicros != 2_100*inventory.CostScale {
 		t.Fatalf("balance = (qty=%d, avg=%d), want (30000, %d)", qtyMilli, avgMicros, 2_100*inventory.CostScale)
