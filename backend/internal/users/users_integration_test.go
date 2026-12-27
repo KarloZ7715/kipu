@@ -64,16 +64,24 @@ func TestSimultaneousUserChanges(t *testing.T) {
 	t.Cleanup(pool.Close)
 
 	dv := int16(8)
+	ownerEmail := *email()
 	business, err := signup.CreateBusiness(ctx, pool, signup.Input{
 		Fiscal: fiscal.FirstProfile{
 			DocumentType: "nit", DocumentNumber: "900123456", VerificationDigit: &dv,
 			LegalName: "Users Test", TaxRegime: "no_responsable",
 		},
-		OwnerName: "First", OwnerEmail: *email(),
+		OwnerName: "First", OwnerEmail: ownerEmail,
 	})
 	if err != nil {
 		t.Fatalf("CreateBusiness() error = %v", err)
 	}
+	setPassword := func(t *testing.T, email string, setup auth.PasswordSetup) {
+		t.Helper()
+		if err := auth.CompletePasswordSetup(ctx, pool, email, setup.Token, "a-long-new-password"); err != nil {
+			t.Fatalf("CompletePasswordSetup() error = %v", err)
+		}
+	}
+	setPassword(t, ownerEmail, business.Setup)
 	ctx = auth.WithPrincipal(ctx, auth.Principal{TenantID: business.TenantID, UserID: business.OwnerID, Role: auth.RoleOwner})
 
 	t.Run("a deactivated admin undoes it", func(t *testing.T) {
@@ -152,6 +160,11 @@ func TestSimultaneousUserChanges(t *testing.T) {
 			// The one who leaves first cannot make the second change.
 			slices.Reverse(owners)
 		}
+		renewed, err := users.RenewAccess(ctx, pool, owners[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setPassword(t, *owners[0].Email, *renewed.Access)
 		leave := func(db database.Beginner, u users.User) error {
 			_, err := users.Update(ctx, db, u.ID, users.Change{IsActive: new(bool)})
 			return err

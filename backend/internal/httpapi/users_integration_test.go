@@ -183,6 +183,18 @@ func TestCashierUser(t *testing.T) {
 	}
 
 	var saved savedUser
+	t.Run("without a PIN yet", func(t *testing.T) {
+		// The seeded cashier enters with email and never set a PIN.
+		seeded := env.userWithRole(t, owner, auth.RoleCashier)
+		path := "/users/" + seeded.ID.String()
+		env.cash(t, http.MethodPatch, path, map[string]any{"full_name": "Renamed"}, owner, http.StatusOK, &saved)
+		if saved.User.FullName != "Renamed" || saved.User.HasPIN {
+			t.Errorf("renamed cashier = %+v, want the new name and still no PIN", saved.User)
+		}
+		env.cash(t, http.MethodPatch, path, map[string]any{"is_active": false}, owner, http.StatusOK, nil)
+		env.cash(t, http.MethodGet, "/auth/me", nil, cookies[auth.RoleCashier], http.StatusUnauthorized, nil)
+	})
+
 	env.cash(t, http.MethodPost, "/users", userBody(auth.RoleCashier, "1234"), owner, http.StatusCreated, &saved)
 	u := saved.User
 	if !u.HasPIN || u.Email != nil || u.AwaitingPassword || saved.Access != nil {
@@ -277,10 +289,17 @@ func TestLastOwner(t *testing.T) {
 	env.cash(t, http.MethodPatch, path, demotion, cookie, http.StatusConflict, nil)
 	env.cash(t, http.MethodPatch, path, deactivation, cookie, http.StatusConflict, nil)
 
-	// An inactive owner does not count.
+	// Neither an owner who cannot enter yet nor an inactive one counts.
 	var second savedUser
-	env.cash(t, http.MethodPost, "/users", userBody(auth.RoleOwner, newEmail()), cookie, http.StatusCreated, &second)
+	email := newEmail()
+	env.cash(t, http.MethodPost, "/users", userBody(auth.RoleOwner, email), cookie, http.StatusCreated, &second)
 	secondPath := "/users/" + second.User.ID.String()
+	env.cash(t, http.MethodPatch, path, demotion, cookie, http.StatusConflict, nil)
+	env.cash(t, http.MethodPatch, path, deactivation, cookie, http.StatusConflict, nil)
+	env.cash(t, http.MethodPatch, secondPath, map[string]any{"is_active": false}, cookie, http.StatusOK, nil)
+	env.cash(t, http.MethodPatch, secondPath, map[string]any{"is_active": true}, cookie, http.StatusOK, nil)
+	env.cash(t, http.MethodPost, "/auth/password-setup",
+		map[string]any{"email": email, "token": second.Access.Token, "password": "a-long-new-password"}, nil, http.StatusNoContent, nil)
 	env.cash(t, http.MethodPatch, secondPath, change(second.User, map[string]any{"is_active": false}), cookie, http.StatusOK, nil)
 	env.cash(t, http.MethodPatch, path, demotion, cookie, http.StatusConflict, nil)
 	inactive := map[string]any{"full_name": "Renamed", "is_active": false}

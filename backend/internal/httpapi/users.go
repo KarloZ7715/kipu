@@ -174,7 +174,7 @@ func mapUserError(err error) error {
 	case errors.Is(err, users.ErrOwnerOnly):
 		return huma.Error403Forbidden("Only an owner can manage owners.")
 	case errors.Is(err, users.ErrLastOwner):
-		return huma.Error409Conflict("The business needs an active owner.")
+		return huma.Error409Conflict("The business needs an active owner with a password.")
 	case errors.Is(err, users.ErrAdminLimit):
 		return huma.Error409Conflict("The limit of active users who are not cashiers was reached.")
 	case errors.Is(err, auth.ErrEmailTaken):

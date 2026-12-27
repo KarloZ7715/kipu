@@ -28,9 +28,9 @@ SET full_name = sqlc.arg(full_name), role = sqlc.arg(role), is_active = sqlc.arg
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id);
 
 -- CountActiveUsers counts the users that use up admin_user_limit, and the
--- owners.
+-- owners who can enter: those who already set a password.
 -- name: CountActiveUsers :one
 SELECT count(*) FILTER (WHERE role <> 'cashier') AS admin_users,
-       count(*) FILTER (WHERE role = 'owner') AS owners
+       count(*) FILTER (WHERE role = 'owner' AND password_setup_hash IS NULL) AS owners
 FROM users
 WHERE tenant_id = $1 AND is_active;

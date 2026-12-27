@@ -26,8 +26,9 @@ var (
 	ErrNotFound = errors.New("users: user not found")
 	// ErrOwnerOnly is returned when someone else creates or changes an owner.
 	ErrOwnerOnly = errors.New("users: only an owner can manage owners")
-	// ErrLastOwner is returned when a change would leave no active owner.
-	ErrLastOwner = errors.New("users: the business needs an active owner")
+	// ErrLastOwner is returned when a change would leave no owner who can enter.
+	// One who has not set a password yet does not count.
+	ErrLastOwner = errors.New("users: the business needs an active owner with a password")
 	// ErrAdminLimit is returned when a change would add an active user who is
 	// not a cashier over the limit of the business.
 	ErrAdminLimit = errors.New("users: limit of active users who are not cashiers reached")
@@ -121,7 +122,7 @@ func (in *Input) checkAccess(before User) error {
 		if in.Email != nil {
 			return &ValidationError{Field: "email", Message: "a cashier enters with a PIN"}
 		}
-		if in.PIN == nil && (before.Role != auth.RoleCashier || !before.HasPin) {
+		if in.PIN == nil && before.Role != auth.RoleCashier {
 			return &ValidationError{Field: "pin", Message: "is required for a cashier"}
 		}
 		return nil
@@ -271,9 +272,9 @@ func checkCounts(ctx context.Context, q *store.Queries, tenantID uuid.UUID, befo
 		return fmt.Errorf("users: count active: %w", err)
 	}
 
-	wasOwner := before.Role == auth.RoleOwner && before.IsActive
+	countedAsOwner := before.Role == auth.RoleOwner && before.IsActive && !before.AwaitingPassword
 	staysOwner := in.Role == auth.RoleOwner && in.IsActive
-	if wasOwner && !staysOwner && counts.Owners <= 1 {
+	if countedAsOwner && !staysOwner && counts.Owners <= 1 {
 		return ErrLastOwner
 	}
 

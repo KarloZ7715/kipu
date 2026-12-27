@@ -93,7 +93,7 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 - `POST /fiscal-profiles/{id}/corrections`: confirms or corrects a profile with a new revision on its same start date (`owner` only). Correcting a revision that is no longer in force returns `409`.
 - `POST /fiscal-profiles/identity-corrections`: corrects a mistyped document or person type in every profile, with a reason (`owner` only). The NIT must match its check digit.
 - `GET /users`: the business's users, with the limit of active users who are not cashiers (`owner`, `admin`).
-- `POST /users`, `PATCH /users/{id}`: create, change, deactivate, or reactivate a user (`owner`, `admin`; only an `owner` manages owners). Cashiers get a PIN; other roles get an email and a one-time access. Exceeding `tenants.admin_user_limit`, removing the last active owner, and a taken email return `409`.
+- `POST /users`, `PATCH /users/{id}`: create, change, deactivate, or reactivate a user (`owner`, `admin`; only an `owner` manages owners). Cashiers get a PIN; other roles get an email and a one-time access. Exceeding `tenants.admin_user_limit`, removing the last active owner with a password, and a taken email return `409`.
 - `POST /users/{id}/access`: a new one-time access for a user who has not chosen a password yet.
 - `GET /cash-registers`: registers with their open session (`owner`, `admin`, `cashier`). It never returns the expected cash.
 - `POST /cash-registers`, `PUT /cash-registers/{id}`: create, rename, deactivate, or reactivate a register (`owner`, `admin`). Deactivating one with an open session returns `409`.

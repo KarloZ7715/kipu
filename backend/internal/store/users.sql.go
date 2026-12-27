@@ -13,7 +13,7 @@ import (
 
 const countActiveUsers = `-- name: CountActiveUsers :one
 SELECT count(*) FILTER (WHERE role <> 'cashier') AS admin_users,
-       count(*) FILTER (WHERE role = 'owner') AS owners
+       count(*) FILTER (WHERE role = 'owner' AND password_setup_hash IS NULL) AS owners
 FROM users
 WHERE tenant_id = $1 AND is_active
 `
@@ -24,7 +24,7 @@ type CountActiveUsersRow struct {
 }
 
 // CountActiveUsers counts the users that use up admin_user_limit, and the
-// owners.
+// owners who can enter: those who already set a password.
 func (q *Queries) CountActiveUsers(ctx context.Context, tenantID uuid.UUID) (CountActiveUsersRow, error) {
 	row := q.db.QueryRow(ctx, countActiveUsers, tenantID)
 	var i CountActiveUsersRow
