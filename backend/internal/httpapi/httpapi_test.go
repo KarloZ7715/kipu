@@ -98,9 +98,10 @@ func TestEveryNonPublicOperationRequiresSession(t *testing.T) {
 	}
 
 	publicOps := map[string]bool{
-		"GET /health":       true,
-		"POST /auth/login":  true,
-		"POST /auth/logout": true,
+		"GET /health":               true,
+		"POST /auth/login":          true,
+		"POST /auth/logout":         true,
+		"POST /auth/password-setup": true,
 	}
 
 	for path, methods := range spec.Paths {

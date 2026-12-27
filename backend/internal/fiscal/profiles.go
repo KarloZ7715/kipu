@@ -36,7 +36,10 @@ const (
 // belongs to the electronic invoice XML and is built when issuing it.
 var rutCode = regexp.MustCompile(`^[0-9]{2}$`)
 
-var personTypes = []string{"natural", "legal"}
+var (
+	personTypes = []string{"natural", "legal"}
+	taxRegimes  = []string{"responsable_iva", "no_responsable"}
+)
 
 var (
 	// ErrNoPrincipal is returned when the context has no authenticated user.
@@ -80,6 +83,48 @@ type Situation struct {
 	IssuanceMode        string
 }
 
+// FirstProfile is what a new business tells us before its owner confirms the
+// rest: the person type and the invoicing obligation start unknown.
+type FirstProfile struct {
+	DocumentType      string
+	DocumentNumber    string
+	VerificationDigit *int16
+	LegalName         string
+	TaxRegime         string
+}
+
+// CreateFirstProfile adds the profile every new business starts with, from
+// today in Colombia. It runs in the signup transaction, which must be scoped to
+// tenantID.
+func CreateFirstProfile(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in FirstProfile) error {
+	name, err := normalizeText("legal_name", in.LegalName, maxLegalName)
+	if err != nil {
+		return err
+	}
+	if err := validateDocument(in.DocumentType, in.DocumentNumber, in.VerificationDigit); err != nil {
+		return err
+	}
+	if !slices.Contains(taxRegimes, in.TaxRegime) {
+		return &ValidationError{Field: "tax_regime", Message: "must be one of: " + strings.Join(taxRegimes, ", ")}
+	}
+
+	if _, err := store.New(tx).CreateFiscalProfile(ctx, store.CreateFiscalProfileParams{
+		TenantID:            tenantID,
+		ValidFrom:           DateOf(time.Now()),
+		DocumentType:        in.DocumentType,
+		DocumentNumber:      in.DocumentNumber,
+		VerificationDigit:   in.VerificationDigit,
+		LegalName:           name,
+		TaxRegime:           in.TaxRegime,
+		RutResponsibilities: []string{},
+		InvoicingObligation: "unknown",
+		IssuanceMode:        "internal",
+	}); err != nil {
+		return fmt.Errorf("fiscal: create first profile: %w", err)
+	}
+	return nil
+}
+
 // parseStart returns the start date of a change. Profiles cannot be deleted,
 // so a mistyped year would stay forever.
 func parseStart(raw string, today pgtype.Date) (time.Time, error) {
@@ -121,7 +166,7 @@ func (c *Situation) normalize() error {
 		field, value string
 		allowed      []string
 	}{
-		{"tax_regime", c.TaxRegime, []string{"responsable_iva", "no_responsable"}},
+		{"tax_regime", c.TaxRegime, taxRegimes},
 		{"invoicing_obligation", c.InvoicingObligation, []string{"unknown", "not_obligated", "voluntary", "obligated"}},
 		// Kipu cannot issue DIAN documents yet, so nobody can choose dian.
 		{"issuance_mode", c.IssuanceMode, []string{"internal", "external"}},
