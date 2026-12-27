@@ -57,7 +57,7 @@ goose -dir migrations create add_something sql
 sqlc generate
 ```
 
-Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
+Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind, except the concurrency tests of the cash, fiscal, inventory, and store packages: they need committed rows, so each run leaves a few test tenants in the database. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
 
 `internal/store/isolation_integration_test.go` holds the cross-tenant leak matrix. It also fails when any tenant table in `public` lacks `ENABLE` + `FORCE ROW LEVEL SECURITY` or a policy with an explicit `WITH CHECK`; `auth_identities` is the only exception to `FORCE`, and `goose_db_version` and `sessions` (pre-auth opaque tokens for `scs/pgxstore`) are the only non-tenant tables excluded. Every tenant table must also appear in its `tenantTables` matrix, so add each new tenant table there in the same PR that creates it; the test fails on missing or stale entries.
 

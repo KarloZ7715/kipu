@@ -161,7 +161,7 @@ func UpdateRegister(ctx context.Context, db database.Beginner, tenantID, id uuid
 				return fmt.Errorf("cash: get open session: %w", err)
 			}
 		}
-		if _, err := q.UpdateCashRegister(ctx, store.UpdateCashRegisterParams{
+		if err := q.UpdateCashRegister(ctx, store.UpdateCashRegisterParams{
 			TenantID: tenantID, ID: id, Code: in.Code, Name: in.Name, IsActive: in.IsActive,
 		}); err != nil {
 			return mapWriteError("update register", err)
@@ -233,22 +233,25 @@ func loadRegister(ctx context.Context, q *store.Queries, tenantID, id uuid.UUID)
 }
 
 func resolveLocation(ctx context.Context, q *store.Queries, tenantID uuid.UUID, explicit *uuid.UUID) (uuid.UUID, error) {
+	if explicit != nil {
+		location, err := q.GetLocation(ctx, store.GetLocationParams{TenantID: tenantID, ID: *explicit})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, &ValidationError{Field: "location_id", Message: "location not found"}
+		}
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("cash: get location: %w", err)
+		}
+		return location.ID, nil
+	}
+
 	locations, err := q.ListLocations(ctx, tenantID)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("cash: list locations: %w", err)
 	}
-	if explicit == nil {
-		if len(locations) != 1 {
-			return uuid.Nil, &ValidationError{Field: "location_id", Message: "is required unless the business has exactly one location"}
-		}
-		return locations[0].ID, nil
+	if len(locations) != 1 {
+		return uuid.Nil, &ValidationError{Field: "location_id", Message: "is required unless the business has exactly one location"}
 	}
-	for _, l := range locations {
-		if l.ID == *explicit {
-			return l.ID, nil
-		}
-	}
-	return uuid.Nil, &ValidationError{Field: "location_id", Message: "location not found"}
+	return locations[0].ID, nil
 }
 
 func mapWriteError(op string, err error) error {

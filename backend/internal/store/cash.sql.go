@@ -290,7 +290,7 @@ func (q *Queries) LockCashSession(ctx context.Context, arg LockCashSessionParams
 	return i, err
 }
 
-const updateCashRegister = `-- name: UpdateCashRegister :execrows
+const updateCashRegister = `-- name: UpdateCashRegister :exec
 UPDATE cash_registers
 SET code = $1, name = $2, is_active = $3
 WHERE tenant_id = $4 AND id = $5
@@ -304,16 +304,13 @@ type UpdateCashRegisterParams struct {
 	ID       uuid.UUID
 }
 
-func (q *Queries) UpdateCashRegister(ctx context.Context, arg UpdateCashRegisterParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateCashRegister,
+func (q *Queries) UpdateCashRegister(ctx context.Context, arg UpdateCashRegisterParams) error {
+	_, err := q.db.Exec(ctx, updateCashRegister,
 		arg.Code,
 		arg.Name,
 		arg.IsActive,
 		arg.TenantID,
 		arg.ID,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	return err
 }

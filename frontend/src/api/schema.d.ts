@@ -586,7 +586,7 @@ export interface components {
             opened_at: string;
             /** @description Full name of the user that opened it. */
             opened_by_name: string;
-        };
+        } | null;
         CategoryBody: {
             /**
              * Format: uri

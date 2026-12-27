@@ -30,7 +30,7 @@ SELECT * FROM cash_registers
 WHERE tenant_id = $1 AND id = $2
 FOR NO KEY UPDATE;
 
--- name: UpdateCashRegister :execrows
+-- name: UpdateCashRegister :exec
 UPDATE cash_registers
 SET code = sqlc.arg(code), name = sqlc.arg(name), is_active = sqlc.arg(is_active)
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id);

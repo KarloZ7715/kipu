@@ -119,8 +119,17 @@ func TestCashRegisterLifecycle(t *testing.T) {
 	env.cash(t, http.MethodPut, path, on, owner, http.StatusOK, nil)
 
 	body = env.cash(t, http.MethodPost, path+"/sessions", opening, cookies[auth.RoleCashier], http.StatusCreated, &reg)
-	if reg.OpenSession == nil || reg.OpenSession.OpenedByName == "" || reg.OpenSession.OpenedAt.IsZero() {
-		t.Fatalf("register after opening = %+v, want its open session", reg)
+	if reg.OpenSession == nil || reg.OpenSession.OpenedByName != "Tenant A SAS cashier" || reg.OpenSession.OpenedAt.IsZero() {
+		t.Fatalf("register after opening = %+v, want a session opened by the cashier", reg)
+	}
+	if err := database.WithTenant(env.ctx, env.tx, env.tenantA, func(tx pgx.Tx) error {
+		s, err := store.New(tx).GetOpenCashSession(env.ctx, store.GetOpenCashSessionParams{TenantID: env.tenantA, RegisterID: reg.ID})
+		if err == nil && (s.ID != reg.OpenSession.ID || s.OpeningCashCents != 5_000_000) {
+			t.Errorf("stored session = %+v, want %s with 5000000 cents", s, reg.OpenSession.ID)
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("GetOpenCashSession() error = %v", err)
 	}
 	env.cash(t, http.MethodPost, path+"/sessions", opening, owner, http.StatusConflict, nil)
 	env.cash(t, http.MethodPut, path, off, owner, http.StatusConflict, nil)
@@ -131,6 +140,12 @@ func TestCashRegisterLifecycle(t *testing.T) {
 	if len(list.Items) != 2 || list.Items[0].Code != "CAJA-1" || list.Items[0].OpenSession != nil ||
 		list.Items[1].OpenSession == nil || list.Items[1].OpenSession.ID != reg.OpenSession.ID {
 		t.Fatalf("registers = %+v, want CAJA-1 closed and CAJA-2 open", list.Items)
+	}
+	// Two registers can be open at once.
+	env.cash(t, http.MethodPost, "/cash-registers/"+list.Items[0].ID.String()+"/sessions", opening, owner, http.StatusCreated, nil)
+	env.cash(t, http.MethodGet, "/cash-registers", nil, owner, http.StatusOK, &list)
+	if list.Items[0].OpenSession == nil || list.Items[1].OpenSession == nil {
+		t.Fatalf("registers = %+v, want both open", list.Items)
 	}
 	if strings.Contains(body, "expected") {
 		t.Errorf("a cashier's responses mention the expected cash: %s", body)

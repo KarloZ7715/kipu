@@ -17,6 +17,9 @@ import (
 // CashSessionSummaryBody identifies a register's open session. Cashiers read
 // it, so it must never include the expected cash.
 type CashSessionSummaryBody struct {
+	// Huma only marks scalar pointers as nullable. Without this, open_session
+	// would not admit null in the generated types.
+	_            struct{}  `nullable:"true"`
 	ID           uuid.UUID `json:"id" doc:"Session ID."`
 	OpenedAt     time.Time `json:"opened_at" doc:"Opening timestamp."`
 	OpenedByName string    `json:"opened_by_name" doc:"Full name of the user that opened it."`
