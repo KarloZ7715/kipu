@@ -11,14 +11,8 @@ import {
 } from '@/components/brand/kipu-svgs'
 import { Button } from '@/components/ui/button'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
+import { ROLE_LABELS } from '@/lib/roles'
 import type { Principal } from '@/providers/auth-provider'
-
-const ROLE_LABELS: Record<Principal['role'], string> = {
-  owner: 'Propietario',
-  admin: 'Administrador',
-  cashier: 'Cajero',
-  warehouse: 'Bodega',
-}
 
 const CATALOG_ITEMS = [
   { to: '/catalogo/productos', label: 'Productos', icon: ShelfIcon },
@@ -69,21 +63,21 @@ export function AppShell() {
       </a>
 
       {/* Hybrid TopBar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-5 backdrop-blur-xs">
-        <div className="flex items-center gap-5 sm:gap-8">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-3 sm:px-5 backdrop-blur-xs">
+        <div className="flex items-center gap-3 sm:gap-8">
           <NavLink
             to="/"
             className="brand-link flex items-center gap-2.5 text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-monte"
           >
             <KipuLogo size={28} />
-            <span className="text-[17px] font-extrabold tracking-tight text-foreground">
+            <span className="sr-only sm:not-sr-only text-[17px] font-extrabold tracking-tight text-foreground">
               Kipu
             </span>
           </NavLink>
 
           <nav
             aria-label="Principal"
-            className="flex items-center gap-4 sm:gap-6"
+            className="flex items-center gap-3 sm:gap-6"
           >
             <NavLink to="/" end className="top-link">
               Inicio
@@ -112,6 +106,18 @@ export function AppShell() {
             {user?.role === 'owner' && (
               <NavLink to="/negocio/perfil-fiscal" className="top-link">
                 Negocio
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 64 8"
+                  preserveAspectRatio="none"
+                >
+                  <path pathLength={1} d="M2 5 C16 2 34 3 62 3.5" />
+                </svg>
+              </NavLink>
+            )}
+            {(user?.role === 'owner' || user?.role === 'admin') && (
+              <NavLink to="/negocio/usuarios" className="top-link">
+                Usuarios
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 64 8"
