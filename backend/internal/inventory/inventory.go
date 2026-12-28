@@ -47,11 +47,17 @@ const (
 	SourcePurchase      SourceType = "purchase"
 	SourceSale          SourceType = "sale"
 	SourceAdjustment    SourceType = "adjustment"
+	// SourceLotAssignment moves stock without a lot into lots when a product
+	// starts being tracked by lot. See ConfigureLotTracking.
+	SourceLotAssignment SourceType = "lot_assignment"
+	// SourceSupplierReturn sends a lot back to its supplier. See DisposeBatch.
+	SourceSupplierReturn SourceType = "supplier_return"
 )
 
 // Source identifies the document or operation that caused a batch of
 // movements. ID is required for SourcePurchase and SourceSale, must be nil
-// for SourceCatalogImport, and is optional for SourceAdjustment.
+// for SourceCatalogImport, SourceLotAssignment, and SourceSupplierReturn, and is
+// optional for SourceAdjustment.
 type Source struct {
 	Type SourceType
 	ID   *uuid.UUID
@@ -66,7 +72,7 @@ func (s Source) validate() error {
 		if s.ID == nil {
 			return fmt.Errorf("%w: %s requires source_id", ErrInvalidMovement, s.Type)
 		}
-	case SourceCatalogImport:
+	case SourceCatalogImport, SourceLotAssignment, SourceSupplierReturn:
 		if s.ID != nil {
 			return fmt.Errorf("%w: %s must not have source_id", ErrInvalidMovement, s.Type)
 		}
@@ -115,6 +121,18 @@ var (
 	ErrProductNotFound = errors.New("inventory: product not found")
 	// ErrInsufficientStock matches *InsufficientStockError with errors.Is.
 	ErrInsufficientStock = errors.New("inventory: insufficient stock")
+	// ErrBatchRequired is returned when a movement of a lot-tracked product
+	// names no lot.
+	ErrBatchRequired = errors.New("inventory: product requires a lot")
+	// ErrBatchNotAllowed is returned when a lot is given for a product that is
+	// not tracked by lot.
+	ErrBatchNotAllowed = errors.New("inventory: product is not tracked by lot")
+	// ErrBatchNotFound is returned for a lot that does not exist in the tenant,
+	// or that belongs to another product.
+	ErrBatchNotFound = errors.New("inventory: lot not found")
+	// ErrBatchExpired is returned when stock of an expired lot would leave in
+	// any way other than DisposeBatch.
+	ErrBatchExpired = errors.New("inventory: lot is expired")
 )
 
 // InsufficientStockError is returned when an outbound movement would take a
@@ -154,6 +172,15 @@ type Movement struct {
 	Reason *string
 }
 
+// requirePrincipal returns the tenant and author of a write.
+func requirePrincipal(ctx context.Context) (auth.Principal, error) {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil {
+		return auth.Principal{}, ErrNoPrincipal
+	}
+	return principal, nil
+}
+
 func requiresReason(t MovementType) bool {
 	return t == MovementAdjustmentIn || t == MovementAdjustmentOut || t == MovementWriteoff
 }
@@ -165,16 +192,25 @@ func normalizeReason(t MovementType, raw *string) (*string, error) {
 		}
 		return nil, nil
 	}
-	trimmed := strings.TrimSpace(*raw)
-	switch {
-	case trimmed == "":
-		return nil, fmt.Errorf("%w: reason must not be blank", ErrInvalidMovement)
-	case utf8.RuneCountInString(trimmed) > MaxReasonLength:
-		return nil, fmt.Errorf("%w: reason exceeds %d characters", ErrInvalidMovement, MaxReasonLength)
-	case !utf8.ValidString(trimmed) || strings.ContainsFunc(trimmed, unicode.IsControl):
-		return nil, fmt.Errorf("%w: reason must not contain control characters", ErrInvalidMovement)
+	reason, problem := cleanReason(*raw)
+	if problem != "" {
+		return nil, fmt.Errorf("%w: reason %s", ErrInvalidMovement, problem)
 	}
-	return &trimmed, nil
+	return &reason, nil
+}
+
+// cleanReason trims raw and describes what is wrong with it, if anything.
+func cleanReason(raw string) (reason, problem string) {
+	reason = strings.TrimSpace(raw)
+	switch {
+	case reason == "":
+		return "", "must not be blank"
+	case utf8.RuneCountInString(reason) > MaxReasonLength:
+		return "", fmt.Sprintf("exceeds %d characters", MaxReasonLength)
+	case !utf8.ValidString(reason) || strings.ContainsFunc(reason, unicode.IsControl):
+		return "", "must not contain control characters"
+	}
+	return reason, ""
 }
 
 func (m Movement) validate() (*string, error) {
@@ -204,26 +240,34 @@ func (m Movement) validate() (*string, error) {
 // document (sale, purchase, adjustment) identified by source.
 //
 // The principal in ctx is the tenant and the created_by of every movement.
-// Balances are locked in (product_id, batch_id, location_id) ascending order,
-// whatever the order of movements, so concurrent calls cannot deadlock. An
+// Products are locked first, in ascending order, and then balances in
+// (product_id, batch_id, location_id) ascending order, whatever the order of
+// movements, so concurrent calls cannot deadlock. An
 // outbound movement that would take a balance below zero fails with
 // *InsufficientStockError unless the product, or its tenant when the product
-// does not say, allows negative stock. On any error the caller must roll tx
-// back.
+// does not say, allows negative stock; a lot never goes negative. On any error
+// the caller must roll tx back.
 //
-// Each MovementPurchaseIn recalculates stock_balances.avg_cost using moving
+// A lot-tracked product needs a BatchID (ErrBatchRequired) and any other product
+// must not have one (ErrBatchNotAllowed), except to receive a lot assignment.
+// Stock of an expired lot cannot leave here (ErrBatchExpired); see DisposeBatch.
+//
+// Each MovementPurchaseIn, and each lot assignment into a lot, recalculates stock_balances.avg_cost using moving
 // weighted average cost (adopting UnitCostMicros when prior stock is <= 0).
 // Other movement types leave avg_cost unchanged; opening stock should use
 // ApplyInitialStock.
 //
 // The returned rows are in the same order as movements.
 func ApplyMovements(ctx context.Context, tx pgx.Tx, source Source, movements []Movement) ([]store.InventoryMovement, error) {
-	principal, ok := auth.PrincipalFromContext(ctx)
-	if !ok || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil {
-		return nil, ErrNoPrincipal
+	principal, err := requirePrincipal(ctx)
+	if err != nil {
+		return nil, err
 	}
 	if err := source.validate(); err != nil {
 		return nil, err
+	}
+	if source.Type == SourceSupplierReturn {
+		return nil, fmt.Errorf("%w: a supplier return needs an approval", ErrInvalidMovement)
 	}
 	reasons := make([]*string, len(movements))
 	for i, m := range movements {
@@ -237,21 +281,43 @@ func ApplyMovements(ctx context.Context, tx pgx.Tx, source Source, movements []M
 		return []store.InventoryMovement{}, nil
 	}
 
-	q := store.New(tx)
-	allowNegative, err := negativeStockRules(ctx, q, principal.TenantID, movements)
+	l := ledger{q: store.New(tx), principal: principal, source: source}
+	productIDs := make([]uuid.UUID, len(movements))
+	for i, m := range movements {
+		productIDs[i] = m.ProductID
+	}
+	rules, err := lockProductRules(ctx, l.q, principal.TenantID, productIDs)
 	if err != nil {
 		return nil, err
+	}
+	for i, m := range movements {
+		if err := checkBatchRule(rules[m.ProductID], source.Type, m.BatchID); err != nil {
+			return nil, fmt.Errorf("movement %d: %w", i, err)
+		}
 	}
 
 	order := lockOrder(movements)
 	created := make([]store.InventoryMovement, len(movements))
 	for start := 0; start < len(order); {
-		end := start + 1
-		for end < len(order) && compareKeys(movements[order[start]], movements[order[end]]) == 0 {
-			end++
+		first := movements[order[start]]
+		b, err := l.ensureAndLock(ctx, first.LocationID, first.ProductID, first.BatchID)
+		if err != nil {
+			return nil, err
 		}
-		group := order[start:end]
-		if err := applyToBalance(ctx, q, principal, source, allowNegative[movements[group[0]].ProductID], movements, reasons, group, created); err != nil {
+		b.allowNegative = rules[first.ProductID].AllowNegativeStock
+
+		end := start
+		for ; end < len(order) && compareKeys(first, movements[order[end]]) == 0; end++ {
+			i := order[end]
+			m := movements[i]
+			created[i], err = l.record(ctx, b, entry{
+				typ: m.Type, qtyMilli: m.QtyMilli, unitCostMicros: m.UnitCostMicros, reason: reasons[i],
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := l.save(ctx, b); err != nil {
 			return nil, err
 		}
 		start = end
@@ -290,23 +356,20 @@ func compareKeys(a, b Movement) int {
 	return bytes.Compare(a.LocationID[:], b.LocationID[:])
 }
 
-func negativeStockRules(ctx context.Context, q *store.Queries, tenantID uuid.UUID, movements []Movement) (map[uuid.UUID]bool, error) {
-	ids := make([]uuid.UUID, 0, len(movements))
-	for _, m := range movements {
-		if !slices.Contains(ids, m.ProductID) {
-			ids = append(ids, m.ProductID)
-		}
-	}
+type productRules = store.ListProductInventoryRulesRow
 
-	rows, err := q.ListNegativeStockRules(ctx, store.ListNegativeStockRulesParams{TenantID: tenantID, ProductIds: ids})
+// lockProductRules loads the rules of products and keeps them from changing
+// until the transaction ends. It must run before locking any balance.
+func lockProductRules(ctx context.Context, q *store.Queries, tenantID uuid.UUID, productIDs []uuid.UUID) (map[uuid.UUID]productRules, error) {
+	rows, err := q.ListProductInventoryRules(ctx, store.ListProductInventoryRulesParams{TenantID: tenantID, ProductIds: productIDs})
 	if err != nil {
-		return nil, fmt.Errorf("inventory: load negative-stock rules: %w", err)
+		return nil, fmt.Errorf("inventory: lock product rules: %w", err)
 	}
-	rules := make(map[uuid.UUID]bool, len(rows))
+	rules := make(map[uuid.UUID]productRules, len(rows))
 	for _, r := range rows {
-		rules[r.ProductID] = r.AllowNegativeStock
+		rules[r.ProductID] = r
 	}
-	for _, id := range ids {
+	for _, id := range productIDs {
 		if _, ok := rules[id]; !ok {
 			return nil, fmt.Errorf("%w: %s", ErrProductNotFound, id)
 		}
@@ -314,88 +377,12 @@ func negativeStockRules(ctx context.Context, q *store.Queries, tenantID uuid.UUI
 	return rules, nil
 }
 
-// applyToBalance locks the balance shared by movements[group...], records
-// those movements in order, and writes the resulting quantity.
-func applyToBalance(ctx context.Context, q *store.Queries, p auth.Principal, source Source, allowNegative bool,
-	movements []Movement, reasons []*string, group []int, created []store.InventoryMovement,
-) error {
-	first := movements[group[0]]
-	key := store.LockStockBalanceParams{
-		TenantID:   p.TenantID,
-		LocationID: first.LocationID,
-		ProductID:  first.ProductID,
-		BatchID:    first.BatchID,
-	}
-	if err := q.EnsureStockBalance(ctx, store.EnsureStockBalanceParams(key)); err != nil {
-		return fmt.Errorf("inventory: ensure stock balance: %w", err)
-	}
-	balance, err := q.LockStockBalance(ctx, key)
-	if err != nil {
-		return fmt.Errorf("inventory: lock stock balance: %w", err)
-	}
-	qty, err := fromNumeric(balance.Quantity, qtyExp)
-	if err != nil {
-		return fmt.Errorf("inventory: read stock balance %s: %w", balance.ID, err)
-	}
-	avg, err := fromNumeric(balance.AvgCost, costExp)
-	if err != nil {
-		return fmt.Errorf("inventory: read stock avg_cost %s: %w", balance.ID, err)
-	}
-
-	sourceType := string(source.Type)
-	for _, i := range group {
-		m := movements[i]
-		next := qty + m.QtyMilli
-		if next > maxQtyMilli || next < -maxQtyMilli {
-			return fmt.Errorf("%w: resulting balance out of range", ErrInvalidMovement)
-		}
-		if m.QtyMilli < 0 && next < 0 && !allowNegative {
-			return &InsufficientStockError{
-				LocationID:     m.LocationID,
-				ProductID:      m.ProductID,
-				BatchID:        m.BatchID,
-				AvailableMilli: qty,
-				RequestedMilli: -m.QtyMilli,
-			}
-		}
-
-		if m.Type == MovementPurchaseIn {
-			nextAvg, err := movingAverageCost(qty, avg, m.QtyMilli, m.UnitCostMicros)
-			if err != nil {
-				return fmt.Errorf("inventory: moving average cost: %w", err)
-			}
-			avg = nextAvg
-		}
-
-		row, err := q.CreateMovement(ctx, store.CreateMovementParams{
-			TenantID:      p.TenantID,
-			LocationID:    m.LocationID,
-			ProductID:     m.ProductID,
-			BatchID:       m.BatchID,
-			MovementType:  string(m.Type),
-			QuantityDelta: toNumeric(m.QtyMilli, qtyExp),
-			UnitCost:      toNumeric(m.UnitCostMicros, costExp),
-			CreatedBy:     p.UserID,
-			SourceType:    &sourceType,
-			SourceID:      source.ID,
-			Reason:        reasons[i],
-			BalanceAfter:  toNumeric(next, qtyExp),
-			AvgCostAfter:  toNumeric(avg, costExp),
-		})
-		if err != nil {
-			return fmt.Errorf("inventory: create movement: %w", err)
-		}
-		created[i] = row
-		qty = next
-	}
-
-	if _, err := q.UpdateStockBalance(ctx, store.UpdateStockBalanceParams{
-		Quantity: toNumeric(qty, qtyExp),
-		AvgCost:  toNumeric(avg, costExp),
-		TenantID: p.TenantID,
-		ID:       balance.ID,
-	}); err != nil {
-		return fmt.Errorf("inventory: update stock balance: %w", err)
+func checkBatchRule(rules productRules, source SourceType, batchID *uuid.UUID) error {
+	switch {
+	case rules.RequiresLot && batchID == nil:
+		return fmt.Errorf("%w: %s", ErrBatchRequired, rules.ProductID)
+	case !rules.RequiresLot && batchID != nil && source != SourceLotAssignment:
+		return fmt.Errorf("%w: %s", ErrBatchNotAllowed, rules.ProductID)
 	}
 	return nil
 }

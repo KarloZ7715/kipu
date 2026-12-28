@@ -17,16 +17,22 @@ const createMovement = `-- name: CreateMovement :one
 
 
 INSERT INTO inventory_movements (
-    tenant_id, location_id, product_id, batch_id, movement_type,
-    quantity_delta, unit_cost, created_by,
+    tenant_id, id, location_id, product_id, batch_id, movement_type,
+    quantity_delta, unit_cost, created_by, authorized_by,
     source_type, source_id, reason, balance_after, avg_cost_after
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at, seq, source_type, source_id, reason, balance_after, avg_cost_after
+VALUES (
+    $1, COALESCE($2::uuid, gen_random_uuid()),
+    $3, $4, $5, $6,
+    $7, $8, $9, $10,
+    $11, $12, $13, $14, $15
+)
+RETURNING tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at, seq, source_type, source_id, reason, balance_after, avg_cost_after, authorized_by
 `
 
 type CreateMovementParams struct {
 	TenantID      uuid.UUID
+	ID            *uuid.UUID
 	LocationID    uuid.UUID
 	ProductID     uuid.UUID
 	BatchID       *uuid.UUID
@@ -34,6 +40,7 @@ type CreateMovementParams struct {
 	QuantityDelta pgtype.Numeric
 	UnitCost      pgtype.Numeric
 	CreatedBy     uuid.UUID
+	AuthorizedBy  *uuid.UUID
 	SourceType    *string
 	SourceID      *uuid.UUID
 	Reason        *string
@@ -44,9 +51,11 @@ type CreateMovementParams struct {
 // All inventory queries must run inside WithTenant. inventory_movements is
 // append-only: never add UPDATE or DELETE queries for it.
 // Inventory movements ---------------------------------------------------------
+// CreateMovement uses the client's id when it sends one.
 func (q *Queries) CreateMovement(ctx context.Context, arg CreateMovementParams) (InventoryMovement, error) {
 	row := q.db.QueryRow(ctx, createMovement,
 		arg.TenantID,
+		arg.ID,
 		arg.LocationID,
 		arg.ProductID,
 		arg.BatchID,
@@ -54,6 +63,7 @@ func (q *Queries) CreateMovement(ctx context.Context, arg CreateMovementParams) 
 		arg.QuantityDelta,
 		arg.UnitCost,
 		arg.CreatedBy,
+		arg.AuthorizedBy,
 		arg.SourceType,
 		arg.SourceID,
 		arg.Reason,
@@ -78,8 +88,36 @@ func (q *Queries) CreateMovement(ctx context.Context, arg CreateMovementParams) 
 		&i.Reason,
 		&i.BalanceAfter,
 		&i.AvgCostAfter,
+		&i.AuthorizedBy,
 	)
 	return i, err
+}
+
+const ensureInventoryBatch = `-- name: EnsureInventoryBatch :exec
+
+INSERT INTO inventory_batches (tenant_id, product_id, lot_code, expires_on, created_by)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT ON CONSTRAINT inventory_batches_lot_key DO NOTHING
+`
+
+type EnsureInventoryBatchParams struct {
+	TenantID  uuid.UUID
+	ProductID uuid.UUID
+	LotCode   string
+	ExpiresOn pgtype.Date
+	CreatedBy uuid.UUID
+}
+
+// Lots ------------------------------------------------------------------------
+func (q *Queries) EnsureInventoryBatch(ctx context.Context, arg EnsureInventoryBatchParams) error {
+	_, err := q.db.Exec(ctx, ensureInventoryBatch,
+		arg.TenantID,
+		arg.ProductID,
+		arg.LotCode,
+		arg.ExpiresOn,
+		arg.CreatedBy,
+	)
+	return err
 }
 
 const ensureStockBalance = `-- name: EnsureStockBalance :exec
@@ -107,38 +145,253 @@ func (q *Queries) EnsureStockBalance(ctx context.Context, arg EnsureStockBalance
 	return err
 }
 
-const listNegativeStockRules = `-- name: ListNegativeStockRules :many
-
-SELECT p.id AS product_id,
-       COALESCE(p.allow_negative_stock, t.allow_negative_stock)::boolean AS allow_negative_stock
-FROM products AS p
-JOIN tenants AS t ON t.id = p.tenant_id
-WHERE p.tenant_id = $1 AND p.id = ANY($2::uuid[])
+const getInventoryBatch = `-- name: GetInventoryBatch :one
+SELECT tenant_id, id, product_id, lot_code, expires_on, created_by, created_at FROM inventory_batches
+WHERE tenant_id = $1 AND id = $2
 `
 
-type ListNegativeStockRulesParams struct {
+type GetInventoryBatchParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetInventoryBatch(ctx context.Context, arg GetInventoryBatchParams) (InventoryBatch, error) {
+	row := q.db.QueryRow(ctx, getInventoryBatch, arg.TenantID, arg.ID)
+	var i InventoryBatch
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.ProductID,
+		&i.LotCode,
+		&i.ExpiresOn,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getInventoryBatchByLot = `-- name: GetInventoryBatchByLot :one
+SELECT tenant_id, id, product_id, lot_code, expires_on, created_by, created_at FROM inventory_batches
+WHERE tenant_id = $1 AND product_id = $2 AND lot_code = $3
+`
+
+type GetInventoryBatchByLotParams struct {
+	TenantID  uuid.UUID
+	ProductID uuid.UUID
+	LotCode   string
+}
+
+func (q *Queries) GetInventoryBatchByLot(ctx context.Context, arg GetInventoryBatchByLotParams) (InventoryBatch, error) {
+	row := q.db.QueryRow(ctx, getInventoryBatchByLot, arg.TenantID, arg.ProductID, arg.LotCode)
+	var i InventoryBatch
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.ProductID,
+		&i.LotCode,
+		&i.ExpiresOn,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listExpiringBatches = `-- name: ListExpiringBatches :many
+SELECT b.id AS batch_id,
+       b.lot_code,
+       b.expires_on,
+       (b.expires_on - business_date(now()))::integer AS days_left,
+       b.product_id,
+       p.name AS product_name,
+       p.base_unit,
+       sb.location_id,
+       l.name AS location_name,
+       sb.quantity
+FROM inventory_batches AS b
+JOIN stock_balances AS sb
+    ON sb.tenant_id = b.tenant_id AND sb.product_id = b.product_id AND sb.batch_id = b.id
+JOIN products AS p
+    ON p.tenant_id = b.tenant_id AND p.id = b.product_id
+JOIN locations AS l
+    ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
+WHERE b.tenant_id = $1
+  AND b.expires_on <= business_date(now()) + $2::integer
+  AND sb.quantity > 0
+  AND ($3::uuid IS NULL OR sb.location_id = $3::uuid)
+ORDER BY b.expires_on ASC, b.lot_code ASC, b.id, l.name, sb.location_id
+`
+
+type ListExpiringBatchesParams struct {
 	TenantID   uuid.UUID
-	ProductIds []uuid.UUID
+	WithinDays int32
+	LocationID *uuid.UUID
 }
 
-type ListNegativeStockRulesRow struct {
-	ProductID          uuid.UUID
-	AllowNegativeStock bool
+type ListExpiringBatchesRow struct {
+	BatchID      uuid.UUID
+	LotCode      string
+	ExpiresOn    pgtype.Date
+	DaysLeft     int32
+	ProductID    uuid.UUID
+	ProductName  string
+	BaseUnit     string
+	LocationID   uuid.UUID
+	LocationName string
+	Quantity     pgtype.Numeric
 }
 
-// Negative-stock rules --------------------------------------------------------
-// ListNegativeStockRules resolves each product's rule: the product's
-// allow_negative_stock when set, otherwise its tenant's.
-func (q *Queries) ListNegativeStockRules(ctx context.Context, arg ListNegativeStockRulesParams) ([]ListNegativeStockRulesRow, error) {
-	rows, err := q.db.Query(ctx, listNegativeStockRules, arg.TenantID, arg.ProductIds)
+// ListExpiringBatches returns lots with stock that already expired or expire
+// within some days.
+func (q *Queries) ListExpiringBatches(ctx context.Context, arg ListExpiringBatchesParams) ([]ListExpiringBatchesRow, error) {
+	rows, err := q.db.Query(ctx, listExpiringBatches, arg.TenantID, arg.WithinDays, arg.LocationID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListNegativeStockRulesRow{}
+	items := []ListExpiringBatchesRow{}
 	for rows.Next() {
-		var i ListNegativeStockRulesRow
-		if err := rows.Scan(&i.ProductID, &i.AllowNegativeStock); err != nil {
+		var i ListExpiringBatchesRow
+		if err := rows.Scan(
+			&i.BatchID,
+			&i.LotCode,
+			&i.ExpiresOn,
+			&i.DaysLeft,
+			&i.ProductID,
+			&i.ProductName,
+			&i.BaseUnit,
+			&i.LocationID,
+			&i.LocationName,
+			&i.Quantity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductBatches = `-- name: ListProductBatches :many
+SELECT sb.location_id,
+       l.name AS location_name,
+       sb.batch_id,
+       b.lot_code,
+       b.expires_on,
+       b.created_at AS batch_created_at,
+       COALESCE(b.expires_on < business_date(now()), false)::boolean AS is_expired,
+       sb.quantity,
+       sb.avg_cost
+FROM stock_balances AS sb
+JOIN products AS p
+    ON p.tenant_id = sb.tenant_id AND p.id = sb.product_id
+JOIN locations AS l
+    ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = sb.tenant_id AND b.id = sb.batch_id
+WHERE sb.tenant_id = $1
+  AND sb.product_id = $2
+  AND ($3::uuid IS NULL OR sb.location_id = $3::uuid)
+  AND (sb.batch_id IS NOT NULL OR NOT p.requires_lot)
+ORDER BY b.expires_on ASC NULLS FIRST, b.created_at, b.id, l.name, sb.location_id
+`
+
+type ListProductBatchesParams struct {
+	TenantID   uuid.UUID
+	ProductID  uuid.UUID
+	LocationID *uuid.UUID
+}
+
+type ListProductBatchesRow struct {
+	LocationID     uuid.UUID
+	LocationName   string
+	BatchID        *uuid.UUID
+	LotCode        *string
+	ExpiresOn      pgtype.Date
+	BatchCreatedAt *time.Time
+	IsExpired      bool
+	Quantity       pgtype.Numeric
+	AvgCost        pgtype.Numeric
+}
+
+// ListProductBatches returns one row per lot and location. A lot-tracked
+// product may keep an empty balance without a lot from before; it is left out.
+func (q *Queries) ListProductBatches(ctx context.Context, arg ListProductBatchesParams) ([]ListProductBatchesRow, error) {
+	rows, err := q.db.Query(ctx, listProductBatches, arg.TenantID, arg.ProductID, arg.LocationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProductBatchesRow{}
+	for rows.Next() {
+		var i ListProductBatchesRow
+		if err := rows.Scan(
+			&i.LocationID,
+			&i.LocationName,
+			&i.BatchID,
+			&i.LotCode,
+			&i.ExpiresOn,
+			&i.BatchCreatedAt,
+			&i.IsExpired,
+			&i.Quantity,
+			&i.AvgCost,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductInventoryRules = `-- name: ListProductInventoryRules :many
+
+SELECT p.id AS product_id,
+       (COALESCE(p.allow_negative_stock, t.allow_negative_stock) AND NOT p.requires_lot)::boolean AS allow_negative_stock,
+       p.requires_lot,
+       p.is_medicine
+FROM products AS p
+JOIN tenants AS t ON t.id = p.tenant_id
+WHERE p.tenant_id = $1 AND p.id = ANY($2::uuid[])
+ORDER BY p.id ASC
+FOR SHARE OF p
+`
+
+type ListProductInventoryRulesParams struct {
+	TenantID   uuid.UUID
+	ProductIds []uuid.UUID
+}
+
+type ListProductInventoryRulesRow struct {
+	ProductID          uuid.UUID
+	AllowNegativeStock bool
+	RequiresLot        bool
+	IsMedicine         bool
+}
+
+// Product rules ---------------------------------------------------------------
+// ListProductInventoryRules resolves each product's rules and keeps them from
+// changing until the transaction ends. allow_negative_stock is the product's
+// when set, otherwise its tenant's, and never applies to lot-tracked stock.
+// Lock products before their balances.
+func (q *Queries) ListProductInventoryRules(ctx context.Context, arg ListProductInventoryRulesParams) ([]ListProductInventoryRulesRow, error) {
+	rows, err := q.db.Query(ctx, listProductInventoryRules, arg.TenantID, arg.ProductIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProductInventoryRulesRow{}
+	for rows.Next() {
+		var i ListProductInventoryRulesRow
+		if err := rows.Scan(
+			&i.ProductID,
+			&i.AllowNegativeStock,
+			&i.RequiresLot,
+			&i.IsMedicine,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -156,6 +409,8 @@ SELECT m.id,
        l.name AS location_name,
        m.product_id,
        m.batch_id,
+       b.lot_code,
+       b.expires_on AS batch_expires_on,
        m.movement_type,
        m.quantity_delta,
        m.unit_cost,
@@ -166,6 +421,8 @@ SELECT m.id,
        m.reason,
        m.created_by,
        u.full_name AS created_by_name,
+       m.authorized_by,
+       a.full_name AS authorized_by_name,
        m.created_at,
        p.supplier_invoice_number AS purchase_invoice_number,
        s.name AS purchase_supplier_name
@@ -174,6 +431,10 @@ JOIN locations AS l
     ON l.tenant_id = m.tenant_id AND l.id = m.location_id
 JOIN users AS u
     ON u.tenant_id = m.tenant_id AND u.id = m.created_by
+LEFT JOIN users AS a
+    ON a.tenant_id = m.tenant_id AND a.id = m.authorized_by
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = m.tenant_id AND b.id = m.batch_id
 LEFT JOIN purchases AS p
     ON m.source_type = 'purchase' AND p.tenant_id = m.tenant_id AND p.id = m.source_id
 LEFT JOIN suppliers AS s
@@ -209,6 +470,8 @@ type ListProductMovementsRow struct {
 	LocationName          string
 	ProductID             uuid.UUID
 	BatchID               *uuid.UUID
+	LotCode               *string
+	BatchExpiresOn        pgtype.Date
 	MovementType          string
 	QuantityDelta         pgtype.Numeric
 	UnitCost              pgtype.Numeric
@@ -219,6 +482,8 @@ type ListProductMovementsRow struct {
 	Reason                *string
 	CreatedBy             uuid.UUID
 	CreatedByName         string
+	AuthorizedBy          *uuid.UUID
+	AuthorizedByName      *string
 	CreatedAt             time.Time
 	PurchaseInvoiceNumber *string
 	PurchaseSupplierName  *string
@@ -252,6 +517,8 @@ func (q *Queries) ListProductMovements(ctx context.Context, arg ListProductMovem
 			&i.LocationName,
 			&i.ProductID,
 			&i.BatchID,
+			&i.LotCode,
+			&i.BatchExpiresOn,
 			&i.MovementType,
 			&i.QuantityDelta,
 			&i.UnitCost,
@@ -262,6 +529,8 @@ func (q *Queries) ListProductMovements(ctx context.Context, arg ListProductMovem
 			&i.Reason,
 			&i.CreatedBy,
 			&i.CreatedByName,
+			&i.AuthorizedBy,
+			&i.AuthorizedByName,
 			&i.CreatedAt,
 			&i.PurchaseInvoiceNumber,
 			&i.PurchaseSupplierName,
@@ -375,6 +644,139 @@ func (q *Queries) ListProductStockBalancesWithLocation(ctx context.Context, arg 
 	return items, nil
 }
 
+const lockAllProductBalances = `-- name: LockAllProductBalances :many
+SELECT tenant_id, id, location_id, product_id, batch_id, quantity, avg_cost, created_at, updated_at FROM stock_balances
+WHERE tenant_id = $1 AND product_id = $2
+ORDER BY product_id ASC, batch_id ASC NULLS FIRST, location_id ASC
+FOR UPDATE
+`
+
+type LockAllProductBalancesParams struct {
+	TenantID  uuid.UUID
+	ProductID uuid.UUID
+}
+
+func (q *Queries) LockAllProductBalances(ctx context.Context, arg LockAllProductBalancesParams) ([]StockBalance, error) {
+	rows, err := q.db.Query(ctx, lockAllProductBalances, arg.TenantID, arg.ProductID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StockBalance{}
+	for rows.Next() {
+		var i StockBalance
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.LocationID,
+			&i.ProductID,
+			&i.BatchID,
+			&i.Quantity,
+			&i.AvgCost,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockProductForLotTracking = `-- name: LockProductForLotTracking :one
+SELECT id, requires_lot, is_medicine FROM products
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type LockProductForLotTrackingParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+type LockProductForLotTrackingRow struct {
+	ID          uuid.UUID
+	RequiresLot bool
+	IsMedicine  bool
+}
+
+func (q *Queries) LockProductForLotTracking(ctx context.Context, arg LockProductForLotTrackingParams) (LockProductForLotTrackingRow, error) {
+	row := q.db.QueryRow(ctx, lockProductForLotTracking, arg.TenantID, arg.ID)
+	var i LockProductForLotTrackingRow
+	err := row.Scan(&i.ID, &i.RequiresLot, &i.IsMedicine)
+	return i, err
+}
+
+const lockProductLocationBatches = `-- name: LockProductLocationBatches :many
+SELECT sb.id,
+       sb.location_id,
+       b.id AS batch_id,
+       sb.quantity,
+       sb.avg_cost,
+       b.expires_on,
+       b.created_at AS batch_created_at,
+       (b.expires_on < business_date(now()))::boolean AS is_expired
+FROM stock_balances AS sb
+JOIN inventory_batches AS b
+    ON b.tenant_id = sb.tenant_id AND b.product_id = sb.product_id AND b.id = sb.batch_id
+WHERE sb.tenant_id = $1
+  AND sb.product_id = $2
+  AND sb.location_id = ANY($3::uuid[])
+ORDER BY sb.product_id ASC, sb.batch_id ASC NULLS FIRST, sb.location_id ASC
+FOR UPDATE OF sb
+`
+
+type LockProductLocationBatchesParams struct {
+	TenantID    uuid.UUID
+	ProductID   uuid.UUID
+	LocationIds []uuid.UUID
+}
+
+type LockProductLocationBatchesRow struct {
+	ID             uuid.UUID
+	LocationID     uuid.UUID
+	BatchID        uuid.UUID
+	Quantity       pgtype.Numeric
+	AvgCost        pgtype.Numeric
+	ExpiresOn      pgtype.Date
+	BatchCreatedAt time.Time
+	IsExpired      bool
+}
+
+// LockProductLocationBatches locks a product's lot balances at some locations.
+// OF sb: kipu_app has no UPDATE on inventory_batches, so it cannot lock it.
+func (q *Queries) LockProductLocationBatches(ctx context.Context, arg LockProductLocationBatchesParams) ([]LockProductLocationBatchesRow, error) {
+	rows, err := q.db.Query(ctx, lockProductLocationBatches, arg.TenantID, arg.ProductID, arg.LocationIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockProductLocationBatchesRow{}
+	for rows.Next() {
+		var i LockProductLocationBatchesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LocationID,
+			&i.BatchID,
+			&i.Quantity,
+			&i.AvgCost,
+			&i.ExpiresOn,
+			&i.BatchCreatedAt,
+			&i.IsExpired,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockStockBalance = `-- name: LockStockBalance :one
 SELECT tenant_id, id, location_id, product_id, batch_id, quantity, avg_cost, created_at, updated_at FROM stock_balances
 WHERE tenant_id = $1
@@ -392,7 +794,8 @@ type LockStockBalanceParams struct {
 }
 
 // LockStockBalance locks one balance until the transaction ends. Callers that
-// lock several must go in (product_id, batch_id) ascending order.
+// lock several must go in (product_id, batch_id NULLS FIRST, location_id)
+// ascending order.
 func (q *Queries) LockStockBalance(ctx context.Context, arg LockStockBalanceParams) (StockBalance, error) {
 	row := q.db.QueryRow(ctx, lockStockBalance,
 		arg.TenantID,
@@ -413,6 +816,25 @@ func (q *Queries) LockStockBalance(ctx context.Context, arg LockStockBalancePara
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const movementExists = `-- name: MovementExists :one
+SELECT EXISTS (
+    SELECT 1 FROM inventory_movements
+    WHERE tenant_id = $1 AND id = $2
+)
+`
+
+type MovementExistsParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) MovementExists(ctx context.Context, arg MovementExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, movementExists, arg.TenantID, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const sumMovementQuantity = `-- name: SumMovementQuantity :one
@@ -519,6 +941,65 @@ func (q *Queries) SummarizeProductMovements(ctx context.Context, arg SummarizePr
 		&i.PriorCount,
 		&i.OpeningBalance,
 		&i.ClosingBalance,
+	)
+	return i, err
+}
+
+const tenantHasModule = `-- name: TenantHasModule :one
+SELECT EXISTS (
+    SELECT 1 FROM tenants
+    WHERE id = $1
+      AND enabled_modules @> jsonb_build_array($2::text)
+)
+`
+
+type TenantHasModuleParams struct {
+	TenantID uuid.UUID
+	Module   string
+}
+
+func (q *Queries) TenantHasModule(ctx context.Context, arg TenantHasModuleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, tenantHasModule, arg.TenantID, arg.Module)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const updateProductLotFlags = `-- name: UpdateProductLotFlags :one
+UPDATE products
+SET requires_lot = $3, is_medicine = $4
+WHERE tenant_id = $1 AND id = $2
+RETURNING tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at, requires_lot, is_medicine
+`
+
+type UpdateProductLotFlagsParams struct {
+	TenantID    uuid.UUID
+	ID          uuid.UUID
+	RequiresLot bool
+	IsMedicine  bool
+}
+
+func (q *Queries) UpdateProductLotFlags(ctx context.Context, arg UpdateProductLotFlagsParams) (Product, error) {
+	row := q.db.QueryRow(ctx, updateProductLotFlags,
+		arg.TenantID,
+		arg.ID,
+		arg.RequiresLot,
+		arg.IsMedicine,
+	)
+	var i Product
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.CategoryID,
+		&i.Name,
+		&i.BaseUnit,
+		&i.MinStock,
+		&i.AllowNegativeStock,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequiresLot,
+		&i.IsMedicine,
 	)
 	return i, err
 }

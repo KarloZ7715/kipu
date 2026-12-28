@@ -375,7 +375,7 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 			case errors.Is(err, inventory.ErrProductNotFound),
 				errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation:
 				return ErrCatalogChanged
-			case errors.Is(err, inventory.ErrInvalidMovement):
+			case errors.Is(err, inventory.ErrInvalidMovement), errors.Is(err, inventory.ErrBatchRequired):
 				return invalid("items", err.Error())
 			default:
 				return fmt.Errorf("purchasing: apply movements: %w", err)

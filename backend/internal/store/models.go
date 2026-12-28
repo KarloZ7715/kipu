@@ -64,6 +64,16 @@ type Category struct {
 	UpdatedAt time.Time
 }
 
+type InventoryBatch struct {
+	TenantID  uuid.UUID
+	ID        uuid.UUID
+	ProductID uuid.UUID
+	LotCode   string
+	ExpiresOn pgtype.Date
+	CreatedBy uuid.UUID
+	CreatedAt time.Time
+}
+
 type InventoryMovement struct {
 	TenantID      uuid.UUID
 	ID            uuid.UUID
@@ -81,6 +91,7 @@ type InventoryMovement struct {
 	Reason        *string
 	BalanceAfter  pgtype.Numeric
 	AvgCostAfter  pgtype.Numeric
+	AuthorizedBy  *uuid.UUID
 }
 
 type Location struct {
@@ -103,6 +114,8 @@ type Product struct {
 	IsActive           bool
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	RequiresLot        bool
+	IsMedicine         bool
 }
 
 type ProductPresentation struct {

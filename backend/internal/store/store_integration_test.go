@@ -80,8 +80,9 @@ type seededUser struct {
 	categoryID     uuid.UUID
 	productID      uuid.UUID
 	presentationID uuid.UUID
-	// movementID is set after seedStock.
+	// movementID and batchID are set after seedStock.
 	movementID uuid.UUID
+	batchID    uuid.UUID
 	// supplierID and purchaseID are set after seedPurchase.
 	supplierID uuid.UUID
 	purchaseID uuid.UUID

@@ -158,7 +158,7 @@ const createProduct = `-- name: CreateProduct :one
 
 INSERT INTO products (tenant_id, category_id, name, base_unit, min_stock, allow_negative_stock)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at
+RETURNING tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at, requires_lot, is_medicine
 `
 
 type CreateProductParams struct {
@@ -192,6 +192,8 @@ func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (P
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequiresLot,
+		&i.IsMedicine,
 	)
 	return i, err
 }
@@ -383,7 +385,7 @@ func (q *Queries) GetPresentationByBarcode(ctx context.Context, arg GetPresentat
 }
 
 const getProduct = `-- name: GetProduct :one
-SELECT tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at FROM products
+SELECT tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at, requires_lot, is_medicine FROM products
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -406,6 +408,8 @@ func (q *Queries) GetProduct(ctx context.Context, arg GetProductParams) (Product
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequiresLot,
+		&i.IsMedicine,
 	)
 	return i, err
 }
@@ -659,7 +663,7 @@ func (q *Queries) ListProductNames(ctx context.Context, tenantID uuid.UUID) ([]L
 }
 
 const listProducts = `-- name: ListProducts :many
-SELECT tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at FROM products
+SELECT tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at, requires_lot, is_medicine FROM products
 WHERE tenant_id = $1
 ORDER BY name, id
 `
@@ -684,6 +688,8 @@ func (q *Queries) ListProducts(ctx context.Context, tenantID uuid.UUID) ([]Produ
 			&i.IsActive,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RequiresLot,
+			&i.IsMedicine,
 		); err != nil {
 			return nil, err
 		}
@@ -696,7 +702,7 @@ func (q *Queries) ListProducts(ctx context.Context, tenantID uuid.UUID) ([]Produ
 }
 
 const listProductsFiltered = `-- name: ListProductsFiltered :many
-SELECT p.tenant_id, p.id, p.category_id, p.name, p.base_unit, p.min_stock, p.allow_negative_stock, p.is_active, p.created_at, p.updated_at FROM products AS p
+SELECT p.tenant_id, p.id, p.category_id, p.name, p.base_unit, p.min_stock, p.allow_negative_stock, p.is_active, p.created_at, p.updated_at, p.requires_lot, p.is_medicine FROM products AS p
 WHERE p.tenant_id = $1
   AND ($2::uuid IS NULL OR p.category_id = $2::uuid)
   AND ($3::boolean IS NULL OR p.is_active = $3::boolean)
@@ -765,6 +771,8 @@ func (q *Queries) ListProductsFiltered(ctx context.Context, arg ListProductsFilt
 			&i.IsActive,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RequiresLot,
+			&i.IsMedicine,
 		); err != nil {
 			return nil, err
 		}
@@ -1010,7 +1018,7 @@ SET category_id          = $1,
     allow_negative_stock = $5,
     is_active            = $6
 WHERE tenant_id = $7 AND id = $8
-RETURNING tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at
+RETURNING tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at, requires_lot, is_medicine
 `
 
 type UpdateProductParams struct {
@@ -1047,6 +1055,8 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) (P
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequiresLot,
+		&i.IsMedicine,
 	)
 	return i, err
 }

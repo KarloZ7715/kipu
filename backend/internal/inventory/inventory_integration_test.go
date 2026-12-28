@@ -207,12 +207,13 @@ func ptr[T any](v T) *T { return &v }
 
 func TestApplyMovementsRecordsKardexAndBalances(t *testing.T) {
 	tx := rolledBack(t, appPool(t, 0))
-	f := seed(t, tx, true, nil, nil)
-	lot := ptr(uuid.New())
+	f := seed(t, tx, true, nil, nil, nil)
+	f.trackLots(t, tx, 2)
+	lot := ptr(f.lot(t, tx, 2, "L1", 30))
 
-	// Product 1 comes first so the input order differs from the lock order.
+	// Product 2 comes first so the input order differs from the lock order.
 	input := []inventory.Movement{
-		f.movement(1, lot, inventory.MovementPurchaseIn, 3000),
+		f.movement(2, lot, inventory.MovementPurchaseIn, 3000),
 		f.movement(0, nil, inventory.MovementInitialStock, 10000),
 		f.movement(0, nil, inventory.MovementSaleOut, -2500),
 		f.movement(1, nil, inventory.MovementAdjustmentIn, 1250),
@@ -234,7 +235,7 @@ func TestApplyMovementsRecordsKardexAndBalances(t *testing.T) {
 	}
 
 	f.requireBalance(t, tx, 0, nil, 7500)
-	f.requireBalance(t, tx, 1, lot, 3000)
+	f.requireBalance(t, tx, 2, lot, 3000)
 	f.requireBalance(t, tx, 1, nil, 1250)
 
 	// A later call adds to the same balances.
@@ -342,12 +343,13 @@ func TestConcurrentApplyMovementsDoNotDeadlock(t *testing.T) {
 		products  = 4
 	)
 	pool := appPool(t, workers+2)
-	f := seed(t, pool, true, nil, nil, nil, nil)
-	lot := ptr(uuid.New())
+	f := seed(t, pool, true, nil, nil, nil, nil, nil, nil)
+	f.trackLots(t, pool, products)
+	lot := ptr(f.lot(t, pool, products, "L1", 30))
 
-	// Products 0-3 start with stock; the lot of product 0 has no balance yet,
-	// so the workers also race to create it.
-	initial := make([]inventory.Movement, 0, products)
+	// Products 0-3 and the lot of product 4 start with stock. Product 5 has no
+	// balance yet, so the workers also race to create it.
+	initial := []inventory.Movement{f.movement(products, lot, inventory.MovementPurchaseIn, 1_000_000)}
 	for p := range products {
 		initial = append(initial, f.movement(p, nil, inventory.MovementInitialStock, 1_000_000))
 	}
@@ -365,7 +367,10 @@ func TestConcurrentApplyMovementsDoNotDeadlock(t *testing.T) {
 			rng := rand.New(rand.NewPCG(uint64(w), 7)) //nolint:gosec // G404: test shuffling, not security.
 			<-start
 			for range rounds {
-				sale := []inventory.Movement{f.movement(0, lot, inventory.MovementSaleOut, -saleMilli)}
+				sale := []inventory.Movement{
+					f.movement(products, lot, inventory.MovementSaleOut, -saleMilli),
+					f.movement(products+1, nil, inventory.MovementSaleOut, -saleMilli),
+				}
 				for p := range products {
 					sale = append(sale, f.movement(p, nil, inventory.MovementSaleOut, -saleMilli))
 				}
@@ -387,7 +392,8 @@ func TestConcurrentApplyMovementsDoNotDeadlock(t *testing.T) {
 	for p := range products {
 		f.requireBalance(t, pool, p, nil, 1_000_000-sold)
 	}
-	f.requireBalance(t, pool, 0, lot, -sold)
+	f.requireBalance(t, pool, products, lot, 1_000_000-sold)
+	f.requireBalance(t, pool, products+1, nil, -sold)
 }
 
 func (f fixture) balanceWithAvgCost(t *testing.T, db database.Beginner, product int, batchID *uuid.UUID) (qtyMilli, avgCostMicros int64, ok bool) {
@@ -551,8 +557,10 @@ func (f fixture) requireBalanceAndAvgCost(t *testing.T, db database.Beginner, pr
 
 func TestApplyMovementsMovingWeightedAverageCost(t *testing.T) {
 	tx := rolledBack(t, appPool(t, 0))
-	f := seed(t, tx, true, nil, nil, nil, nil)
-	lot := ptr(uuid.New())
+	f := seed(t, tx, true, nil, nil, nil, nil, nil)
+	f.trackLots(t, tx, 4)
+	lot := ptr(f.lot(t, tx, 4, "L1", 30))
+	otherLot := ptr(f.lot(t, tx, 4, "L2", 60))
 
 	// Product 0: zero -> 10 @ $100 -> +5 @ $130 => 15 @ $110.
 	// Sale, return_in, adjustment_in, writeoff must leave avg_cost unchanged.
@@ -574,12 +582,15 @@ func TestApplyMovementsMovingWeightedAverageCost(t *testing.T) {
 	}
 	f.requireBalanceAndAvgCost(t, tx, 0, nil, 14_000, 110*inventory.CostScale)
 
-	// Separate lot on Product 0 tracks its own independent average cost.
-	if _, err := f.apply(t, tx, f.purchase(0, lot, 4_000, 250*inventory.CostScale)); err != nil {
-		t.Fatalf("product 0 lot purchase: %v", err)
+	// Each lot of Product 4 tracks its own independent average cost.
+	if _, err := f.apply(t, tx,
+		f.purchase(4, lot, 4_000, 250*inventory.CostScale),
+		f.purchase(4, otherLot, 1_000, 90*inventory.CostScale),
+	); err != nil {
+		t.Fatalf("product 4 lot purchases: %v", err)
 	}
-	f.requireBalanceAndAvgCost(t, tx, 0, lot, 4_000, 250*inventory.CostScale)
-	f.requireBalanceAndAvgCost(t, tx, 0, nil, 14_000, 110*inventory.CostScale)
+	f.requireBalanceAndAvgCost(t, tx, 4, lot, 4_000, 250*inventory.CostScale)
+	f.requireBalanceAndAvgCost(t, tx, 4, otherLot, 1_000, 90*inventory.CostScale)
 
 	// Product 1: negative stock (-5) -> buy 2 @ $200 => -3 @ $200 -> buy 10 @ $300 => 7 @ $300.
 	if _, err := f.apply(t, tx, f.movement(1, nil, inventory.MovementSaleOut, -5_000)); err != nil {

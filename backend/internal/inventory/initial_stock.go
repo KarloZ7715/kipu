@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/KarloZ7715/kipu/backend/internal/auth"
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
 
@@ -66,14 +65,14 @@ type initialBalanceAcc struct {
 // the corresponding stock_balances rows with their initial quantity and
 // weighted average cost inside tx.
 //
-// tx must come from database.WithTenant for the principal's tenant, and the
+// Lots follow the same rules as in ApplyMovements. tx must come from database.WithTenant for the principal's tenant, and the
 // caller commits or rolls it back together with the newly created products.
 // Because stock_balances are inserted without ON CONFLICT, calling this for a
 // (location, product, batch) that already has a balance fails loudly.
 func ApplyInitialStock(ctx context.Context, tx pgx.Tx, source Source, items []InitialStockItem) error {
-	principal, ok := auth.PrincipalFromContext(ctx)
-	if !ok || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil {
-		return ErrNoPrincipal
+	principal, err := requirePrincipal(ctx)
+	if err != nil {
+		return err
 	}
 	if err := source.validate(); err != nil {
 		return err
@@ -82,13 +81,26 @@ func ApplyInitialStock(ctx context.Context, tx pgx.Tx, source Source, items []In
 		return nil
 	}
 
+	productIDs := make([]uuid.UUID, len(items))
+	for i, item := range items {
+		if err := item.validate(); err != nil {
+			return fmt.Errorf("initial stock item %d: %w", i, err)
+		}
+		productIDs[i] = item.ProductID
+	}
+	q := store.New(tx)
+	rules, err := lockProductRules(ctx, q, principal.TenantID, productIDs)
+	if err != nil {
+		return err
+	}
+
 	sourceType := string(source.Type)
 	movParams := make([]store.BatchCreateMovementsParams, 0, len(items))
 	accOrder := make([]initialBalanceKey, 0, len(items))
 	accByKey := make(map[initialBalanceKey]*initialBalanceAcc, len(items))
 
 	for i, item := range items {
-		if err := item.validate(); err != nil {
+		if err := checkBatchRule(rules[item.ProductID], source.Type, item.BatchID); err != nil {
 			return fmt.Errorf("initial stock item %d: %w", i, err)
 		}
 
@@ -168,8 +180,6 @@ func ApplyInitialStock(ctx context.Context, tx pgx.Tx, source Source, items []In
 			AvgCost:    toNumeric(avgCostMicros, costExp),
 		})
 	}
-
-	q := store.New(tx)
 
 	if len(movParams) > 0 {
 		if err := execBatch("movement", q.BatchCreateMovements(ctx, movParams)); err != nil {
