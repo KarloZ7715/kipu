@@ -2,7 +2,7 @@ import { addDays } from '@/lib/dates'
 import type { BaseUnit } from '@/lib/money'
 import type { KardexMovementType } from '@/providers/inventory-provider'
 
-export type MovementDirection = 'in' | 'out' | 'loss'
+export type MovementDirection = 'in' | 'out' | 'loss' | 'cost'
 
 export type MovementTypeMeta = {
   value: KardexMovementType
@@ -60,6 +60,18 @@ export const MOVEMENT_TYPES: Record<KardexMovementType, MovementTypeMeta> = {
     noneLabel: 'bajas',
     filterHint: 'daño, vencido, pérdida',
   },
+  cost_adjustment: {
+    value: 'cost_adjustment',
+    label: 'Corrección de costo',
+    dir: 'cost',
+    noneLabel: 'correcciones de costo',
+  },
+  purchase_reversal: {
+    value: 'purchase_reversal',
+    label: 'Reversa de compra',
+    dir: 'out',
+    noneLabel: 'reversas de compra',
+  },
 }
 
 export const INBOUND_TYPES: ReadonlyArray<MovementTypeMeta> = [
@@ -73,6 +85,11 @@ export const OUTBOUND_TYPES: ReadonlyArray<MovementTypeMeta> = [
   MOVEMENT_TYPES.sale_out,
   MOVEMENT_TYPES.adjustment_out,
   MOVEMENT_TYPES.writeoff,
+  MOVEMENT_TYPES.purchase_reversal,
+]
+
+export const COST_TYPES: ReadonlyArray<MovementTypeMeta> = [
+  MOVEMENT_TYPES.cost_adjustment,
 ]
 
 const ALL_MOVEMENT_TYPE_VALUES = new Set<string>(Object.keys(MOVEMENT_TYPES))

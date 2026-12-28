@@ -94,21 +94,47 @@ func movingAverageCost(qtyMilli, avgMicros, inQtyMilli, inCostMicros int64) (int
 	return roundHalfUpDiv(value, big.NewInt(qtyMilli+inQtyMilli))
 }
 
+// parseDecimal returns raw, an unsigned decimal with at most intDigits integer
+// digits and exp decimals, scaled by 10^exp. intDigits+exp must not exceed 18.
+func parseDecimal(raw string, intDigits, exp int) (int64, bool) {
+	whole, frac, hasDot := strings.Cut(raw, ".")
+	if len(whole) < 1 || len(whole) > intDigits || len(frac) > exp || (hasDot && frac == "") {
+		return 0, false
+	}
+	digits := whole + frac + strings.Repeat("0", exp-len(frac))
+	if strings.Trim(digits, "0123456789") != "" {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(digits, 10, 64)
+	return v, err == nil
+}
+
 // ParseQuantity returns a positive quantity, such as "12.5", in thousandths. It
 // returns a *ValidationError for more than 11 integer digits or 3 decimals.
 func ParseQuantity(raw string) (int64, error) {
-	whole, frac, hasDot := strings.Cut(raw, ".")
-	digits := whole + frac + strings.Repeat("0", max(0, qtyExp-len(frac)))
-	if len(whole) < 1 || len(whole) > qtyIntDigits || len(frac) > qtyExp || (hasDot && frac == "") ||
-		strings.Trim(digits, "0123456789") != "" {
+	milli, ok := parseDecimal(raw, qtyIntDigits, qtyExp)
+	if !ok {
 		return 0, &ValidationError{Field: "quantity", Message: "must be a number with up to 11 digits and 3 decimals"}
 	}
-	milli, err := strconv.ParseInt(digits, 10, 64)
-	if err != nil || milli == 0 {
+	if milli == 0 {
 		return 0, &ValidationError{Field: "quantity", Message: "must be greater than zero"}
 	}
 	return milli, nil
 }
+
+// ParseCost returns a unit cost of zero or more, such as "12.5", in millionths.
+// It returns a *ValidationError on field for more than 12 integer digits or 6
+// decimals.
+func ParseCost(field, raw string) (int64, error) {
+	micros, ok := parseDecimal(raw, costIntDigits, costExp)
+	if !ok {
+		return 0, &ValidationError{Field: field, Message: "must be a number with up to 12 digits and 6 decimals"}
+	}
+	return micros, nil
+}
+
+// FormatCost formats millionths with exactly 6 decimals.
+func FormatCost(micros int64) string { return formatScaledInt(micros, costExp) }
 
 // FormatQuantity formats thousandths with exactly 3 decimals.
 func FormatQuantity(milli int64) string { return formatScaledInt(milli, qtyExp) }

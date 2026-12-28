@@ -30,11 +30,17 @@ const (
 	// MaxReasonLength is the maximum length of a movement reason in runes.
 	MaxReasonLength = 500
 
+	// MaxMoneyCents matches JS Number.MAX_SAFE_INTEGER so frontend consumers
+	// never lose precision.
+	MaxMoneyCents int64 = 9_007_199_254_740_991
+
 	qtyExp  = 3
 	costExp = 6
 
-	// qtyIntDigits is how many integer digits fit NUMERIC(14,3).
-	qtyIntDigits = 11
+	// qtyIntDigits and costIntDigits are how many integer digits fit
+	// NUMERIC(14,3) and NUMERIC(18,6).
+	qtyIntDigits  = 11
+	costIntDigits = 12
 
 	// The largest absolute values that fit NUMERIC(14,3) and NUMERIC(18,6).
 	maxQtyMilli   = 99_999_999_999_999

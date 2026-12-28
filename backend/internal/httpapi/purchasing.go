@@ -52,7 +52,7 @@ type PurchaseBody struct {
 	LocationName          string    `json:"location_name" doc:"Receiving location name."`
 	SupplierInvoiceNumber *string   `json:"supplier_invoice_number" doc:"Optional supplier invoice number."`
 	PurchasedOn           string    `json:"purchased_on" doc:"Purchase date (YYYY-MM-DD)."`
-	Status                string    `json:"status" enum:"received" doc:"Purchase status."`
+	Status                string    `json:"status" enum:"received,reversed" doc:"Purchase status."`
 	FiscalProfileID       uuid.UUID `json:"fiscal_profile_id" doc:"Fiscal profile in force on purchased_on."`
 	SubtotalCents         int64     `json:"subtotal_cents" doc:"Sum of tax_base_cents."`
 	TaxTotalCents         int64     `json:"tax_total_cents" doc:"Sum of tax_amount_cents."`
@@ -60,6 +60,52 @@ type PurchaseBody struct {
 	CreatedBy             uuid.UUID `json:"created_by" doc:"User ID that recorded the reception."`
 	CreatedByName         string    `json:"created_by_name" doc:"Full name of the user that recorded the reception."`
 	CreatedAt             time.Time `json:"created_at" doc:"Reception timestamp."`
+
+	Reversal *PurchaseReversalBody `json:"reversal,omitempty" required:"false" doc:"Who reversed the purchase, when, and why. Present when status is reversed."`
+}
+
+// PurchaseReversalBody is who undid a purchase, when, and why.
+type PurchaseReversalBody struct {
+	ID            uuid.UUID `json:"id" doc:"Reversal ID."`
+	Reason        string    `json:"reason" doc:"Why the purchase was reversed."`
+	CreatedBy     uuid.UUID `json:"created_by" doc:"User ID that reversed it."`
+	CreatedByName string    `json:"created_by_name" doc:"Full name of the user that reversed it."`
+	CreatedAt     time.Time `json:"created_at" doc:"Reversal timestamp."`
+}
+
+// PurchaseReversalBalanceBody is what a reversal does to one balance.
+type PurchaseReversalBalanceBody struct {
+	LocationID     uuid.UUID  `json:"location_id" doc:"Location ID."`
+	LocationName   string     `json:"location_name" doc:"Location name."`
+	ProductID      uuid.UUID  `json:"product_id" doc:"Product ID."`
+	ProductName    string     `json:"product_name" doc:"Product name."`
+	BaseUnit       string     `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Product base inventory unit."`
+	BatchID        *uuid.UUID `json:"batch_id" doc:"Lot ID, or null for untracked stock."`
+	LotCode        *string    `json:"lot_code" doc:"Lot code, or null for untracked stock."`
+	QuantityBefore string     `json:"quantity_before" doc:"Current stock in base units (3-decimal string)."`
+	AvgCostBefore  string     `json:"avg_cost_before" doc:"Current average cost per base unit in pesos (6-decimal string)."`
+	QuantityAfter  string     `json:"quantity_after" doc:"Stock left after reversing, in base units (3-decimal string)."`
+	AvgCostAfter   *string    `json:"avg_cost_after" doc:"Average cost after reversing (6-decimal string), or null when this balance blocks the reversal."`
+}
+
+// PurchaseReversalBlockerBody is one reason why one balance blocks a reversal.
+type PurchaseReversalBlockerBody struct {
+	Code       string     `json:"code" enum:"insufficient_quantity,negative_value,value_without_stock,stock_depleted_since,cost_corrected_since,batch_expired,cost_out_of_range" doc:"Why the reversal is blocked."`
+	Remedy     string     `json:"remedy" enum:"cost_adjustment,dispose_batch" doc:"What to do instead."`
+	LocationID uuid.UUID  `json:"location_id" doc:"Location ID."`
+	ProductID  uuid.UUID  `json:"product_id" doc:"Product ID."`
+	BatchID    *uuid.UUID `json:"batch_id" doc:"Lot ID, or null for untracked stock."`
+	Message    string     `json:"message" doc:"Explanation."`
+}
+
+// PurchaseReversalPreviewOutput is what reversing a purchase would do.
+type PurchaseReversalPreviewOutput struct {
+	Body struct {
+		PurchaseID uuid.UUID                     `json:"purchase_id" doc:"Purchase ID."`
+		CanReverse bool                          `json:"can_reverse" doc:"Whether there are no blockers."`
+		Balances   []PurchaseReversalBalanceBody `json:"balances" nullable:"false" doc:"Effect on each location, product, and lot."`
+		Blockers   []PurchaseReversalBlockerBody `json:"blockers" nullable:"false" doc:"Every reason why the purchase cannot be reversed."`
+	}
 }
 
 // PurchaseItemBody is one line of a posted purchase reception.
@@ -149,6 +195,13 @@ type listPurchasesInput struct {
 	Offset     int32  `query:"offset" default:"0" minimum:"0" doc:"Number of items to skip."`
 }
 
+type reversePurchaseInput struct {
+	ID   uuid.UUID `path:"id" doc:"Purchase ID."`
+	Body struct {
+		Reason string `json:"reason" minLength:"1" maxLength:"500" doc:"Why the purchase is reversed."`
+	}
+}
+
 type purchaseItemCreateFields struct {
 	PresentationID uuid.UUID `json:"presentation_id" doc:"Active presentation ID."`
 	Quantity       string    `json:"quantity" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Positive quantity in presentations."`
@@ -176,6 +229,7 @@ type createPurchaseInput struct {
 func registerPurchasing(api huma.API, db database.Beginner) {
 	supplierAdmins := requireRoles(auth.RoleOwner, auth.RoleAdmin)
 	purchasingStaff := requireRoles(auth.RoleOwner, auth.RoleAdmin, auth.RoleWarehouse)
+	costManagers := requireRoles(auth.RoleOwner, auth.RoleAdmin)
 
 	// Suppliers -------------------------------------------------------------
 
@@ -379,6 +433,77 @@ func registerPurchasing(api huma.API, db database.Beginner) {
 		}
 		return &PurchaseDetailOutput{Body: purchaseDetailToBody(detail)}, nil
 	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "preview-purchase-reversal",
+		Method:      http.MethodGet,
+		Path:        "/purchases/{id}/reversal-preview",
+		Summary:     "Preview what reversing a purchase would do",
+		Description: "Changes and reserves nothing, so later movements can change the answer. Returns 409 when the purchase is already reversed.",
+		Tags:        []string{"Purchasing"},
+		Security:    costManagers,
+	}, func(ctx context.Context, input *idPathInput) (*PurchaseReversalPreviewOutput, error) {
+		plan, err := purchasing.PlanPurchaseReversal(ctx, db, input.ID)
+		if err != nil {
+			return nil, mapPurchasingError(err)
+		}
+		return reversalPreviewToOutput(input.ID, plan), nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "reverse-purchase",
+		Method:        http.MethodPost,
+		Path:          "/purchases/{id}/reversal",
+		Summary:       "Reverse a whole purchase",
+		Description:   "Takes the purchased stock and its cost back out, and frees the supplier invoice number. Returns 409 when the purchase is already reversed, without error details, or when it is blocked, with one error per blocker.",
+		Tags:          []string{"Purchasing"},
+		Security:      costManagers,
+		DefaultStatus: http.StatusCreated,
+	}, func(ctx context.Context, input *reversePurchaseInput) (*PurchaseDetailOutput, error) {
+		detail, err := purchasing.ReversePurchase(ctx, db, input.ID, input.Body.Reason)
+		if err != nil {
+			return nil, mapPurchasingError(err)
+		}
+		return &PurchaseDetailOutput{Body: purchaseDetailToBody(detail)}, nil
+	})
+}
+
+func reversalPreviewToOutput(purchaseID uuid.UUID, plan inventory.ReversalPlan) *PurchaseReversalPreviewOutput {
+	out := &PurchaseReversalPreviewOutput{}
+	out.Body.PurchaseID = purchaseID
+	out.Body.CanReverse = len(plan.Blockers) == 0
+	out.Body.Balances = make([]PurchaseReversalBalanceBody, len(plan.Balances))
+	for i, b := range plan.Balances {
+		body := PurchaseReversalBalanceBody{
+			LocationID:     b.LocationID,
+			LocationName:   b.LocationName,
+			ProductID:      b.ProductID,
+			ProductName:    b.ProductName,
+			BaseUnit:       b.BaseUnit,
+			BatchID:        b.BatchID,
+			LotCode:        b.LotCode,
+			QuantityBefore: inventory.FormatQuantity(b.QtyBeforeMilli),
+			AvgCostBefore:  inventory.FormatCost(b.AvgCostBeforeMicros),
+			QuantityAfter:  inventory.FormatQuantity(b.QtyAfterMilli),
+		}
+		if b.AvgCostAfterMicros != nil {
+			after := inventory.FormatCost(*b.AvgCostAfterMicros)
+			body.AvgCostAfter = &after
+		}
+		out.Body.Balances[i] = body
+	}
+	out.Body.Blockers = make([]PurchaseReversalBlockerBody, len(plan.Blockers))
+	for i, b := range plan.Blockers {
+		out.Body.Blockers[i] = PurchaseReversalBlockerBody{
+			Code:       string(b.Code),
+			Remedy:     string(b.Remedy),
+			LocationID: b.LocationID,
+			ProductID:  b.ProductID,
+			BatchID:    b.BatchID,
+			Message:    b.Message,
+		}
+	}
+	return out
 }
 
 func parseOptionalQueryUUID(location, raw string) (*uuid.UUID, error) {
@@ -413,6 +538,7 @@ func purchaseToBody(p purchasing.Purchase) PurchaseBody {
 		CreatedBy:             p.CreatedBy,
 		CreatedByName:         p.CreatedByName,
 		CreatedAt:             p.CreatedAt,
+		Reversal:              (*PurchaseReversalBody)(p.Reversal),
 	}
 }
 
@@ -455,7 +581,32 @@ func mapPurchasingError(err error) error {
 		})
 	}
 
+	var blocked *inventory.ReversalBlockedError
+	if errors.As(err, &blocked) {
+		details := make([]error, len(blocked.Blockers))
+		for i, b := range blocked.Blockers {
+			var batchID any
+			if b.BatchID != nil {
+				batchID = b.BatchID.String()
+			}
+			details[i] = &huma.ErrorDetail{
+				Location: "path.id",
+				Message:  b.Message,
+				Value: map[string]any{
+					"code": string(b.Code), "remedy": string(b.Remedy), "batch_id": batchID,
+					"location_id": b.LocationID.String(), "product_id": b.ProductID.String(),
+				},
+			}
+		}
+		return huma.Error409Conflict("purchase cannot be reversed", details...)
+	}
+
 	switch {
+	case errors.Is(err, inventory.ErrForbidden):
+		return huma.Error403Forbidden("only an owner or admin can reverse purchases")
+	case errors.Is(err, purchasing.ErrAlreadyReversed):
+		// No details, which tells it apart from a blocked reversal.
+		return huma.Error409Conflict("purchase is already reversed")
 	case errors.Is(err, purchasing.ErrNotFound):
 		return huma.Error404NotFound("resource not found")
 	case errors.Is(err, purchasing.ErrCatalogChanged):

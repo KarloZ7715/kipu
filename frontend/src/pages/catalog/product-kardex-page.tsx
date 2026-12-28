@@ -34,6 +34,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { dateInColombia, todayInColombia } from '@/lib/dates'
 import {
   buildEmptyFilterMessage,
+  COST_TYPES,
   formatLongDay,
   formatMarginDay,
   formatPlural,
@@ -71,6 +72,7 @@ const TYPE_SELECT_ITEMS = [
   { value: ALL_TYPES_VALUE, label: 'Entradas y salidas' },
   ...INBOUND_TYPES.map((t) => ({ value: t.value, label: t.label })),
   ...OUTBOUND_TYPES.map((t) => ({ value: t.value, label: t.label })),
+  ...COST_TYPES.map((t) => ({ value: t.value, label: t.label })),
 ]
 
 type LocationSummary = {
@@ -215,7 +217,14 @@ function KardexMovementRow({
 }: KardexMovementRowProps) {
   const meta = MOVEMENT_TYPES[m.type]
   const isIn = meta.dir === 'in'
-  const purchaseId = m.source?.type === 'purchase' ? m.source.id : null
+  const isOut = meta.dir === 'out' || meta.dir === 'loss'
+  const isReversal = m.type === 'purchase_reversal'
+  const fromPurchase =
+    m.source?.type === 'purchase' || m.source?.type === 'purchase_reversal'
+  // A reversal's source.id is the reversal's, not the purchase's.
+  const purchaseId =
+    m.source?.purchase_id ??
+    (m.source?.type === 'purchase' ? m.source.id : null)
   const canOpenPurchase = Boolean(canSeeCosts && purchaseId)
 
   const rowRef = useRef<HTMLTableRowElement | null>(null)
@@ -254,6 +263,7 @@ function KardexMovementRow({
       role="row"
       data-movement-id={m.id}
       data-dir={meta.dir}
+      data-type={m.type}
       data-selected={selected ? '' : undefined}
       className={canOpenPurchase ? 'kx-mv k-row' : 'kx-mv'}
       onClick={canOpenPurchase ? handleRowClick : undefined}
@@ -275,7 +285,7 @@ function KardexMovementRow({
           {showingAllSedes && (
             <span className="kx-sede-in">{m.location_name}</span>
           )}
-          {m.source?.type === 'purchase' ? (
+          {m.source && fromPurchase ? (
             <div className="kx-detail">
               {canOpenPurchase ? (
                 <button
@@ -320,6 +330,7 @@ function KardexMovementRow({
           ) : m.reason ? (
             <ReasonNote text={m.reason} />
           ) : null}
+          {isReversal && m.reason ? <ReasonNote text={m.reason} /> : null}
         </div>
       </td>
 
@@ -336,7 +347,7 @@ function KardexMovementRow({
       </td>
 
       <td role="cell" className="kx-r kx-out">
-        {!isIn ? (
+        {isOut ? (
           <QuantityCell raw={m.quantity_delta} places={places} sign />
         ) : null}
       </td>
@@ -347,7 +358,9 @@ function KardexMovementRow({
 
       {canSeeCosts && (
         <td role="cell" className="kx-r kx-cpu" data-unit={unitShort}>
-          {isIn && m.cost ? <CostValue raw={m.cost.unit_cost} /> : null}
+          {(isIn || isReversal) && m.cost ? (
+            <CostValue raw={m.cost.unit_cost} />
+          ) : null}
         </td>
       )}
 
@@ -926,6 +939,14 @@ export function ProductKardexPage() {
                   {OUTBOUND_TYPES.map((t) => (
                     <SelectItem key={t.value} value={t.value}>
                       {t.filterHint ? `${t.label} (${t.filterHint})` : t.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+                <SelectGroup>
+                  <SelectLabel>Costos</SelectLabel>
+                  {COST_TYPES.map((t) => (
+                    <SelectItem key={t.value} value={t.value}>
+                      {t.label}
                     </SelectItem>
                   ))}
                 </SelectGroup>

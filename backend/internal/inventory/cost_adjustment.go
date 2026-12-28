@@ -151,7 +151,7 @@ func adjustCost(ctx context.Context, tx pgx.Tx, principal auth.Principal, in Cos
 	valueDelta := new(big.Int)
 	if b.qtyMilli > 0 {
 		valueDelta = divHalfUp(stockValue(b.qtyMilli, in.NewUnitCostMicros-before), big.NewInt(nanosPerCent))
-		if !valueDelta.IsInt64() {
+		if valueDelta.CmpAbs(big.NewInt(MaxMoneyCents)) > 0 {
 			return CostAdjustmentResult{}, &ValidationError{Field: "new_unit_cost", Message: "changes the stock value beyond the supported range"}
 		}
 	}
