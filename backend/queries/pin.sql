@@ -10,7 +10,7 @@ ORDER BY full_name, id;
 -- name: GetPINCandidateForUpdate :one
 -- Locks the row so concurrent attempts on the same user are counted one at a
 -- time and cannot overshoot the lockout threshold.
-SELECT id AS user_id, full_name, role, is_active, pin_hash, pin_failed_attempts, pin_locked_until
+SELECT id AS user_id, full_name, role, is_active, session_version, pin_hash, pin_failed_attempts, pin_locked_until
 FROM users
 WHERE tenant_id = $1 AND id = $2
 FOR UPDATE;

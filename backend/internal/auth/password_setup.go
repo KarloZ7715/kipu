@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/KarloZ7715/kipu/backend/internal/database"
 	"github.com/KarloZ7715/kipu/backend/internal/store"
@@ -22,9 +23,15 @@ const (
 	// MinPasswordLength and MaxPasswordLength bound a password, in characters.
 	MinPasswordLength = 10
 	MaxPasswordLength = 256
+
+	pgUniqueViolation = "23505"
+	constraintEmail   = "auth_identities_pkey"
 )
 
 var (
+	// ErrEmailTaken is returned when the email already belongs to a user of any
+	// business: one email enters one business.
+	ErrEmailTaken = errors.New("auth: email already in use")
 	// ErrInvalidPasswordSetup is returned for an unknown email and for a wrong,
 	// used, or expired access, so callers cannot tell those cases apart.
 	ErrInvalidPasswordSetup = errors.New("auth: password setup access is not valid")
@@ -53,36 +60,45 @@ func hashSetupToken(token string) []byte {
 	return sum[:]
 }
 
-// CreateUserWithSetup adds a user who enters with email and password, without
-// anyone knowing that password: it starts as a random value that is discarded,
-// and the returned access lets the user choose theirs. tx must be scoped to
-// tenantID.
-func CreateUserWithSetup(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, fullName, role, email string) (uuid.UUID, PasswordSetup, error) {
+// CreateUser adds a user who cannot enter yet: the password is a random value
+// that is discarded. Give access with GrantPasswordAccess or AssignPIN in the
+// same transaction. tx must be scoped to tenantID.
+func CreateUser(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, fullName, role string) (uuid.UUID, error) {
 	unknown, err := HashPassword(rand.Text())
 	if err != nil {
-		return uuid.Nil, PasswordSetup{}, err
+		return uuid.Nil, err
 	}
-
-	q := store.New(tx)
-	user, err := q.CreateUser(ctx, store.CreateUserParams{
+	user, err := store.New(tx).CreateUser(ctx, store.CreateUserParams{
 		TenantID: tenantID, FullName: fullName, Role: role, PasswordHash: unknown,
 	})
 	if err != nil {
-		return uuid.Nil, PasswordSetup{}, fmt.Errorf("auth: create user: %w", err)
+		return uuid.Nil, fmt.Errorf("auth: create user: %w", err)
 	}
+	return user.ID, nil
+}
+
+// GrantPasswordAccess links email to a user without one and returns the access
+// to choose a password, so nobody else ever knows it. tx must be scoped to
+// tenantID.
+func GrantPasswordAccess(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, email string) (PasswordSetup, error) {
+	q := store.New(tx)
 	if err := q.CreateAuthIdentity(ctx, store.CreateAuthIdentityParams{
-		Email: email, TenantID: tenantID, UserID: user.ID,
+		Email: email, TenantID: tenantID, UserID: userID,
 	}); err != nil {
-		return uuid.Nil, PasswordSetup{}, fmt.Errorf("auth: create identity: %w", err)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == constraintEmail {
+			return PasswordSetup{}, ErrEmailTaken
+		}
+		return PasswordSetup{}, fmt.Errorf("auth: create identity: %w", err)
 	}
 
 	setup, hash := newPasswordSetup()
 	if err := q.SetPasswordSetup(ctx, store.SetPasswordSetupParams{
-		SetupHash: hash, ExpiresAt: setup.ExpiresAt, TenantID: tenantID, ID: user.ID,
+		SetupHash: hash, ExpiresAt: setup.ExpiresAt, TenantID: tenantID, ID: userID,
 	}); err != nil {
-		return uuid.Nil, PasswordSetup{}, fmt.Errorf("auth: save password setup: %w", err)
+		return PasswordSetup{}, fmt.Errorf("auth: save password setup: %w", err)
 	}
-	return user.ID, setup, nil
+	return setup, nil
 }
 
 // RenewPasswordSetup replaces the access of a user who has not set a password
@@ -96,21 +112,27 @@ func RenewPasswordSetup(ctx context.Context, db DB, email string) (PasswordSetup
 		return PasswordSetup{}, fmt.Errorf("auth: lookup identity: %w", err)
 	}
 
-	setup, hash := newPasswordSetup()
+	var setup PasswordSetup
 	err = database.WithTenant(ctx, db, identity.TenantID, func(tx pgx.Tx) error {
-		renewed, err := store.New(tx).RenewPasswordSetup(ctx, store.RenewPasswordSetupParams{
-			SetupHash: hash, ExpiresAt: setup.ExpiresAt, TenantID: identity.TenantID, ID: identity.UserID,
-		})
-		if err != nil {
-			return fmt.Errorf("auth: renew password setup: %w", err)
-		}
-		if renewed == 0 {
-			return ErrNoPendingPasswordSetup
-		}
-		return nil
+		var err error
+		setup, err = RenewUserPasswordSetup(ctx, tx, identity.TenantID, identity.UserID)
+		return err
+	})
+	return setup, err
+}
+
+// RenewUserPasswordSetup is RenewPasswordSetup for a known user. tx must be
+// scoped to tenantID.
+func RenewUserPasswordSetup(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) (PasswordSetup, error) {
+	setup, hash := newPasswordSetup()
+	renewed, err := store.New(tx).RenewPasswordSetup(ctx, store.RenewPasswordSetupParams{
+		SetupHash: hash, ExpiresAt: setup.ExpiresAt, TenantID: tenantID, ID: userID,
 	})
 	if err != nil {
-		return PasswordSetup{}, err
+		return PasswordSetup{}, fmt.Errorf("auth: renew password setup: %w", err)
+	}
+	if renewed == 0 {
+		return PasswordSetup{}, ErrNoPendingPasswordSetup
 	}
 	return setup, nil
 }

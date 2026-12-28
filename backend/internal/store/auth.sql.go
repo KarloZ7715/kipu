@@ -28,7 +28,7 @@ func (q *Queries) CreateAuthIdentity(ctx context.Context, arg CreateAuthIdentity
 }
 
 const getPrincipal = `-- name: GetPrincipal :one
-SELECT u.tenant_id, u.id AS user_id, u.full_name, u.role, u.password_hash, u.is_active,
+SELECT u.tenant_id, u.id AS user_id, u.full_name, u.role, u.password_hash, u.is_active, u.session_version,
        t.status AS tenant_status
 FROM users AS u
 JOIN tenants AS t ON t.id = u.tenant_id
@@ -41,13 +41,14 @@ type GetPrincipalParams struct {
 }
 
 type GetPrincipalRow struct {
-	TenantID     uuid.UUID
-	UserID       uuid.UUID
-	FullName     string
-	Role         string
-	PasswordHash string
-	IsActive     bool
-	TenantStatus string
+	TenantID       uuid.UUID
+	UserID         uuid.UUID
+	FullName       string
+	Role           string
+	PasswordHash   string
+	IsActive       bool
+	SessionVersion int32
+	TenantStatus   string
 }
 
 // Loads the user and its tenant status in one query. Must run inside WithTenant.
@@ -61,6 +62,7 @@ func (q *Queries) GetPrincipal(ctx context.Context, arg GetPrincipalParams) (Get
 		&i.Role,
 		&i.PasswordHash,
 		&i.IsActive,
+		&i.SessionVersion,
 		&i.TenantStatus,
 	)
 	return i, err

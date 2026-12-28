@@ -119,8 +119,8 @@ func TestCreateBusinessIsAllOrNothing(t *testing.T) {
 	again := validInput()
 	again.OwnerEmail = " " + first.OwnerEmail
 	tenantID := uuid.New()
-	if _, err := createBusiness(ctx, tx, tenantID, again); !errors.Is(err, ErrEmailTaken) {
-		t.Fatalf("createBusiness() error = %v, want ErrEmailTaken", err)
+	if _, err := createBusiness(ctx, tx, tenantID, again); !errors.Is(err, auth.ErrEmailTaken) {
+		t.Fatalf("createBusiness() error = %v, want auth.ErrEmailTaken", err)
 	}
 
 	err := database.WithTenant(ctx, tx, tenantID, func(tx pgx.Tx) error {

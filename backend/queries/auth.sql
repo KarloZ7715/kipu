@@ -10,7 +10,7 @@ FROM auth_lookup(sqlc.arg(email)::text) AS l (tenant_id, user_id);
 
 -- name: GetPrincipal :one
 -- Loads the user and its tenant status in one query. Must run inside WithTenant.
-SELECT u.tenant_id, u.id AS user_id, u.full_name, u.role, u.password_hash, u.is_active,
+SELECT u.tenant_id, u.id AS user_id, u.full_name, u.role, u.password_hash, u.is_active, u.session_version,
        t.status AS tenant_status
 FROM users AS u
 JOIN tenants AS t ON t.id = u.tenant_id

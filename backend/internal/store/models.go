@@ -244,6 +244,7 @@ type Tenant struct {
 	DianConfig         json.RawMessage
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	AdminUserLimit     *int32
 }
 
 type TenantFiscalProfile struct {
@@ -280,4 +281,5 @@ type User struct {
 	PinLockedUntil         *time.Time
 	PasswordSetupHash      []byte
 	PasswordSetupExpiresAt *time.Time
+	SessionVersion         int32
 }

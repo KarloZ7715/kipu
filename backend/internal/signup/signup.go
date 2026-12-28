@@ -4,17 +4,10 @@ package signup
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/mail"
-	"regexp"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
 	"github.com/KarloZ7715/kipu/backend/internal/cash"
@@ -23,27 +16,7 @@ import (
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
 
-const (
-	mainLocationName = "Sede principal"
-
-	maxOwnerName = 120
-	// maxEmail is the limit of the login form.
-	maxEmail = 254
-
-	pgUniqueViolation = "23505"
-	constraintEmail   = "auth_identities_pkey"
-)
-
-// browserEmail is the HTML standard's pattern for email inputs, plus a required
-// top-level domain. An owner with any other email could not submit the login.
-var browserEmail = regexp.MustCompile(
-	"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?" +
-		"(?:[.][a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$",
-)
-
-// ErrEmailTaken is returned when the owner's email already belongs to a user of
-// any business: one email enters one business.
-var ErrEmailTaken = errors.New("signup: email already in use")
+const mainLocationName = "Sede principal"
 
 // ValidationError reports an owner field that breaks a rule. Fiscal fields
 // report a fiscal.ValidationError.
@@ -62,21 +35,12 @@ type Input struct {
 }
 
 func (in *Input) normalize() error {
-	in.OwnerName = strings.TrimSpace(in.OwnerName)
-	switch {
-	case in.OwnerName == "":
-		return &ValidationError{Field: "owner_name", Message: "must not be blank"}
-	case utf8.RuneCountInString(in.OwnerName) > maxOwnerName:
-		return &ValidationError{Field: "owner_name", Message: fmt.Sprintf("must have at most %d characters", maxOwnerName)}
-	case !utf8.ValidString(in.OwnerName) || strings.ContainsFunc(in.OwnerName, unicode.IsControl):
-		return &ValidationError{Field: "owner_name", Message: "must not contain control characters"}
+	var err error
+	if in.OwnerName, err = auth.NormalizeFullName(in.OwnerName); err != nil {
+		return &ValidationError{Field: "owner_name", Message: err.Error()}
 	}
-
-	in.OwnerEmail = strings.TrimSpace(in.OwnerEmail)
-	// The API validates emails with ParseAddress, so both rules must accept it.
-	_, err := mail.ParseAddress(in.OwnerEmail)
-	if err != nil || !browserEmail.MatchString(in.OwnerEmail) || len(in.OwnerEmail) > maxEmail {
-		return &ValidationError{Field: "owner_email", Message: "must be a valid email"}
+	if in.OwnerEmail, err = auth.NormalizeEmail(in.OwnerEmail); err != nil {
+		return &ValidationError{Field: "owner_email", Message: err.Error()}
 	}
 	return nil
 }
@@ -90,7 +54,7 @@ type Business struct {
 
 // CreateBusiness creates a business with its first fiscal profile, main
 // location, first cash register, and owner. Either everything is created or
-// nothing is.
+// nothing is, such as when the email is taken (auth.ErrEmailTaken).
 func CreateBusiness(ctx context.Context, db database.Beginner, in Input) (Business, error) {
 	return createBusiness(ctx, db, uuid.New(), in)
 }
@@ -116,13 +80,11 @@ func createBusiness(ctx context.Context, db database.Beginner, tenantID uuid.UUI
 		if _, err := cash.CreateFirstRegister(ctx, tx, tenantID, location.ID); err != nil {
 			return err
 		}
-		business.OwnerID, business.Setup, err = auth.CreateUserWithSetup(
-			ctx, tx, tenantID, in.OwnerName, auth.RoleOwner, in.OwnerEmail,
-		)
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == constraintEmail {
-			return ErrEmailTaken
+		business.OwnerID, err = auth.CreateUser(ctx, tx, tenantID, in.OwnerName, auth.RoleOwner)
+		if err != nil {
+			return err
 		}
+		business.Setup, err = auth.GrantPasswordAccess(ctx, tx, tenantID, business.OwnerID, in.OwnerEmail)
 		return err
 	})
 	if err != nil {

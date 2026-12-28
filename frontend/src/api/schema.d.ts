@@ -562,6 +562,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the users of the business */
+        get: operations["list-users"];
+        put?: never;
+        /**
+         * Create a user
+         * @description Creates a cashier with a PIN, or another role with an email and a one-time access to choose a password. Only an owner can manage owners (403). A taken email, removing the last active owner, and exceeding the limit of users who are not cashiers return 409.
+         */
+        post: operations["create-user"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change, deactivate, or reactivate a user
+         * @description Changes only the fields sent. Users are never deleted. A cashier who gets another role loses the PIN. Only an owner can manage owners (403). A taken email, removing the last active owner, and exceeding the limit of users who are not cashiers return 409.
+         */
+        patch: operations["update-user"];
+        trace?: never;
+    };
+    "/users/{id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew a one-time access
+         * @description Replaces the access of an active user who has not chosen a password yet. It cannot reset an existing password (409).
+         */
+        post: operations["renew-user-access"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1763,6 +1824,112 @@ export interface components {
             min_stock: string;
             /** @description Product name. */
             name: string;
+        };
+        UserAccessBody: {
+            /**
+             * Format: date-time
+             * @description When the token stops working.
+             */
+            expires_at: string;
+            /** @description One-time token for POST /auth/password-setup. */
+            token: string;
+        } | null;
+        UserBody: {
+            /** @description Whether the user still has to choose a password. */
+            awaiting_password: boolean;
+            /** @description Login email, or null for a cashier who only uses a PIN. */
+            email: string | null;
+            /** @description User display name. */
+            full_name: string;
+            /** @description Whether the user has a PIN. */
+            has_pin: boolean;
+            /** @description User ID. */
+            id: string;
+            /** @description Whether the user can enter. */
+            is_active: boolean;
+            /**
+             * @description Fixed user role.
+             * @enum {string}
+             */
+            role: "owner" | "admin" | "cashier" | "warehouse";
+        };
+        UserCreateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UserCreateInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: email
+             * @description Login email. Every role but cashier requires one; it cannot be changed later.
+             */
+            email?: string;
+            /** @description User display name. */
+            full_name: string;
+            /** @description PIN. Only a cashier has one, and requires it. */
+            pin?: string;
+            /**
+             * @description Fixed user role. Only an owner can assign owner.
+             * @enum {string}
+             */
+            role: "owner" | "admin" | "cashier" | "warehouse";
+        };
+        UserListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UserListOutputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Active users who are not cashiers.
+             */
+            admin_count: number;
+            /**
+             * Format: int32
+             * @description How many active users who are not cashiers are allowed, or null without a limit.
+             */
+            admin_limit: number | null;
+            /** @description Active users first, by name. */
+            items: components["schemas"]["UserBody"][];
+        };
+        UserSavedOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UserSavedOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description One-time access to pass on to the user, or null when they do not need one. */
+            access: components["schemas"]["UserAccessBody"];
+            /** @description The user after the change. */
+            user: components["schemas"]["UserBody"];
+        };
+        UserUpdateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UserUpdateInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: email
+             * @description Login email, required to give another role to a cashier without one. It cannot be changed later.
+             */
+            email?: string;
+            /** @description User display name. */
+            full_name?: string;
+            /** @description False deactivates the user and closes their sessions. */
+            is_active?: boolean;
+            /** @description New PIN of a cashier, required when the user becomes one. */
+            pin?: string;
+            /**
+             * @description Fixed user role. Only an owner can assign or remove owner.
+             * @enum {string}
+             */
+            role?: "owner" | "admin" | "cashier" | "warehouse";
         };
     };
     responses: never;
@@ -3272,6 +3439,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SupplierBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserListOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-user": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserCreateInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSavedOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-user": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserUpdateInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSavedOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "renew-user-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSavedOutputBody"];
                 };
             };
             /** @description Error */
