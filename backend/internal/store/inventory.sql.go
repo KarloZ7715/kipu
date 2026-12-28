@@ -13,43 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countProductMovements = `-- name: CountProductMovements :one
-SELECT count(*)
-FROM inventory_movements AS m
-WHERE m.tenant_id = $1
-  AND m.product_id = $2
-  AND ($3::uuid IS NULL OR m.location_id = $3::uuid)
-  AND ($4::uuid IS NULL OR m.batch_id = $4::uuid)
-  AND ($5::text IS NULL OR m.movement_type = $5::text)
-  AND ($6::timestamptz IS NULL OR m.created_at >= $6::timestamptz)
-  AND ($7::timestamptz IS NULL OR m.created_at < $7::timestamptz)
-`
-
-type CountProductMovementsParams struct {
-	TenantID     uuid.UUID
-	ProductID    uuid.UUID
-	LocationID   *uuid.UUID
-	BatchID      *uuid.UUID
-	MovementType *string
-	CreatedFrom  *time.Time
-	CreatedTo    *time.Time
-}
-
-func (q *Queries) CountProductMovements(ctx context.Context, arg CountProductMovementsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countProductMovements,
-		arg.TenantID,
-		arg.ProductID,
-		arg.LocationID,
-		arg.BatchID,
-		arg.MovementType,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createMovement = `-- name: CreateMovement :one
 
 
@@ -478,6 +441,86 @@ func (q *Queries) SumMovementQuantity(ctx context.Context, arg SumMovementQuanti
 	var quantity pgtype.Numeric
 	err := row.Scan(&quantity)
 	return quantity, err
+}
+
+const summarizeProductMovements = `-- name: SummarizeProductMovements :one
+SELECT count(*) FILTER (
+           WHERE ($1::text IS NULL OR m.movement_type = $1::text)
+             AND ($2::timestamptz IS NULL OR m.created_at >= $2::timestamptz)
+             AND ($3::timestamptz IS NULL OR m.created_at < $3::timestamptz)
+       ) AS total,
+       COALESCE(sum(m.quantity_delta) FILTER (
+           WHERE m.quantity_delta > 0
+             AND ($1::text IS NULL OR m.movement_type = $1::text)
+             AND ($2::timestamptz IS NULL OR m.created_at >= $2::timestamptz)
+             AND ($3::timestamptz IS NULL OR m.created_at < $3::timestamptz)
+       ), 0)::numeric(18, 3) AS total_in,
+       COALESCE(sum(-m.quantity_delta) FILTER (
+           WHERE m.quantity_delta < 0
+             AND ($1::text IS NULL OR m.movement_type = $1::text)
+             AND ($2::timestamptz IS NULL OR m.created_at >= $2::timestamptz)
+             AND ($3::timestamptz IS NULL OR m.created_at < $3::timestamptz)
+       ), 0)::numeric(18, 3) AS total_out,
+       count(*) FILTER (
+           WHERE $2::timestamptz IS NOT NULL
+             AND m.created_at < $2::timestamptz
+       ) AS prior_count,
+       COALESCE(sum(m.quantity_delta) FILTER (
+           WHERE $2::timestamptz IS NOT NULL
+             AND m.created_at < $2::timestamptz
+       ), 0)::numeric(18, 3) AS opening_balance,
+       COALESCE(sum(m.quantity_delta) FILTER (
+           WHERE $3::timestamptz IS NULL
+              OR m.created_at < $3::timestamptz
+       ), 0)::numeric(18, 3) AS closing_balance
+FROM inventory_movements AS m
+WHERE m.tenant_id = $4
+  AND m.product_id = $5
+  AND ($6::uuid IS NULL OR m.location_id = $6::uuid)
+  AND ($7::uuid IS NULL OR m.batch_id = $7::uuid)
+`
+
+type SummarizeProductMovementsParams struct {
+	MovementType *string
+	CreatedFrom  *time.Time
+	CreatedTo    *time.Time
+	TenantID     uuid.UUID
+	ProductID    uuid.UUID
+	LocationID   *uuid.UUID
+	BatchID      *uuid.UUID
+}
+
+type SummarizeProductMovementsRow struct {
+	Total          int64
+	TotalIn        pgtype.Numeric
+	TotalOut       pgtype.Numeric
+	PriorCount     int64
+	OpeningBalance pgtype.Numeric
+	ClosingBalance pgtype.Numeric
+}
+
+// SummarizeProductMovements returns filtered counts and totals together with
+// opening and closing balances in a single scan over the product's movements.
+func (q *Queries) SummarizeProductMovements(ctx context.Context, arg SummarizeProductMovementsParams) (SummarizeProductMovementsRow, error) {
+	row := q.db.QueryRow(ctx, summarizeProductMovements,
+		arg.MovementType,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.TenantID,
+		arg.ProductID,
+		arg.LocationID,
+		arg.BatchID,
+	)
+	var i SummarizeProductMovementsRow
+	err := row.Scan(
+		&i.Total,
+		&i.TotalIn,
+		&i.TotalOut,
+		&i.PriorCount,
+		&i.OpeningBalance,
+		&i.ClosingBalance,
+	)
+	return i, err
 }
 
 const updateStockBalance = `-- name: UpdateStockBalance :one

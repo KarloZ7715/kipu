@@ -473,6 +473,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/products/{id}/movements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a product's kardex movements
+         * @description Returns paginated movements newest-first with running balances and origin. Cost fields are included only for owner and admin.
+         */
+        get: operations["list-product-movements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/products/{product_id}/presentations": {
         parameters: {
             query?: never;
@@ -1188,6 +1208,109 @@ export interface components {
             valid: boolean;
             /** @description Non-blocking warnings. */
             warnings: components["schemas"]["ImportRowWarningBody"][];
+        };
+        KardexBalanceBody: {
+            /** @description Current moving average cost per base unit in pesos (6-decimal string), omitted for roles that cannot view costs. */
+            avg_cost?: string;
+            /** @description Batch ID, or null for untracked stock. */
+            batch_id: string | null;
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Location name. */
+            location_name: string;
+            /** @description Current stock quantity in base units (3-decimal string). */
+            quantity: string;
+        };
+        KardexCostBody: {
+            /** @description Resulting moving average cost per base unit in pesos (6-decimal string), or null on legacy rows whose average could not be reconstructed. */
+            avg_cost_after: string | null;
+            /** @description Movement unit cost per base unit in pesos (6-decimal string). */
+            unit_cost: string;
+        };
+        KardexListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/KardexListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Current unfiltered balances per location and batch. */
+            balances: components["schemas"]["KardexBalanceBody"][];
+            /**
+             * @description Product base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Movements ordered newest-first by internal sequence. */
+            items: components["schemas"]["KardexMovementBody"][];
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Product name. */
+            product_name: string;
+            /** @description Aggregate totals and opening/closing balances across the full filtered range. */
+            summary: components["schemas"]["KardexSummaryBody"];
+            /**
+             * Format: int64
+             * @description Total movements matching the filter.
+             */
+            total: number;
+        };
+        KardexMovementBody: {
+            /** @description Resulting balance for this location and batch (3-decimal string). */
+            balance_after: string;
+            /** @description Batch ID, or null for untracked stock. */
+            batch_id: string | null;
+            /** @description Cost details, omitted for roles that cannot view costs. */
+            cost?: components["schemas"]["KardexCostBody"];
+            /**
+             * Format: date-time
+             * @description Recording timestamp (RFC 3339).
+             */
+            created_at: string;
+            /** @description User ID that recorded the movement. */
+            created_by: string;
+            /** @description Full name of the user that recorded the movement. */
+            created_by_name: string;
+            /** @description Movement ID. */
+            id: string;
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Location name. */
+            location_name: string;
+            /** @description Signed quantity change in base units (3-decimal string). */
+            quantity_delta: string;
+            /** @description Reason recorded for adjustments or writeoffs, or null. */
+            reason: string | null;
+            /** @description Origin document or operation, omitted on legacy rows without origin. */
+            source?: components["schemas"]["KardexSourceBody"];
+            /**
+             * @description Movement type.
+             * @enum {string}
+             */
+            type: "initial_stock" | "purchase_in" | "return_in" | "adjustment_in" | "sale_out" | "adjustment_out" | "writeoff";
+        };
+        KardexSourceBody: {
+            /** @description Origin document ID, or null when the source has no document table. */
+            id: string | null;
+            /** @description Document number when available (such as supplier invoice number). */
+            number: string | null;
+            /** @description Counterparty name when available (such as supplier name). */
+            party_name: string | null;
+            /**
+             * @description Document or operation kind.
+             * @enum {string}
+             */
+            type: "catalog_import" | "purchase" | "sale" | "adjustment";
+        };
+        KardexSummaryBody: {
+            /** @description Stock balance at the end of the date range (or current balance without date_to) in base units (3-decimal string), or null when filtered by type. */
+            closing_balance: string | null;
+            /** @description Stock balance immediately before date_from in base units (3-decimal string), or null when not filtered by date_from, when filtered by type, or when no prior movements exist. */
+            opening_balance: string | null;
+            /** @description Sum of incoming movement quantities matching the filter in base units (3-decimal string). */
+            total_in: string;
+            /** @description Sum of outgoing movement magnitudes matching the filter in base units (3-decimal string). */
+            total_out: string;
         };
         LoginInputBody: {
             /**
@@ -3126,6 +3249,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-product-movements": {
+        parameters: {
+            query?: {
+                /** @description Filter by location UUID. */
+                location_id?: string;
+                /** @description Filter by batch UUID. */
+                batch_id?: string;
+                /** @description Filter by movement type. */
+                type?: "initial_stock" | "purchase_in" | "return_in" | "adjustment_in" | "sale_out" | "adjustment_out" | "writeoff";
+                /** @description Calendar day in the business's timezone (currently America/Bogota), inclusive. */
+                date_from?: string;
+                /** @description Calendar day in the business's timezone (currently America/Bogota), inclusive. */
+                date_to?: string;
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Product ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KardexListOutputBody"];
+                };
             };
             /** @description Error */
             default: {

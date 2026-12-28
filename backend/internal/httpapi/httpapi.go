@@ -46,6 +46,7 @@ func newAPI(db auth.DB, sessions *scs.SessionManager) (huma.API, http.Handler) {
 	registerPIN(api, db, sessions)
 	registerCatalog(api, db)
 	registerCatalogImport(api, db)
+	registerInventory(api, db)
 	registerPurchasing(api, db)
 	registerFiscal(api, db)
 	registerCash(api, db)

@@ -62,16 +62,43 @@ ORDER BY m.seq DESC
 LIMIT sqlc.arg(row_limit)
 OFFSET sqlc.arg(row_offset);
 
--- name: CountProductMovements :one
-SELECT count(*)
+-- SummarizeProductMovements returns filtered counts and totals together with
+-- opening and closing balances in a single scan over the product's movements.
+-- name: SummarizeProductMovements :one
+SELECT count(*) FILTER (
+           WHERE (sqlc.narg(movement_type)::text IS NULL OR m.movement_type = sqlc.narg(movement_type)::text)
+             AND (sqlc.narg(created_from)::timestamptz IS NULL OR m.created_at >= sqlc.narg(created_from)::timestamptz)
+             AND (sqlc.narg(created_to)::timestamptz IS NULL OR m.created_at < sqlc.narg(created_to)::timestamptz)
+       ) AS total,
+       COALESCE(sum(m.quantity_delta) FILTER (
+           WHERE m.quantity_delta > 0
+             AND (sqlc.narg(movement_type)::text IS NULL OR m.movement_type = sqlc.narg(movement_type)::text)
+             AND (sqlc.narg(created_from)::timestamptz IS NULL OR m.created_at >= sqlc.narg(created_from)::timestamptz)
+             AND (sqlc.narg(created_to)::timestamptz IS NULL OR m.created_at < sqlc.narg(created_to)::timestamptz)
+       ), 0)::numeric(18, 3) AS total_in,
+       COALESCE(sum(-m.quantity_delta) FILTER (
+           WHERE m.quantity_delta < 0
+             AND (sqlc.narg(movement_type)::text IS NULL OR m.movement_type = sqlc.narg(movement_type)::text)
+             AND (sqlc.narg(created_from)::timestamptz IS NULL OR m.created_at >= sqlc.narg(created_from)::timestamptz)
+             AND (sqlc.narg(created_to)::timestamptz IS NULL OR m.created_at < sqlc.narg(created_to)::timestamptz)
+       ), 0)::numeric(18, 3) AS total_out,
+       count(*) FILTER (
+           WHERE sqlc.narg(created_from)::timestamptz IS NOT NULL
+             AND m.created_at < sqlc.narg(created_from)::timestamptz
+       ) AS prior_count,
+       COALESCE(sum(m.quantity_delta) FILTER (
+           WHERE sqlc.narg(created_from)::timestamptz IS NOT NULL
+             AND m.created_at < sqlc.narg(created_from)::timestamptz
+       ), 0)::numeric(18, 3) AS opening_balance,
+       COALESCE(sum(m.quantity_delta) FILTER (
+           WHERE sqlc.narg(created_to)::timestamptz IS NULL
+              OR m.created_at < sqlc.narg(created_to)::timestamptz
+       ), 0)::numeric(18, 3) AS closing_balance
 FROM inventory_movements AS m
 WHERE m.tenant_id = sqlc.arg(tenant_id)
   AND m.product_id = sqlc.arg(product_id)
   AND (sqlc.narg(location_id)::uuid IS NULL OR m.location_id = sqlc.narg(location_id)::uuid)
-  AND (sqlc.narg(batch_id)::uuid IS NULL OR m.batch_id = sqlc.narg(batch_id)::uuid)
-  AND (sqlc.narg(movement_type)::text IS NULL OR m.movement_type = sqlc.narg(movement_type)::text)
-  AND (sqlc.narg(created_from)::timestamptz IS NULL OR m.created_at >= sqlc.narg(created_from)::timestamptz)
-  AND (sqlc.narg(created_to)::timestamptz IS NULL OR m.created_at < sqlc.narg(created_to)::timestamptz);
+  AND (sqlc.narg(batch_id)::uuid IS NULL OR m.batch_id = sqlc.narg(batch_id)::uuid);
 
 -- name: SumMovementQuantity :one
 SELECT COALESCE(sum(quantity_delta), 0)::numeric(14, 3) AS quantity

@@ -89,6 +89,7 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 - `GET /catalog/import/template?format=xlsx|csv`: downloads the bulk catalog import template (`owner`, `admin`).
 - `POST /catalog/import/validate`: dry-run validation of an uploaded XLSX/CSV catalog file with row-level errors and sample preview (`owner`, `admin`).
 - `POST /catalog/import`: atomically imports validated products, presentations, categories, and opening `initial_stock` movements (`owner`, `admin`).
+- `GET /products/{id}/movements`: paginated kardex movements for a product ordered newest-first, with filters (`location_id`, `batch_id`, `type`, `date_from`, `date_to`) and current balances (`owner`, `admin`, `warehouse`). Cost fields are omitted for `warehouse`; `cashier` receives `403`.
 - `GET /fiscal-profiles`, `POST /fiscal-profiles`: the business's fiscal history and a new change from a date (`owner` only). Profiles are never edited: a repeated start date returns `409`, and so does a change before the person type is confirmed with a correction.
 - `POST /fiscal-profiles/{id}/corrections`: confirms or corrects a profile with a new revision on its same start date (`owner` only). Correcting a revision that is no longer in force returns `409`.
 - `POST /fiscal-profiles/identity-corrections`: corrects a mistyped document or person type in every profile, with a reason (`owner` only). The NIT must match its check digit.

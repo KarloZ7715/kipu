@@ -556,13 +556,13 @@ func TestListProductMovementsJoinsAndTenantIsolation(t *testing.T) {
 			t.Fatalf("purchase supplier = %v, want Distribuidora Norte", rows[1].PurchaseSupplierName)
 		}
 
-		// Filter by movement_type + count.
+		// Filter by movement_type + summary.
 		mt := "purchase_in"
-		cnt, err := q.CountProductMovements(ctx, store.CountProductMovementsParams{
+		sumRow, err := q.SummarizeProductMovements(ctx, store.SummarizeProductMovementsParams{
 			TenantID: owner.tenantID, ProductID: owner.productID, MovementType: &mt,
 		})
-		if err != nil || cnt != 1 {
-			t.Fatalf("CountProductMovements(purchase_in) = %d, %v; want 1, nil", cnt, err)
+		if err != nil || sumRow.Total != 1 {
+			t.Fatalf("SummarizeProductMovements(purchase_in) = %+v, %v; want total=1", sumRow, err)
 		}
 
 		// Tenant B sees zero movements for tenant A's product.
