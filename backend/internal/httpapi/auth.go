@@ -33,6 +33,15 @@ type LoginInput struct {
 	}
 }
 
+// PasswordSetupInput is the request payload for POST /auth/password-setup.
+type PasswordSetupInput struct {
+	Body struct {
+		Email    string `json:"email" format:"email" maxLength:"254" doc:"Email of the user the access was created for."`
+		Token    string `json:"token" minLength:"1" maxLength:"64" doc:"One-time access token, from the link."`
+		Password string `json:"password" minLength:"10" maxLength:"256" doc:"New password."`
+	}
+}
+
 func principalOutput(p auth.Principal) *PrincipalOutput {
 	return &PrincipalOutput{
 		Body: PrincipalBody{
@@ -145,6 +154,28 @@ func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		}
 
 		return principalOutput(principal), nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "set-first-password",
+		Method:        http.MethodPost,
+		Path:          "/auth/password-setup",
+		DefaultStatus: http.StatusNoContent,
+		Summary:       "Set the first password",
+		Description:   "Spends a one-time access to set a new user's password. It does not log in, and it cannot reset an existing password.",
+		Tags:          []string{"Auth"},
+		Errors:        []int{http.StatusForbidden},
+	}, func(ctx context.Context, input *PasswordSetupInput) (*struct{}, error) {
+		err := auth.CompletePasswordSetup(ctx, db, input.Body.Email, input.Body.Token, input.Body.Password)
+		switch {
+		case errors.Is(err, auth.ErrInvalidPasswordSetup):
+			return nil, huma.Error403Forbidden("This access is not valid or has expired.")
+		case errors.Is(err, auth.ErrPasswordLength):
+			return nil, huma.Error422UnprocessableEntity("Password length is not valid.")
+		case err != nil:
+			return nil, huma.Error500InternalServerError("Could not set the password.")
+		}
+		return nil, nil
 	})
 
 	huma.Register(api, huma.Operation{

@@ -14,7 +14,7 @@ import (
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (tenant_id, full_name, role, password_hash)
 VALUES ($1, $2, $3, $4)
-RETURNING tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until
+RETURNING tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until, password_setup_hash, password_setup_expires_at
 `
 
 type CreateUserParams struct {
@@ -44,12 +44,14 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.UpdatedAt,
 		&i.PinFailedAttempts,
 		&i.PinLockedUntil,
+		&i.PasswordSetupHash,
+		&i.PasswordSetupExpiresAt,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until FROM users
+SELECT tenant_id, id, full_name, role, password_hash, pin_hash, is_active, created_at, updated_at, pin_failed_attempts, pin_locked_until, password_setup_hash, password_setup_expires_at FROM users
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -73,6 +75,8 @@ func (q *Queries) GetUser(ctx context.Context, arg GetUserParams) (User, error) 
 		&i.UpdatedAt,
 		&i.PinFailedAttempts,
 		&i.PinLockedUntil,
+		&i.PasswordSetupHash,
+		&i.PasswordSetupExpiresAt,
 	)
 	return i, err
 }

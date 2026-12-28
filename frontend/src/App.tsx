@@ -9,6 +9,7 @@ import { ImportCatalogPage } from '@/pages/catalog/import-catalog-page'
 import { ProductsPage } from '@/pages/catalog/products-page'
 import { HomePage } from '@/pages/home'
 import { LoginPage } from '@/pages/login'
+import { PasswordSetupPage } from '@/pages/password-setup'
 import { authProvider } from '@/providers/auth-provider'
 import { dataProvider } from '@/providers/data-provider'
 
@@ -55,6 +56,7 @@ export default function App() {
         >
           <Routes>
             <Route path="/login" element={<LoginRoute />} />
+            <Route path="/crear-clave" element={<PasswordSetupPage />} />
             <Route
               element={
                 <Authenticated

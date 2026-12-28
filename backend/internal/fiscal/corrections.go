@@ -52,20 +52,24 @@ func (id Identity) validate() error {
 	if !slices.Contains(personTypes, id.PersonType) {
 		return &ValidationError{Field: "person_type", Message: "must be natural or legal"}
 	}
-	number, ok := documentNumbers[id.DocumentType]
+	return validateDocument(id.DocumentType, id.DocumentNumber, id.VerificationDigit)
+}
+
+func validateDocument(documentType, documentNumber string, verificationDigit *int16) error {
+	number, ok := documentNumbers[documentType]
 	if !ok {
 		return &ValidationError{Field: "document_type", Message: "is not a known document type"}
 	}
-	if !number.MatchString(id.DocumentNumber) {
+	if !number.MatchString(documentNumber) {
 		return &ValidationError{Field: "document_number", Message: "is not valid for its document type"}
 	}
-	if id.DocumentType != documentNIT {
-		if id.VerificationDigit != nil {
+	if documentType != documentNIT {
+		if verificationDigit != nil {
 			return &ValidationError{Field: "verification_digit", Message: "only a NIT has a check digit"}
 		}
 		return nil
 	}
-	if want, _ := CheckDigit(id.DocumentNumber); id.VerificationDigit == nil || *id.VerificationDigit != want {
+	if want, _ := CheckDigit(documentNumber); verificationDigit == nil || *verificationDigit != want {
 		return &ValidationError{Field: "verification_digit", Message: "does not match the NIT"}
 	}
 	return nil
