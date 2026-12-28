@@ -105,3 +105,38 @@ func TestComputeAllocCogsCentsHalfUp(t *testing.T) {
 		t.Fatalf("computeAllocCogsCents exact tie = (%d, %v), want 1", got, err)
 	}
 }
+
+func TestOccurredAtWindowRunsAfterNormalize(t *testing.T) {
+	now := time.Now().UTC()
+	old := now.Add(-31 * 24 * time.Hour)
+	future := now.Add(10 * time.Minute)
+
+	makeIn := func(occ time.Time) CreateSaleInput {
+		return CreateSaleInput{
+			ClientSaleID: uuid.New(),
+			SessionID:    uuid.New(),
+			OccurredAt:   &occ,
+			Items:        []SaleItemInput{{PresentationID: uuid.New(), Quantity: "1"}},
+			Payments:     []PaymentInput{{Method: pos.PaymentNequi, AmountCents: 100}},
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		occ  time.Time
+	}{
+		{name: "older than 30 days", occ: old},
+		{name: "more than 5 minutes in the future", occ: future},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			norm, err := normalizeInput(makeIn(tc.occ), now)
+			if err != nil {
+				t.Fatalf("normalizeInput must keep old/future occurred_at for replay hashing, got: %v", err)
+			}
+			err = validateOccurredAt(norm, now)
+			if err == nil {
+				t.Fatalf("validateOccurredAt(%s) = nil, want ValidationError", tc.name)
+			}
+		})
+	}
+}

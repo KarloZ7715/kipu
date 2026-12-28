@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -161,6 +162,9 @@ func registerSales(api huma.API, db database.Beginner) {
 	posStaff := requireRoles(auth.RoleOwner, auth.RoleAdmin, auth.RoleCashier)
 	tags := []string{"Sales"}
 
+	saleDetailSchema := api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[SaleDetailBody](), true, "")
+	errModelSchema := api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[huma.ErrorModel](), true, "")
+
 	huma.Register(api, huma.Operation{
 		OperationID: "create-sale",
 		Method:      http.MethodPost,
@@ -173,6 +177,20 @@ func registerSales(api huma.API, db database.Beginner) {
 		Tags:          tags,
 		Security:      posStaff,
 		DefaultStatus: http.StatusCreated,
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "Existing sale returned for an idempotent replay",
+				Content: map[string]*huma.MediaType{
+					"application/json": {Schema: saleDetailSchema},
+				},
+			},
+			"default": {
+				Description: "Error",
+				Content: map[string]*huma.MediaType{
+					"application/problem+json": {Schema: errModelSchema},
+				},
+			},
+		},
 	}, func(ctx context.Context, input *createSaleInput) (*CreateSaleOutput, error) {
 		p, err := mustPrincipal(ctx)
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -846,5 +847,331 @@ func TestCreateSaleMixedPaymentsCashRoundingAndCredit(t *testing.T) {
 	})
 	if !errors.Is(err, sales.ErrCustomerNotFound) {
 		t.Fatalf("suppressed customer err = %v, want ErrCustomerNotFound", err)
+	}
+}
+
+func TestCreateSaleReplayAfterOccurredAtWindowExpires(t *testing.T) {
+	pool := openTestPool(t)
+	f := seedSalesFixture(t, pool, string(pos.TaxRegimeNoResponsable), false)
+
+	prodID, presID := f.createProductAndPresentation(
+		t, "Cafe Viejo", 100_000, true, "excluido", num(0, -3), num(1_000, -3), false,
+	)
+	f.addStock(t, prodID, nil, 10_000, 50_000_000)
+
+	// Commit with occurred_at right at the edge of the 30-day window, then wait
+	// for it to age past 30 days and replay identically.
+	occ := time.Now().UTC().Add(-30*24*time.Hour + 2*time.Second)
+	in := sales.CreateSaleInput{
+		ClientSaleID: uuid.New(),
+		SessionID:    f.sessionID,
+		OccurredAt:   &occ,
+		Items:        []sales.SaleItemInput{{PresentationID: presID, Quantity: "1"}},
+		Payments:     []sales.PaymentInput{{Method: pos.PaymentNequi, AmountCents: 100_000}},
+	}
+	created, isNew, err := sales.CreateSale(f.ctx, pool, in)
+	if err != nil || !isNew {
+		t.Fatalf("CreateSale near boundary = (%v, %v)", isNew, err)
+	}
+
+	time.Sleep(2500 * time.Millisecond)
+
+	replayed, isNew, err := sales.CreateSale(f.ctx, pool, in)
+	if err != nil || isNew {
+		t.Fatalf("replay after 30d window = (%v, %v), want (false, nil)", isNew, err)
+	}
+	if replayed.ID != created.ID {
+		t.Fatalf("replayed ID = %s, want %s", replayed.ID, created.ID)
+	}
+
+	// A brand-new sale with the same expired occurred_at must still be rejected.
+	in.ClientSaleID = uuid.New()
+	_, _, err = sales.CreateSale(f.ctx, pool, in)
+	var ve *sales.ValidationError
+	if !errors.As(err, &ve) || ve.Field != "occurred_at" {
+		t.Fatalf("new sale with expired occurred_at err = %v, want ValidationError(occurred_at)", err)
+	}
+}
+
+func TestCreateSaleLineDiscountOverflowAndMaxMoneyCap(t *testing.T) {
+	pool := openTestPool(t)
+	f := seedSalesFixture(t, pool, string(pos.TaxRegimeNoResponsable), false)
+
+	prodID, presID := f.createProductAndPresentation(
+		t, "Descuento Test", 100_000, true, "excluido", num(0, -3), num(1_000, -3), false,
+	)
+	f.addStock(t, prodID, nil, 10_000, 50_000_000)
+
+	// 1. Line discount > gross -> ValidationError on items[0].discount_cents (not body.discount_cents).
+	_, _, err := sales.CreateSale(f.ctx, pool, sales.CreateSaleInput{
+		ClientSaleID: uuid.New(),
+		SessionID:    f.sessionID,
+		Items:        []sales.SaleItemInput{{PresentationID: presID, Quantity: "1", DiscountCents: 100_001}},
+		Payments:     []sales.PaymentInput{{Method: pos.PaymentNequi, AmountCents: 100_000}},
+	})
+	var ve *sales.ValidationError
+	if !errors.As(err, &ve) || ve.Field != "items[0].discount_cents" {
+		t.Fatalf("line discount overflow err = %v, want ValidationError(items[0].discount_cents)", err)
+	}
+
+	// 2. Sale-level discount > net total -> ErrDiscountTooLarge.
+	_, _, err = sales.CreateSale(f.ctx, pool, sales.CreateSaleInput{
+		ClientSaleID:  uuid.New(),
+		SessionID:     f.sessionID,
+		DiscountCents: 100_001,
+		Items:         []sales.SaleItemInput{{PresentationID: presID, Quantity: "1"}},
+		Payments:      []sales.PaymentInput{{Method: pos.PaymentNequi, AmountCents: 1}},
+	})
+	if !errors.Is(err, sales.ErrDiscountTooLarge) {
+		t.Fatalf("sale discount overflow err = %v, want ErrDiscountTooLarge", err)
+	}
+
+	// 3. Overflow cases (line > int64, sum > int64, total > MaxMoneyCents) -> ValidationError (422), never 500.
+	hugeProdID, hugePresID := f.createProductAndPresentation(
+		t, "Lujo", sales.MaxMoneyCents, true, "excluido", num(0, -3), num(1_000, -3), false,
+	)
+	f.addStock(t, hugeProdID, nil, 10_000_000, 1_000_000)
+
+	// 3a. Single line overflows int64 (9e15 * 2000).
+	_, _, err = sales.CreateSale(f.ctx, pool, sales.CreateSaleInput{
+		ClientSaleID: uuid.New(),
+		SessionID:    f.sessionID,
+		Items:        []sales.SaleItemInput{{PresentationID: hugePresID, Quantity: "2000"}},
+		Payments:     []sales.PaymentInput{{Method: pos.PaymentNequi, AmountCents: 1}},
+	})
+	if !errors.As(err, &ve) || ve.Field != "items[0].quantity" {
+		t.Fatalf("single line overflow err = %v, want ValidationError(items[0].quantity)", err)
+	}
+
+	// 3b. Sum of lines overflows int64 (2 * 9e15 * 1000).
+	_, _, err = sales.CreateSale(f.ctx, pool, sales.CreateSaleInput{
+		ClientSaleID: uuid.New(),
+		SessionID:    f.sessionID,
+		Items: []sales.SaleItemInput{
+			{PresentationID: hugePresID, Quantity: "1000"},
+			{PresentationID: hugePresID, Quantity: "1000"},
+		},
+		Payments: []sales.PaymentInput{{Method: pos.PaymentNequi, AmountCents: 1}},
+	})
+	if !errors.As(err, &ve) || ve.Field != "items" {
+		t.Fatalf("sum overflow err = %v, want ValidationError(items)", err)
+	}
+
+	// 3c. Total exceeds MaxMoneyCents (2 units @ MaxMoneyCents).
+	_, _, err = sales.CreateSale(f.ctx, pool, sales.CreateSaleInput{
+		ClientSaleID: uuid.New(),
+		SessionID:    f.sessionID,
+		Items:        []sales.SaleItemInput{{PresentationID: hugePresID, Quantity: "2"}},
+		Payments: []sales.PaymentInput{
+			{Method: pos.PaymentNequi, AmountCents: sales.MaxMoneyCents},
+			{Method: pos.PaymentDebitCard, AmountCents: sales.MaxMoneyCents},
+		},
+	})
+	if !errors.As(err, &ve) || ve.Field != "items" {
+		t.Fatalf("total > MaxMoneyCents err = %v, want ValidationError(items)", err)
+	}
+
+	// 3d. Negative stock balance exceeding NUMERIC(14,3) -> ValidationError (422), never 500.
+	var negPresID uuid.UUID
+	allowNeg := true
+	err = database.WithTenant(f.ctx, pool, f.tenantID, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		prod, err := q.CreateProduct(f.ctx, store.CreateProductParams{
+			TenantID:           f.tenantID,
+			Name:               "Negativo Extremo",
+			BaseUnit:           "unit",
+			MinStock:           num(0, -3),
+			AllowNegativeStock: &allowNeg,
+		})
+		if err != nil {
+			return err
+		}
+		pres, err := q.CreatePresentation(f.ctx, store.CreatePresentationParams{
+			TenantID:         f.tenantID,
+			ProductID:        prod.ID,
+			Name:             "Unidad",
+			ConversionFactor: num(1_000, -3),
+			SalePriceCents:   0,
+			PriceIncludesTax: true,
+			TaxType:          "excluido",
+			TaxRate:          num(0, -3),
+		})
+		if err != nil {
+			return err
+		}
+		negPresID = pres.ID
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("create allow_negative_stock product: %v", err)
+	}
+	// First sale takes balance to -60,000,000,000.000; second tries -120,000,000,000 (out of NUMERIC(14,3)).
+	if _, _, err := sales.CreateSale(f.ctx, pool, sales.CreateSaleInput{
+		ClientSaleID: uuid.New(),
+		SessionID:    f.sessionID,
+		Items:        []sales.SaleItemInput{{PresentationID: negPresID, Quantity: "60000000000"}},
+		Payments:     nil,
+	}); err != nil {
+		t.Fatalf("first negative-stock sale: %v", err)
+	}
+	_, _, err = sales.CreateSale(f.ctx, pool, sales.CreateSaleInput{
+		ClientSaleID: uuid.New(),
+		SessionID:    f.sessionID,
+		Items:        []sales.SaleItemInput{{PresentationID: negPresID, Quantity: "60000000000"}},
+		Payments:     nil,
+	})
+	if !errors.As(err, &ve) || ve.Field != "items" {
+		t.Fatalf("negative stock range overflow err = %v, want ValidationError(items)", err)
+	}
+}
+
+func TestCreateSaleDeterministicChildOrderAcrossCreateReplayAndGet(t *testing.T) {
+	pool := openTestPool(t)
+	f := seedSalesFixture(t, pool, string(pos.TaxRegimeResponsableIVA), true)
+
+	prodID, presID := f.createProductAndPresentation(
+		t, "Lotes Multi", 100_000, true, "iva_19", num(19_000, -3), num(1_000, -3), true,
+	)
+
+	// Create 4 lots with distinct expiries.
+	for i := range 4 {
+		exp := time.Date(2028, time.Month(i+1), 15, 0, 0, 0, 0, time.UTC)
+		var batchID uuid.UUID
+		err := database.WithTenant(f.ctx, pool, f.tenantID, func(tx pgx.Tx) error {
+			b, err := inventory.GetOrCreateBatch(f.ctx, tx, prodID, fmt.Sprintf("LOT-%d", i+1), exp)
+			if err != nil {
+				return err
+			}
+			batchID = b.ID
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("GetOrCreateBatch %d: %v", i, err)
+		}
+		f.addStock(t, prodID, &batchID, 1_000, int64(40_000_000+i*1_000_000))
+	}
+
+	cashTendered := int64(50_000)
+	in := sales.CreateSaleInput{
+		ClientSaleID: uuid.New(),
+		SessionID:    f.sessionID,
+		Items:        []sales.SaleItemInput{{PresentationID: presID, Quantity: "4"}},
+		Payments: []sales.PaymentInput{
+			{Method: pos.PaymentNequi, AmountCents: 50_000},
+			{Method: pos.PaymentDaviplata, AmountCents: 75_000},
+			{Method: pos.PaymentDebitCard, AmountCents: 100_000},
+			{Method: pos.PaymentBankTransfer, AmountCents: 125_000},
+			{Method: pos.PaymentCash, AmountCents: 50_000, TenderedCents: &cashTendered},
+		},
+	}
+
+	created, isNew, err := sales.CreateSale(f.ctx, pool, in)
+	if err != nil || !isNew {
+		t.Fatalf("CreateSale = (%v, %v)", isNew, err)
+	}
+	replayed, isNew, err := sales.CreateSale(f.ctx, pool, in)
+	if err != nil || isNew {
+		t.Fatalf("Replay = (%v, %v)", isNew, err)
+	}
+	fetched, err := sales.GetSale(f.ctx, pool, f.tenantID, created.ID)
+	if err != nil {
+		t.Fatalf("GetSale: %v", err)
+	}
+	if !reflect.DeepEqual(created, replayed) {
+		t.Fatalf("201 body differs from 200 replay:\ncreated=%+v\nreplayed=%+v", created, replayed)
+	}
+	if !reflect.DeepEqual(created, fetched) {
+		t.Fatalf("201 body differs from GET /sales/{id}:\ncreated=%+v\nfetched=%+v", created, fetched)
+	}
+}
+
+func TestCreateSaleConcurrentOverlapAfterPostCommitMutation(t *testing.T) {
+	pool := openTestPool(t)
+	f := seedSalesFixture(t, pool, string(pos.TaxRegimeNoResponsable), false)
+
+	prodID, presID := f.createProductAndPresentation(
+		t, "Race Mutate", 100_000, true, "excluido", num(0, -3), num(1_000, -3), false,
+	)
+	f.addStock(t, prodID, nil, 10_000, 50_000_000)
+
+	// Set owner PIN so request B can stall on ApproveByPIN while holding FOR SHARE on users.
+	const ownerPIN = "482910"
+	pinHash, err := auth.HashPassword(ownerPIN)
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	if err := database.WithTenant(f.ctx, pool, f.tenantID, func(tx pgx.Tx) error {
+		return store.New(tx).SetUserPIN(f.ctx, store.SetUserPINParams{
+			TenantID: f.tenantID,
+			ID:       f.ownerID,
+			PinHash:  &pinHash,
+		})
+	}); err != nil {
+		t.Fatalf("SetUserPIN: %v", err)
+	}
+
+	// Hold FOR SHARE on the owner row in another tx so Request B passes the
+	// fast-path replay lookup and waits on ApproveByPIN's FOR UPDATE lock, while
+	// Request A's FK FOR KEY SHARE on created_by still proceeds.
+	holdTx, err := pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatalf("begin holdTx: %v", err)
+	}
+	defer func() { _ = holdTx.Rollback(context.Background()) }()
+	if _, err := holdTx.Exec(f.ctx, `SELECT set_config('app.current_tenant_id', $1, true)`, f.tenantID.String()); err != nil {
+		t.Fatalf("set tenant: %v", err)
+	}
+	var lockedID uuid.UUID
+	if err := holdTx.QueryRow(f.ctx, `SELECT id FROM users WHERE tenant_id = $1 AND id = $2 FOR SHARE`, f.tenantID, f.ownerID).Scan(&lockedID); err != nil {
+		t.Fatalf("lock owner row: %v", err)
+	}
+
+	clientSaleID := uuid.New()
+	reqA := sales.CreateSaleInput{
+		ClientSaleID: clientSaleID,
+		SessionID:    f.sessionID,
+		Items:        []sales.SaleItemInput{{PresentationID: presID, Quantity: "1"}},
+		Payments:     []sales.PaymentInput{{Method: pos.PaymentNequi, AmountCents: 100_000}},
+	}
+	reqB := reqA
+	reqB.Approval = &sales.SupervisorPIN{UserID: f.ownerID, PIN: ownerPIN}
+
+	type res struct {
+		sale  sales.SaleDetail
+		isNew bool
+		err   error
+	}
+	chB := make(chan res, 1)
+	go func() {
+		s, isNew, err := sales.CreateSale(f.ctx, pool, reqB)
+		chB <- res{s, isNew, err}
+	}()
+
+	// Wait briefly so B passes fast-path lookup and blocks on ApproveByPIN's users lock.
+	time.Sleep(150 * time.Millisecond)
+
+	// Commit A (no approval), then deactivate the presentation so B's tx fails if not rechecked.
+	saleA, isNewA, err := sales.CreateSale(f.ctx, pool, reqA)
+	if err != nil || !isNewA {
+		t.Fatalf("reqA = (%v, %v)", isNewA, err)
+	}
+	if err := database.WithTenant(f.ctx, pool, f.tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(f.ctx, `UPDATE product_presentations SET is_active = false WHERE tenant_id = $1 AND id = $2`, f.tenantID, presID)
+		return err
+	}); err != nil {
+		t.Fatalf("deactivate presentation: %v", err)
+	}
+
+	// Release lock on users row so B proceeds into its tx and hits ErrPresentationInactive -> recheck -> 200!
+	if err := holdTx.Rollback(f.ctx); err != nil {
+		t.Fatalf("rollback holdTx: %v", err)
+	}
+
+	resB := <-chB
+	if resB.err != nil || resB.isNew {
+		t.Fatalf("reqB after post-commit presentation deactivation = (isNew=%v, err=%v), want (false, nil)", resB.isNew, resB.err)
+	}
+	if resB.sale.ID != saleA.ID {
+		t.Fatalf("reqB sale ID = %s, want %s", resB.sale.ID, saleA.ID)
 	}
 }

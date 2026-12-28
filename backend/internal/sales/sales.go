@@ -235,16 +235,17 @@ type normalizedPayment struct {
 }
 
 type normalizedSaleInput struct {
-	clientSaleID     uuid.UUID
-	sessionID        uuid.UUID
-	occurredAt       time.Time
-	clientOccurredAt string
-	customerID       *uuid.UUID
-	buyer            *normalizedBuyer
-	discountCents    int64
-	items            []normalizedItem
-	payments         []normalizedPayment
-	approval         *SupervisorPIN
+	clientSaleID        uuid.UUID
+	sessionID           uuid.UUID
+	occurredAt          time.Time
+	hasClientOccurredAt bool
+	clientOccurredAt    string
+	customerID          *uuid.UUID
+	buyer               *normalizedBuyer
+	discountCents       int64
+	items               []normalizedItem
+	payments            []normalizedPayment
+	approval            *SupervisorPIN
 }
 
 var validBuyerIDTypes = []string{"cc", "ce", "nit", "ti", "passport", "pep", "ppt"}
@@ -266,13 +267,8 @@ func normalizeInput(in CreateSaleInput, now time.Time) (normalizedSaleInput, err
 
 	if in.OccurredAt != nil {
 		occ := in.OccurredAt.UTC()
-		if occ.After(now.UTC().Add(maxFutureSkew)) {
-			return normalizedSaleInput{}, &ValidationError{Field: "occurred_at", Message: "must not be more than 5 minutes in the future"}
-		}
-		if occ.Before(now.UTC().Add(-maxPastAge)) {
-			return normalizedSaleInput{}, &ValidationError{Field: "occurred_at", Message: "must not be older than 30 days"}
-		}
 		out.occurredAt = occ
+		out.hasClientOccurredAt = true
 		out.clientOccurredAt = occ.Format(time.RFC3339Nano)
 	}
 
@@ -515,18 +511,35 @@ func isSixDigits(s string) bool {
 	return true
 }
 
+func validateOccurredAt(norm normalizedSaleInput, now time.Time) error {
+	if !norm.hasClientOccurredAt {
+		return nil
+	}
+	if norm.occurredAt.After(now.UTC().Add(maxFutureSkew)) {
+		return &ValidationError{Field: "occurred_at", Message: "must not be more than 5 minutes in the future"}
+	}
+	if norm.occurredAt.Before(now.UTC().Add(-maxPastAge)) {
+		return &ValidationError{Field: "occurred_at", Message: "must not be older than 30 days"}
+	}
+	return nil
+}
+
 // CreateSale atomically registers a POS sale, deducts stock from the kardex,
 // and returns (detail, true, nil) when a new sale is created or
 // (detail, false, nil) on an idempotent retry with the same client_sale_id and
 // request payload.
 func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (SaleDetail, bool, error) {
+	return createSaleAt(ctx, db, in, time.Now())
+}
+
+func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput, now time.Time) (SaleDetail, bool, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil {
 		return SaleDetail{}, false, ErrNoPrincipal
 	}
 
-	// 1. Validate and normalize all fields before touching PIN or DB.
-	norm, err := normalizeInput(in, time.Now())
+	// 1. Validate shape and normalize all fields before touching PIN or DB.
+	norm, err := normalizeInput(in, now)
 	if err != nil {
 		return SaleDetail{}, false, err
 	}
@@ -535,11 +548,16 @@ func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (
 		return SaleDetail{}, false, err
 	}
 
-	// 2. Fast-path idempotency check (read-only).
+	// 2. Fast-path idempotency check (read-only) before time-window or PIN checks
+	// so delayed offline retries still receive the stored sale.
 	if existing, found, err := loadSaleByClientSaleID(ctx, db, principal.TenantID, norm.clientSaleID, reqHash); err != nil {
 		return SaleDetail{}, false, err
 	} else if found {
 		return existing, false, nil
+	}
+
+	if err := validateOccurredAt(norm, now); err != nil {
+		return SaleDetail{}, false, err
 	}
 
 	// 3. Verify supervisor PIN BEFORE opening the business transaction so wrong
@@ -651,6 +669,23 @@ func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (
 				return fmt.Errorf("sales: item %d tax_rate: %w", i, err)
 			}
 
+			gross, err := pos.LineAmountCents(it.qtyMilli, pres.SalePriceCents)
+			if err != nil {
+				if errors.Is(err, pos.ErrAmountOverflow) {
+					return &ValidationError{
+						Field:   fmt.Sprintf("items[%d].quantity", i),
+						Message: "line amount exceeds maximum supported value",
+					}
+				}
+				return fmt.Errorf("sales: item %d gross: %w", i, err)
+			}
+			if it.discountCents > gross {
+				return &ValidationError{
+					Field:   fmt.Sprintf("items[%d].discount_cents", i),
+					Message: "discount exceeds line amount",
+				}
+			}
+
 			var invPicks []inventory.BatchPick
 			if len(it.picks) > 0 {
 				invPicks = make([]inventory.BatchPick, len(it.picks))
@@ -702,7 +737,19 @@ func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (
 			if errors.Is(err, pos.ErrDiscountTooLarge) {
 				return ErrDiscountTooLarge
 			}
+			if errors.Is(err, pos.ErrAmountOverflow) {
+				return &ValidationError{
+					Field:   "items",
+					Message: "sale amounts exceed maximum supported value",
+				}
+			}
 			return fmt.Errorf("sales: calculate pricing: %w", err)
+		}
+		if totals.SubtotalCents > MaxMoneyCents || totals.TotalCents > MaxMoneyCents {
+			return &ValidationError{
+				Field:   "items",
+				Message: fmt.Sprintf("sale total must not exceed %d", MaxMoneyCents),
+			}
 		}
 
 		posPayments := make([]pos.PaymentInput, len(norm.payments))
@@ -714,7 +761,19 @@ func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (
 			if errors.Is(err, pos.ErrPaymentMismatch) || errors.Is(err, pos.ErrEmptyPayments) {
 				return ErrPaymentMismatch
 			}
+			if errors.Is(err, pos.ErrAmountOverflow) {
+				return &ValidationError{
+					Field:   "payments",
+					Message: "payment amounts exceed maximum supported value",
+				}
+			}
 			return fmt.Errorf("sales: validate payments: %w", err)
+		}
+		if totals.TotalCents+paySummary.CashRoundingCents > MaxMoneyCents {
+			return &ValidationError{
+				Field:   "items",
+				Message: fmt.Sprintf("sale total with cash rounding must not exceed %d", MaxMoneyCents),
+			}
 		}
 
 		// Take sale_number inside the tx; rolled back cleanly if CreateSale hits
@@ -763,6 +822,12 @@ func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (
 		// Deduct stock for the entire cart in a single SellStock call.
 		allocs, err := inventory.SellStock(ctx, tx, saleRow.ID, saleLines)
 		if err != nil {
+			if errors.Is(err, inventory.ErrInvalidMovement) {
+				return &ValidationError{
+					Field:   "items",
+					Message: "stock balance exceeds supported range",
+				}
+			}
 			return err
 		}
 
@@ -784,7 +849,6 @@ func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (
 			allocsByLine[a.Line] = append(allocsByLine[a.Line], pricedAlloc{alloc: a, cogsCents: cogs})
 		}
 
-		itemDetails := make([]SaleItemDetail, len(prepared))
 		for i, pl := range prepared {
 			lt := totals.Lines[i]
 			itemRow, err := q.CreateSaleItem(ctx, store.CreateSaleItemParams{
@@ -813,26 +877,22 @@ func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (
 			}
 
 			charged := pos.ChargedTaxes(regime, lt)
-			taxRows := make([]store.SaleItemTax, len(charged))
 			for j, ct := range charged {
 				base := ct.BaseCents
-				taxRow, err := q.CreateSaleItemTax(ctx, store.CreateSaleItemTaxParams{
+				if _, err := q.CreateSaleItemTax(ctx, store.CreateSaleItemTaxParams{
 					TenantID:    principal.TenantID,
 					SaleItemID:  itemRow.ID,
 					TaxCode:     ct.Code,
 					BaseCents:   &base,
 					Rate:        toNumeric(ct.RateBps*10, 3),
 					AmountCents: ct.AmountCents,
-				})
-				if err != nil {
+				}); err != nil {
 					return fmt.Errorf("sales: create sale item %d tax %d: %w", i, j, err)
 				}
-				taxRows[j] = taxRow
 			}
 
-			allocRows := make([]store.SaleItemAllocation, len(allocsByLine[i]))
 			for j, pa := range allocsByLine[i] {
-				allocRow, err := q.CreateSaleItemAllocation(ctx, store.CreateSaleItemAllocationParams{
+				if _, err := q.CreateSaleItemAllocation(ctx, store.CreateSaleItemAllocationParams{
 					TenantID:     principal.TenantID,
 					SaleItemID:   itemRow.ID,
 					ProductID:    pl.pres.ProductID,
@@ -840,22 +900,14 @@ func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (
 					MovementID:   pa.alloc.MovementID,
 					BaseQuantity: toNumeric(pa.alloc.QtyMilli, qtyExp),
 					CogsCents:    pa.cogsCents,
-				})
-				if err != nil {
+				}); err != nil {
 					return fmt.Errorf("sales: create sale item %d allocation %d: %w", i, j, err)
 				}
-				allocRows[j] = allocRow
-			}
-
-			itemDetails[i], err = buildItemDetail(itemRow, taxRows, allocRows)
-			if err != nil {
-				return err
 			}
 		}
 
-		paymentDetails := make([]SalePaymentDetail, len(norm.payments))
 		for i, p := range norm.payments {
-			payRow, err := q.CreateSalePayment(ctx, store.CreateSalePaymentParams{
+			if _, err := q.CreateSalePayment(ctx, store.CreateSalePaymentParams{
 				TenantID:      principal.TenantID,
 				SaleID:        saleRow.ID,
 				Method:        string(p.method),
@@ -863,41 +915,37 @@ func CreateSale(ctx context.Context, db database.Beginner, in CreateSaleInput) (
 				TenderedCents: p.tenderedCents,
 				ChangeCents:   p.changeCents,
 				ReferenceCode: p.referenceCode,
-			})
-			if err != nil {
+			}); err != nil {
 				return fmt.Errorf("sales: create sale payment %d: %w", i, err)
 			}
-			paymentDetails[i] = paymentFromStore(payRow)
 		}
 
-		detail = saleDetailFromParts(saleRow, itemDetails, paymentDetails)
-		return nil
+		// Reload children with the canonical query ordering so 201, 200 replay,
+		// and GET /sales/{id} return identical child ordering.
+		detail, err = loadSaleChildren(ctx, q, saleRow)
+		return err
 	})
 
-	switch {
-	case errors.Is(err, errConcurrentDuplicate):
-		existing, found, loadErr := loadSaleByClientSaleID(ctx, db, principal.TenantID, norm.clientSaleID, reqHash)
-		if loadErr != nil {
-			return SaleDetail{}, false, loadErr
+	if err != nil {
+		if ctx.Err() == nil {
+			existing, found, loadErr := loadSaleByClientSaleID(ctx, db, principal.TenantID, norm.clientSaleID, reqHash)
+			if loadErr != nil {
+				return SaleDetail{}, false, loadErr
+			}
+			if found {
+				return existing, false, nil
+			}
 		}
-		if !found {
+		switch {
+		case errors.Is(err, errConcurrentDuplicate):
 			return SaleDetail{}, false, fmt.Errorf("sales: concurrent duplicate sale %s disappeared", norm.clientSaleID)
+		case errors.Is(err, errSessionClosedCheck):
+			return SaleDetail{}, false, ErrSessionClosed
+		default:
+			return SaleDetail{}, false, err
 		}
-		return existing, false, nil
-	case errors.Is(err, errSessionClosedCheck):
-		existing, found, loadErr := loadSaleByClientSaleID(ctx, db, principal.TenantID, norm.clientSaleID, reqHash)
-		if loadErr != nil {
-			return SaleDetail{}, false, loadErr
-		}
-		if found {
-			return existing, false, nil
-		}
-		return SaleDetail{}, false, ErrSessionClosed
-	case err != nil:
-		return SaleDetail{}, false, err
-	default:
-		return detail, true, nil
 	}
+	return detail, true, nil
 }
 
 // GetSale loads a complete sale by ID inside the given tenant.

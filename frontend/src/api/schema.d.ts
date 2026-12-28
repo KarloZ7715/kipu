@@ -4650,6 +4650,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Existing sale returned for an idempotent replay */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleDetailBody"];
+                };
+            };
             /** @description Created */
             201: {
                 headers: {

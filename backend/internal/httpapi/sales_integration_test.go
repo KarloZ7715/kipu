@@ -382,4 +382,37 @@ func TestSalesHTTPRolesCostHidingPINSwitchAndApproval(t *testing.T) {
 		"items":          []map[string]any{{"presentation_id": presID, "quantity": "1"}},
 		"payments":       []map[string]any{{"method": "nequi", "amount_cents": 200_000}},
 	}, cookieCashierB, http.StatusOK)
+
+	// 8. Line discount > gross points to body.items[0].discount_cents (not body.discount_cents).
+	rawDiscErr, _ := doReq(http.MethodPost, "/sales", map[string]any{
+		"client_sale_id": uuid.New(),
+		"session_id":     sessionID,
+		"items":          []map[string]any{{"presentation_id": presID, "quantity": "1", "discount_cents": 200_001}},
+		"payments":       []map[string]any{{"method": "nequi", "amount_cents": 200_000}},
+	}, cookieCashierB, http.StatusUnprocessableEntity)
+	if !strings.Contains(rawDiscErr, "body.items[0].discount_cents") {
+		t.Fatalf("line discount 422 did not point at body.items[0].discount_cents: %s", rawDiscErr)
+	}
+
+	// 9. OpenAPI spec documents both 201 and 200 responses with SaleDetailBody for POST /sales.
+	rawSpec, _ := doReq(http.MethodGet, "/openapi.json", nil, nil, http.StatusOK)
+	var spec struct {
+		Paths map[string]struct {
+			Post struct {
+				Responses map[string]json.RawMessage `json:"responses"`
+			} `json:"post"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(rawSpec), &spec); err != nil {
+		t.Fatalf("decode openapi.json: %v", err)
+	}
+	postSalesResps := spec.Paths["/sales"].Post.Responses
+	for _, code := range []string{"200", "201"} {
+		if !strings.Contains(string(postSalesResps[code]), "SaleDetailBody") {
+			t.Fatalf("POST /sales OpenAPI %s response missing SaleDetailBody: %s", code, string(postSalesResps[code]))
+		}
+	}
+	if !strings.Contains(string(postSalesResps["default"]), "ErrorModel") {
+		t.Fatalf("POST /sales OpenAPI default response missing ErrorModel: %s", string(postSalesResps["default"]))
+	}
 }
