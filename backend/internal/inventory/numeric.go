@@ -57,14 +57,25 @@ func fromNumeric(n pgtype.Numeric, exp int32) (int64, error) {
 	return v.Int64(), nil
 }
 
+// divHalfUp divides num by den (> 0). Ties round away from zero, as PostgreSQL
+// rounds NUMERIC.
+func divHalfUp(num, den *big.Int) *big.Int {
+	q, r := new(big.Int).QuoRem(num, den, new(big.Int))
+	if r.Lsh(r, 1).CmpAbs(den) >= 0 {
+		q.Add(q, big.NewInt(int64(num.Sign())))
+	}
+	return q
+}
+
+// stockValue returns qtyMilli at costMicros in billionths of a currency unit.
+func stockValue(qtyMilli, costMicros int64) *big.Int {
+	return new(big.Int).Mul(big.NewInt(qtyMilli), big.NewInt(costMicros))
+}
+
 // roundHalfUpDiv divides num by den (both non-negative, den > 0) with half-up
 // rounding and verifies the result fits maxCostMicros.
 func roundHalfUpDiv(num, den *big.Int) (int64, error) {
-	q, r := new(big.Int).QuoRem(num, den, new(big.Int))
-	twiceR := new(big.Int).Lsh(r, 1)
-	if twiceR.Cmp(den) >= 0 {
-		q.Add(q, big.NewInt(1))
-	}
+	q := divHalfUp(num, den)
 	if !q.IsInt64() || q.Int64() > maxCostMicros {
 		return 0, fmt.Errorf("%w: average cost out of range", ErrInvalidMovement)
 	}
@@ -78,8 +89,8 @@ func movingAverageCost(qtyMilli, avgMicros, inQtyMilli, inCostMicros int64) (int
 	if qtyMilli <= 0 {
 		return inCostMicros, nil
 	}
-	value := new(big.Int).Mul(big.NewInt(qtyMilli), big.NewInt(avgMicros))
-	value.Add(value, new(big.Int).Mul(big.NewInt(inQtyMilli), big.NewInt(inCostMicros)))
+	value := stockValue(qtyMilli, avgMicros)
+	value.Add(value, stockValue(inQtyMilli, inCostMicros))
 	return roundHalfUpDiv(value, big.NewInt(qtyMilli+inQtyMilli))
 }
 

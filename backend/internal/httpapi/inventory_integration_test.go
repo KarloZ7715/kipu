@@ -88,12 +88,11 @@ func TestProductMovementsRBACAndCostHiding(t *testing.T) {
 		_, err := inventory.ApplyMovements(ownerCtx, inner, inventory.Source{
 			Type: inventory.SourceAdjustment,
 		}, []inventory.Movement{{
-			LocationID:     locID,
-			ProductID:      prod.ID,
-			Type:           inventory.MovementAdjustmentOut,
-			QtyMilli:       -2_000,
-			UnitCostMicros: 800_000_000,
-			Reason:         &reason,
+			LocationID: locID,
+			ProductID:  prod.ID,
+			Type:       inventory.MovementAdjustmentOut,
+			QtyMilli:   -2_000,
+			Reason:     &reason,
 		}})
 		return err
 	}); err != nil {

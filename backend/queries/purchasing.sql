@@ -1,6 +1,6 @@
--- All purchasing queries must run inside WithTenant. purchases and
--- purchase_items are append-only posted documents: never add UPDATE or DELETE
--- queries for them.
+-- All purchasing queries must run inside WithTenant. purchases, purchase_items,
+-- and purchase_reversals are append-only posted documents: never add UPDATE or
+-- DELETE queries for them.
 
 -- Suppliers -----------------------------------------------------------------
 
@@ -57,13 +57,40 @@ WHERE s.tenant_id = sqlc.arg(tenant_id)
 
 -- Purchases -----------------------------------------------------------------
 
+-- CreatePurchase numbers the invoice attempt after the reversed purchases with
+-- the same invoice, so it only conflicts with one that is not reversed.
 -- name: CreatePurchase :one
 INSERT INTO purchases (
     tenant_id, id, supplier_id, location_id, supplier_invoice_number,
-    purchased_on, total_cents, created_by
+    purchased_on, total_cents, created_by, invoice_attempt
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+VALUES (
+    sqlc.arg(tenant_id), sqlc.arg(id), sqlc.arg(supplier_id), sqlc.arg(location_id),
+    sqlc.narg(supplier_invoice_number), sqlc.arg(purchased_on), sqlc.arg(total_cents), sqlc.arg(created_by),
+    1 + (
+        SELECT count(*)
+        FROM purchases AS prior
+        JOIN purchase_reversals AS r
+            ON r.tenant_id = prior.tenant_id AND r.purchase_id = prior.id
+        WHERE prior.tenant_id = sqlc.arg(tenant_id)
+          AND prior.supplier_id = sqlc.arg(supplier_id)
+          AND lower(prior.supplier_invoice_number) = lower(sqlc.narg(supplier_invoice_number)::text)
+    )
+)
 RETURNING *;
+
+-- name: CreatePurchaseReversal :one
+INSERT INTO purchase_reversals (tenant_id, purchase_id, reason, created_by)
+VALUES ($1, $2, $3, $4)
+RETURNING *;
+
+-- name: PurchaseIsReversed :one
+SELECT EXISTS (
+    SELECT 1 FROM purchase_reversals AS r
+    WHERE r.tenant_id = p.tenant_id AND r.purchase_id = p.id
+)
+FROM purchases AS p
+WHERE p.tenant_id = $1 AND p.id = $2;
 
 -- name: GetPurchase :one
 SELECT
@@ -79,11 +106,18 @@ SELECT
     p.total_cents,
     p.created_by,
     u.full_name AS created_by_name,
-    p.created_at
+    p.created_at,
+    r.id AS reversal_id,
+    r.reason AS reversal_reason,
+    r.created_by AS reversed_by,
+    ru.full_name AS reversed_by_name,
+    r.created_at AS reversed_at
 FROM purchases AS p
 JOIN suppliers AS s ON s.tenant_id = p.tenant_id AND s.id = p.supplier_id
 JOIN locations AS l ON l.tenant_id = p.tenant_id AND l.id = p.location_id
 JOIN users AS u ON u.tenant_id = p.tenant_id AND u.id = p.created_by
+LEFT JOIN purchase_reversals AS r ON r.tenant_id = p.tenant_id AND r.purchase_id = p.id
+LEFT JOIN users AS ru ON ru.tenant_id = r.tenant_id AND ru.id = r.created_by
 WHERE p.tenant_id = $1 AND p.id = $2;
 
 -- name: ListPurchasesFiltered :many
@@ -100,11 +134,18 @@ SELECT
     p.total_cents,
     p.created_by,
     u.full_name AS created_by_name,
-    p.created_at
+    p.created_at,
+    r.id AS reversal_id,
+    r.reason AS reversal_reason,
+    r.created_by AS reversed_by,
+    ru.full_name AS reversed_by_name,
+    r.created_at AS reversed_at
 FROM purchases AS p
 JOIN suppliers AS s ON s.tenant_id = p.tenant_id AND s.id = p.supplier_id
 JOIN locations AS l ON l.tenant_id = p.tenant_id AND l.id = p.location_id
 JOIN users AS u ON u.tenant_id = p.tenant_id AND u.id = p.created_by
+LEFT JOIN purchase_reversals AS r ON r.tenant_id = p.tenant_id AND r.purchase_id = p.id
+LEFT JOIN users AS ru ON ru.tenant_id = r.tenant_id AND ru.id = r.created_by
 WHERE p.tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.narg(supplier_id)::uuid IS NULL OR p.supplier_id = sqlc.narg(supplier_id)::uuid)
   AND (sqlc.narg(location_id)::uuid IS NULL OR p.location_id = sqlc.narg(location_id)::uuid)

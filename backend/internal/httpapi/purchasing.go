@@ -303,7 +303,7 @@ func registerPurchasing(api huma.API, db database.Beginner) {
 		out := &PurchaseListOutput{}
 		out.Body.Items = make([]PurchaseBody, len(page.Items))
 		for i, pur := range page.Items {
-			out.Body.Items[i] = PurchaseBody(pur)
+			out.Body.Items[i] = purchaseToBody(pur)
 		}
 		out.Body.Total = page.Total
 		return out, nil
@@ -379,13 +379,30 @@ func parseOptionalQueryUUID(location, raw string) (*uuid.UUID, error) {
 	return &parsed, nil
 }
 
+func purchaseToBody(p purchasing.Purchase) PurchaseBody {
+	return PurchaseBody{
+		ID:                    p.ID,
+		SupplierID:            p.SupplierID,
+		SupplierName:          p.SupplierName,
+		LocationID:            p.LocationID,
+		LocationName:          p.LocationName,
+		SupplierInvoiceNumber: p.SupplierInvoiceNumber,
+		PurchasedOn:           p.PurchasedOn,
+		Status:                p.Status,
+		TotalCents:            p.TotalCents,
+		CreatedBy:             p.CreatedBy,
+		CreatedByName:         p.CreatedByName,
+		CreatedAt:             p.CreatedAt,
+	}
+}
+
 func purchaseDetailToBody(d purchasing.PurchaseDetail) PurchaseDetailBody {
 	items := make([]PurchaseItemBody, len(d.Items))
 	for i, it := range d.Items {
 		items[i] = PurchaseItemBody(it)
 	}
 	return PurchaseDetailBody{
-		PurchaseBody: PurchaseBody(d.Purchase),
+		PurchaseBody: purchaseToBody(d.Purchase),
 		Items:        items,
 	}
 }

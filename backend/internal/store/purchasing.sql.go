@@ -75,10 +75,22 @@ const createPurchase = `-- name: CreatePurchase :one
 
 INSERT INTO purchases (
     tenant_id, id, supplier_id, location_id, supplier_invoice_number,
-    purchased_on, total_cents, created_by
+    purchased_on, total_cents, created_by, invoice_attempt
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING tenant_id, id, supplier_id, location_id, supplier_invoice_number, purchased_on, status, total_cents, created_by, created_at
+VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $7, $8,
+    1 + (
+        SELECT count(*)
+        FROM purchases AS prior
+        JOIN purchase_reversals AS r
+            ON r.tenant_id = prior.tenant_id AND r.purchase_id = prior.id
+        WHERE prior.tenant_id = $1
+          AND prior.supplier_id = $3
+          AND lower(prior.supplier_invoice_number) = lower($5::text)
+    )
+)
+RETURNING tenant_id, id, supplier_id, location_id, supplier_invoice_number, purchased_on, status, total_cents, created_by, created_at, invoice_attempt
 `
 
 type CreatePurchaseParams struct {
@@ -93,6 +105,8 @@ type CreatePurchaseParams struct {
 }
 
 // Purchases -----------------------------------------------------------------
+// CreatePurchase numbers the invoice attempt after the reversed purchases with
+// the same invoice, so it only conflicts with one that is not reversed.
 func (q *Queries) CreatePurchase(ctx context.Context, arg CreatePurchaseParams) (Purchase, error) {
 	row := q.db.QueryRow(ctx, createPurchase,
 		arg.TenantID,
@@ -116,6 +130,7 @@ func (q *Queries) CreatePurchase(ctx context.Context, arg CreatePurchaseParams) 
 		&i.TotalCents,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.InvoiceAttempt,
 	)
 	return i, err
 }
@@ -179,6 +194,38 @@ func (q *Queries) CreatePurchaseItem(ctx context.Context, arg CreatePurchaseItem
 	return i, err
 }
 
+const createPurchaseReversal = `-- name: CreatePurchaseReversal :one
+INSERT INTO purchase_reversals (tenant_id, purchase_id, reason, created_by)
+VALUES ($1, $2, $3, $4)
+RETURNING tenant_id, id, purchase_id, reason, created_by, created_at
+`
+
+type CreatePurchaseReversalParams struct {
+	TenantID   uuid.UUID
+	PurchaseID uuid.UUID
+	Reason     string
+	CreatedBy  uuid.UUID
+}
+
+func (q *Queries) CreatePurchaseReversal(ctx context.Context, arg CreatePurchaseReversalParams) (PurchaseReversal, error) {
+	row := q.db.QueryRow(ctx, createPurchaseReversal,
+		arg.TenantID,
+		arg.PurchaseID,
+		arg.Reason,
+		arg.CreatedBy,
+	)
+	var i PurchaseReversal
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.PurchaseID,
+		&i.Reason,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const createSupplier = `-- name: CreateSupplier :one
 
 
@@ -197,9 +244,9 @@ type CreateSupplierParams struct {
 	Address     *string
 }
 
-// All purchasing queries must run inside WithTenant. purchases and
-// purchase_items are append-only posted documents: never add UPDATE or DELETE
-// queries for them.
+// All purchasing queries must run inside WithTenant. purchases, purchase_items,
+// and purchase_reversals are append-only posted documents: never add UPDATE or
+// DELETE queries for them.
 // Suppliers -----------------------------------------------------------------
 func (q *Queries) CreateSupplier(ctx context.Context, arg CreateSupplierParams) (Supplier, error) {
 	row := q.db.QueryRow(ctx, createSupplier,
@@ -242,11 +289,18 @@ SELECT
     p.total_cents,
     p.created_by,
     u.full_name AS created_by_name,
-    p.created_at
+    p.created_at,
+    r.id AS reversal_id,
+    r.reason AS reversal_reason,
+    r.created_by AS reversed_by,
+    ru.full_name AS reversed_by_name,
+    r.created_at AS reversed_at
 FROM purchases AS p
 JOIN suppliers AS s ON s.tenant_id = p.tenant_id AND s.id = p.supplier_id
 JOIN locations AS l ON l.tenant_id = p.tenant_id AND l.id = p.location_id
 JOIN users AS u ON u.tenant_id = p.tenant_id AND u.id = p.created_by
+LEFT JOIN purchase_reversals AS r ON r.tenant_id = p.tenant_id AND r.purchase_id = p.id
+LEFT JOIN users AS ru ON ru.tenant_id = r.tenant_id AND ru.id = r.created_by
 WHERE p.tenant_id = $1 AND p.id = $2
 `
 
@@ -269,6 +323,11 @@ type GetPurchaseRow struct {
 	CreatedBy             uuid.UUID
 	CreatedByName         string
 	CreatedAt             time.Time
+	ReversalID            *uuid.UUID
+	ReversalReason        *string
+	ReversedBy            *uuid.UUID
+	ReversedByName        *string
+	ReversedAt            *time.Time
 }
 
 func (q *Queries) GetPurchase(ctx context.Context, arg GetPurchaseParams) (GetPurchaseRow, error) {
@@ -288,6 +347,11 @@ func (q *Queries) GetPurchase(ctx context.Context, arg GetPurchaseParams) (GetPu
 		&i.CreatedBy,
 		&i.CreatedByName,
 		&i.CreatedAt,
+		&i.ReversalID,
+		&i.ReversalReason,
+		&i.ReversedBy,
+		&i.ReversedByName,
+		&i.ReversedAt,
 	)
 	return i, err
 }
@@ -481,11 +545,18 @@ SELECT
     p.total_cents,
     p.created_by,
     u.full_name AS created_by_name,
-    p.created_at
+    p.created_at,
+    r.id AS reversal_id,
+    r.reason AS reversal_reason,
+    r.created_by AS reversed_by,
+    ru.full_name AS reversed_by_name,
+    r.created_at AS reversed_at
 FROM purchases AS p
 JOIN suppliers AS s ON s.tenant_id = p.tenant_id AND s.id = p.supplier_id
 JOIN locations AS l ON l.tenant_id = p.tenant_id AND l.id = p.location_id
 JOIN users AS u ON u.tenant_id = p.tenant_id AND u.id = p.created_by
+LEFT JOIN purchase_reversals AS r ON r.tenant_id = p.tenant_id AND r.purchase_id = p.id
+LEFT JOIN users AS ru ON ru.tenant_id = r.tenant_id AND ru.id = r.created_by
 WHERE p.tenant_id = $1
   AND ($2::uuid IS NULL OR p.supplier_id = $2::uuid)
   AND ($3::uuid IS NULL OR p.location_id = $3::uuid)
@@ -519,6 +590,11 @@ type ListPurchasesFilteredRow struct {
 	CreatedBy             uuid.UUID
 	CreatedByName         string
 	CreatedAt             time.Time
+	ReversalID            *uuid.UUID
+	ReversalReason        *string
+	ReversedBy            *uuid.UUID
+	ReversedByName        *string
+	ReversedAt            *time.Time
 }
 
 func (q *Queries) ListPurchasesFiltered(ctx context.Context, arg ListPurchasesFilteredParams) ([]ListPurchasesFilteredRow, error) {
@@ -552,6 +628,11 @@ func (q *Queries) ListPurchasesFiltered(ctx context.Context, arg ListPurchasesFi
 			&i.CreatedBy,
 			&i.CreatedByName,
 			&i.CreatedAt,
+			&i.ReversalID,
+			&i.ReversalReason,
+			&i.ReversedBy,
+			&i.ReversedByName,
+			&i.ReversedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -624,6 +705,27 @@ func (q *Queries) ListSuppliersFiltered(ctx context.Context, arg ListSuppliersFi
 		return nil, err
 	}
 	return items, nil
+}
+
+const purchaseIsReversed = `-- name: PurchaseIsReversed :one
+SELECT EXISTS (
+    SELECT 1 FROM purchase_reversals AS r
+    WHERE r.tenant_id = p.tenant_id AND r.purchase_id = p.id
+)
+FROM purchases AS p
+WHERE p.tenant_id = $1 AND p.id = $2
+`
+
+type PurchaseIsReversedParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) PurchaseIsReversed(ctx context.Context, arg PurchaseIsReversedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, purchaseIsReversed, arg.TenantID, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const updateSupplier = `-- name: UpdateSupplier :one

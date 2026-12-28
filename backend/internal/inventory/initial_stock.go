@@ -60,7 +60,9 @@ type initialBalanceAcc struct {
 	batchID        *uuid.UUID
 	totalQtyMilli  int64
 	totalValueNano *big.Int // sum(QtyMilli * UnitCostMicros), scale 10^-9 currency
-	zeroQtyCost    int64
+	// avgMicros is the average cost of the stock so far.
+	avgMicros   int64
+	zeroQtyCost int64
 }
 
 // NewBatch is a lot of a product created in the same transaction.
@@ -198,8 +200,10 @@ func ApplyInitialStock(ctx context.Context, tx pgx.Tx, source Source, items []In
 				SourceID:      source.ID,
 				Reason:        nil,
 				BalanceAfter:  toNumeric(acc.totalQtyMilli, qtyExp),
+				AvgCostBefore: toNumeric(acc.avgMicros, costExp),
 				AvgCostAfter:  toNumeric(runningAvg, costExp),
 			})
+			acc.avgMicros = runningAvg
 		} else {
 			acc.zeroQtyCost = item.UnitCostMicros
 		}
@@ -210,11 +214,7 @@ func ApplyInitialStock(ctx context.Context, tx pgx.Tx, source Source, items []In
 		acc := accByKey[key]
 		avgCostMicros := acc.zeroQtyCost
 		if acc.totalQtyMilli > 0 {
-			avg, err := roundHalfUpDiv(acc.totalValueNano, big.NewInt(acc.totalQtyMilli))
-			if err != nil {
-				return fmt.Errorf("inventory: average cost for product %s: %w", acc.productID, err)
-			}
-			avgCostMicros = avg
+			avgCostMicros = acc.avgMicros
 		}
 
 		balParams = append(balParams, store.BatchCreateStockBalancesParams{

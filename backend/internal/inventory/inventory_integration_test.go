@@ -147,13 +147,17 @@ func (f fixture) movement(product int, batchID *uuid.UUID, typ inventory.Movemen
 		r := "test adjustment"
 		reason = &r
 	}
+	var unitCost *int64
+	if typ == inventory.MovementInitialStock || typ == inventory.MovementPurchaseIn || typ == inventory.MovementReturnIn {
+		unitCost = ptr[int64](1_250_500_000)
+	}
 	return inventory.Movement{
 		LocationID:     f.locationID,
 		ProductID:      f.products[product],
 		BatchID:        batchID,
 		Type:           typ,
 		QtyMilli:       qtyMilli,
-		UnitCostMicros: 1_250_500_000,
+		UnitCostMicros: unitCost,
 		Reason:         reason,
 	}
 }
@@ -540,7 +544,7 @@ func (f fixture) purchase(product int, batchID *uuid.UUID, qtyMilli, unitCostMic
 		BatchID:        batchID,
 		Type:           inventory.MovementPurchaseIn,
 		QtyMilli:       qtyMilli,
-		UnitCostMicros: unitCostMicros,
+		UnitCostMicros: &unitCostMicros,
 	}
 }
 
@@ -563,7 +567,7 @@ func TestApplyMovementsMovingWeightedAverageCost(t *testing.T) {
 	otherLot := ptr(f.lot(t, tx, 4, "L2", 60))
 
 	// Product 0: zero -> 10 @ $100 -> +5 @ $130 => 15 @ $110.
-	// Sale, return_in, adjustment_in, writeoff must leave avg_cost unchanged.
+	// Sales, writeoffs, and an adjustment_in without a cost leave avg_cost unchanged.
 	if _, err := f.apply(t, tx,
 		f.purchase(0, nil, 10_000, 100*inventory.CostScale),
 		f.purchase(0, nil, 5_000, 130*inventory.CostScale),
@@ -574,8 +578,7 @@ func TestApplyMovementsMovingWeightedAverageCost(t *testing.T) {
 
 	if _, err := f.apply(t, tx,
 		f.movement(0, nil, inventory.MovementSaleOut, -3_000),
-		f.movement(0, nil, inventory.MovementReturnIn, 1_000),
-		f.movement(0, nil, inventory.MovementAdjustmentIn, 2_000),
+		f.movement(0, nil, inventory.MovementAdjustmentIn, 3_000),
 		f.movement(0, nil, inventory.MovementWriteoff, -1_000),
 	); err != nil {
 		t.Fatalf("non-purchase movements: %v", err)

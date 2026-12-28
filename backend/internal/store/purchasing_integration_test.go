@@ -70,6 +70,24 @@ func seedPurchase(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser
 	return owner
 }
 
+// seedPurchaseReversal reverses owner's purchase, on paper only, and leaves the
+// transaction scoped to owner.tenantID.
+func seedPurchaseReversal(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser) seededUser {
+	t.Helper()
+
+	setTenant(ctx, t, tx, owner.tenantID)
+	if _, err := store.New(tx).CreatePurchaseReversal(ctx, reversalParams(owner)); err != nil {
+		t.Fatalf("create purchase reversal: %v", err)
+	}
+	return owner
+}
+
+func reversalParams(owner seededUser) store.CreatePurchaseReversalParams {
+	return store.CreatePurchaseReversalParams{
+		TenantID: owner.tenantID, PurchaseID: owner.purchaseID, Reason: "wrong cost", CreatedBy: owner.userID,
+	}
+}
+
 func expectPgErrorInSavepoint(ctx context.Context, t *testing.T, tx pgx.Tx, code string, fn func(pgx.Tx) error) {
 	t.Helper()
 
@@ -87,18 +105,32 @@ func TestPurchasingImmutabilityAndCrossTenantFKs(t *testing.T) {
 	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 		attacker, victim := seedTwoTenants(ctx, t, tx)
 
-		// kipu_app cannot UPDATE or DELETE posted purchases or purchase_items.
+		// kipu_app cannot UPDATE or DELETE posted purchases, their items, or reversals.
 		for _, sql := range []string{
 			"UPDATE purchases SET total_cents = 0 WHERE tenant_id = $1",
 			"DELETE FROM purchases WHERE tenant_id = $1",
 			"UPDATE purchase_items SET line_total_cents = 0 WHERE tenant_id = $1",
 			"DELETE FROM purchase_items WHERE tenant_id = $1",
+			"UPDATE purchase_reversals SET reason = 'edited' WHERE tenant_id = $1",
+			"DELETE FROM purchase_reversals WHERE tenant_id = $1",
 		} {
 			expectPgErrorInSavepoint(ctx, t, tx, pgInsufficientAccess, func(sp pgx.Tx) error {
 				_, err := sp.Exec(ctx, sql, attacker.tenantID)
 				return err
 			})
 		}
+
+		// A purchase has at most one reversal, and only in its own tenant.
+		expectPgErrorInSavepoint(ctx, t, tx, pgUniqueViolation, func(sp pgx.Tx) error {
+			_, err := store.New(sp).CreatePurchaseReversal(ctx, reversalParams(attacker))
+			return err
+		})
+		expectPgErrorInSavepoint(ctx, t, tx, pgForeignKeyViolation, func(sp pgx.Tx) error {
+			params := reversalParams(attacker)
+			params.PurchaseID = victim.purchaseID
+			_, err := store.New(sp).CreatePurchaseReversal(ctx, params)
+			return err
+		})
 
 		// Cross-tenant FK references fail with 23503.
 		expectPgErrorInSavepoint(ctx, t, tx, pgForeignKeyViolation, func(sp pgx.Tx) error {

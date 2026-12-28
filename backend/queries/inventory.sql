@@ -8,13 +8,14 @@
 INSERT INTO inventory_movements (
     tenant_id, id, location_id, product_id, batch_id, movement_type,
     quantity_delta, unit_cost, created_by, authorized_by,
-    source_type, source_id, reason, balance_after, avg_cost_after
+    source_type, source_id, reason, balance_after, avg_cost_before, avg_cost_after
 )
 VALUES (
     sqlc.arg(tenant_id), COALESCE(sqlc.narg(id)::uuid, gen_random_uuid()),
     sqlc.arg(location_id), sqlc.arg(product_id), sqlc.narg(batch_id), sqlc.arg(movement_type),
     sqlc.arg(quantity_delta), sqlc.arg(unit_cost), sqlc.arg(created_by), sqlc.narg(authorized_by),
-    sqlc.narg(source_type), sqlc.narg(source_id), sqlc.narg(reason), sqlc.arg(balance_after), sqlc.narg(avg_cost_after)
+    sqlc.narg(source_type), sqlc.narg(source_id), sqlc.narg(reason), sqlc.arg(balance_after),
+    sqlc.narg(avg_cost_before), sqlc.narg(avg_cost_after)
 )
 RETURNING *;
 
@@ -28,9 +29,9 @@ SELECT EXISTS (
 INSERT INTO inventory_movements (
     tenant_id, location_id, product_id, batch_id, movement_type,
     quantity_delta, unit_cost, created_by,
-    source_type, source_id, reason, balance_after, avg_cost_after
+    source_type, source_id, reason, balance_after, avg_cost_before, avg_cost_after
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
 
 -- ListProductMovements returns movements for one product ordered by seq DESC so
 -- the newest row per balance key always reflects the current stock_balances row.
@@ -47,6 +48,7 @@ SELECT m.id,
        m.quantity_delta,
        m.unit_cost,
        m.balance_after,
+       m.avg_cost_before,
        m.avg_cost_after,
        m.source_type,
        m.source_id,
@@ -67,8 +69,11 @@ LEFT JOIN users AS a
     ON a.tenant_id = m.tenant_id AND a.id = m.authorized_by
 LEFT JOIN inventory_batches AS b
     ON b.tenant_id = m.tenant_id AND b.id = m.batch_id
+LEFT JOIN purchase_reversals AS pr
+    ON m.source_type = 'purchase_reversal' AND pr.tenant_id = m.tenant_id AND pr.id = m.source_id
 LEFT JOIN purchases AS p
-    ON m.source_type = 'purchase' AND p.tenant_id = m.tenant_id AND p.id = m.source_id
+    ON p.tenant_id = m.tenant_id
+   AND p.id = CASE m.source_type WHEN 'purchase' THEN m.source_id ELSE pr.purchase_id END
 LEFT JOIN suppliers AS s
     ON s.tenant_id = p.tenant_id AND s.id = p.supplier_id
 WHERE m.tenant_id = sqlc.arg(tenant_id)
@@ -202,6 +207,87 @@ SELECT * FROM stock_balances
 WHERE tenant_id = $1 AND product_id = $2
 ORDER BY product_id ASC, batch_id ASC NULLS FIRST, location_id ASC
 FOR UPDATE;
+
+-- Purchase reversals ----------------------------------------------------------
+
+-- name: ListPurchaseProductIDs :many
+SELECT DISTINCT product_id FROM purchase_items
+WHERE tenant_id = $1 AND purchase_id = $2;
+
+-- LockPurchaseBalances locks every balance that a purchase added stock to. Lock
+-- its products first.
+-- name: LockPurchaseBalances :exec
+SELECT sb.id FROM stock_balances AS sb
+WHERE sb.tenant_id = sqlc.arg(tenant_id)
+  AND EXISTS (
+      SELECT 1
+      FROM purchase_items AS pi
+      JOIN inventory_movements AS m
+          ON m.tenant_id = pi.tenant_id AND m.id = pi.movement_id
+      WHERE pi.tenant_id = sb.tenant_id
+        AND pi.purchase_id = sqlc.arg(purchase_id)
+        AND m.location_id = sb.location_id
+        AND m.product_id = sb.product_id
+        AND m.batch_id IS NOT DISTINCT FROM sb.batch_id
+  )
+ORDER BY sb.product_id ASC, sb.batch_id ASC NULLS FIRST, sb.location_id ASC
+FOR UPDATE OF sb;
+
+-- ListPurchaseReversalLines returns the movements of a purchase, oldest first,
+-- each with its current balance and what happened to that balance afterwards.
+-- To act on it, run it in a statement after LockPurchaseBalances. Rows older
+-- than avg_cost_before take it from the movement before them.
+-- name: ListPurchaseReversalLines :many
+SELECT m.location_id,
+       m.product_id,
+       m.batch_id,
+       m.quantity_delta,
+       m.unit_cost,
+       (m.balance_after - m.quantity_delta)::numeric(14, 3) AS balance_before,
+       COALESCE(m.avg_cost_before, (
+           SELECT prev.avg_cost_after FROM inventory_movements AS prev
+           WHERE prev.tenant_id = m.tenant_id
+             AND prev.product_id = m.product_id
+             AND prev.location_id = m.location_id
+             AND prev.batch_id IS NOT DISTINCT FROM m.batch_id
+             AND prev.seq < m.seq
+           ORDER BY prev.seq DESC
+           LIMIT 1
+       ), 0)::numeric(18, 6) AS avg_cost_before,
+       sb.id AS balance_id,
+       sb.quantity AS balance_quantity,
+       sb.avg_cost AS balance_avg_cost,
+       COALESCE(b.expires_on < business_date(now()), false)::boolean AS is_expired,
+       EXISTS (
+           SELECT 1 FROM inventory_movements AS later
+           WHERE later.tenant_id = m.tenant_id
+             AND later.product_id = m.product_id
+             AND later.location_id = m.location_id
+             AND later.batch_id IS NOT DISTINCT FROM m.batch_id
+             AND later.seq > m.seq
+             AND later.balance_after <= 0
+       ) AS depleted_since,
+       EXISTS (
+           SELECT 1 FROM inventory_movements AS later
+           WHERE later.tenant_id = m.tenant_id
+             AND later.product_id = m.product_id
+             AND later.location_id = m.location_id
+             AND later.batch_id IS NOT DISTINCT FROM m.batch_id
+             AND later.seq > m.seq
+             AND later.movement_type = 'cost_adjustment'
+       ) AS cost_corrected_since
+FROM purchase_items AS pi
+JOIN inventory_movements AS m
+    ON m.tenant_id = pi.tenant_id AND m.id = pi.movement_id
+JOIN stock_balances AS sb
+    ON sb.tenant_id = m.tenant_id
+   AND sb.location_id = m.location_id
+   AND sb.product_id = m.product_id
+   AND sb.batch_id IS NOT DISTINCT FROM m.batch_id
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = m.tenant_id AND b.id = m.batch_id
+WHERE pi.tenant_id = sqlc.arg(tenant_id) AND pi.purchase_id = sqlc.arg(purchase_id)
+ORDER BY m.seq;
 
 -- Lots ------------------------------------------------------------------------
 
