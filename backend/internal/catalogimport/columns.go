@@ -48,6 +48,10 @@ const (
 	ColTax          ColumnKey = "tax"
 	ColInitialCost  ColumnKey = "initial_cost"
 	ColInitialStock ColumnKey = "initial_stock"
+	ColLotCode      ColumnKey = "lot_code"
+	ColExpiresOn    ColumnKey = "expires_on"
+	ColRequiresLot  ColumnKey = "requires_lot"
+	ColIsMedicine   ColumnKey = "is_medicine"
 )
 
 // ColumnSpec defines a single template column used by both the template
@@ -59,6 +63,11 @@ type ColumnSpec struct {
 	Required bool
 	Width    float64
 	Help     string
+	// Text formats the template's cells as text, so Excel never turns what the
+	// user types into a number or a date.
+	Text bool
+	// Options are the choices of the template's dropdown, if it has one.
+	Options []string
 }
 
 // Columns is the ordered list of columns in the import template.
@@ -86,6 +95,7 @@ var Columns = []ColumnSpec{
 		Required: true,
 		Width:    15,
 		Help:     "Obligatorio. Valores: unit (und), kg, g, l, ml, m.",
+		Options:  []string{"unit", "kg", "g", "l", "ml", "m"},
 	},
 	{
 		Key:      ColPresentation,
@@ -110,6 +120,7 @@ var Columns = []ColumnSpec{
 		Required: false,
 		Width:    20,
 		Help:     "Opcional. Formato texto para evitar que Excel pierda dígitos.",
+		Text:     true,
 	},
 	{
 		Key:      ColSalePrice,
@@ -126,6 +137,7 @@ var Columns = []ColumnSpec{
 		Required: true,
 		Width:    14,
 		Help:     "Obligatorio. Excluido, Exento, 5%, 19% o INC 8% (no escribir solo 0).",
+		Options:  []string{"Excluido", "Exento", "5%", "19%", "INC 8%"},
 	},
 	{
 		Key:      ColInitialCost,
@@ -142,6 +154,38 @@ var Columns = []ColumnSpec{
 		Required: false,
 		Width:    15,
 		Help:     "Opcional. Cantidad en esta presentación (ej. 3 cajas); se convierte a unidad base en el kardex.",
+	},
+	{
+		Key:     ColLotCode,
+		Header:  "Lote",
+		Aliases: []string{"lote", "lot", "lot_code", "numero de lote"},
+		Width:   16,
+		Help:    "Opcional (obligatorio si el producto exige lote y hay stock inicial). Código impreso en el empaque. Si hay varios lotes, repite la fila con cada lote y su stock.", //nolint:misspell // Spanish template help text.
+		Text:    true,
+	},
+	{
+		Key:     ColExpiresOn,
+		Header:  "Vencimiento",
+		Aliases: []string{"vencimiento", "fecha de vencimiento", "fecha vencimiento", "expires_on", "caducidad"},
+		Width:   16,
+		Help:    "Obligatorio si hay lote. Fecha completa: DD/MM/AAAA o AAAA-MM-DD. Si el empaque solo trae mes y año, usa el último día del mes.",
+		Text:    true,
+	},
+	{
+		Key:     ColRequiresLot,
+		Header:  "Exige lote",
+		Aliases: []string{"exige lote", "usa lote", "requiere lote", "requires_lot"},
+		Width:   12,
+		Help:    "Opcional. Sí o No. Si se deja vacío, es Sí cuando hay lote o es medicamento.",
+		Options: []string{"Sí", "No"},
+	},
+	{
+		Key:     ColIsMedicine,
+		Header:  "Medicamento",
+		Aliases: []string{"medicamento", "es medicamento", "is_medicine"},
+		Width:   14,
+		Help:    "Opcional. Sí o No. Un medicamento siempre exige lote.",
+		Options: []string{"Sí", "No"},
 	},
 }
 

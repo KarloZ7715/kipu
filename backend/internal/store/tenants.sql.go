@@ -70,3 +70,28 @@ func (q *Queries) LockTenant(ctx context.Context, id uuid.UUID) (uuid.UUID, erro
 	err := row.Scan(&id_2)
 	return id_2, err
 }
+
+const setTenantModule = `-- name: SetTenantModule :one
+UPDATE tenants
+SET enabled_modules = CASE
+    WHEN $1::boolean
+        THEN (enabled_modules - $2::text) || jsonb_build_array($2::text)
+    ELSE enabled_modules - $2::text
+END
+WHERE id = $3
+RETURNING ARRAY(SELECT jsonb_array_elements_text(enabled_modules) ORDER BY 1)::text[] AS enabled_modules
+`
+
+type SetTenantModuleParams struct {
+	Enabled  bool
+	Module   string
+	TenantID uuid.UUID
+}
+
+// SetTenantModule adds or removes one module and returns the enabled ones.
+func (q *Queries) SetTenantModule(ctx context.Context, arg SetTenantModuleParams) ([]string, error) {
+	row := q.db.QueryRow(ctx, setTenantModule, arg.Enabled, arg.Module, arg.TenantID)
+	var enabled_modules []string
+	err := row.Scan(&enabled_modules)
+	return enabled_modules, err
+}

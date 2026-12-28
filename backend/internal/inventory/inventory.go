@@ -33,6 +33,9 @@ const (
 	qtyExp  = 3
 	costExp = 6
 
+	// qtyIntDigits is how many integer digits fit NUMERIC(14,3).
+	qtyIntDigits = 11
+
 	// The largest absolute values that fit NUMERIC(14,3) and NUMERIC(18,6).
 	maxQtyMilli   = 99_999_999_999_999
 	maxCostMicros = 999_999_999_999_999_999

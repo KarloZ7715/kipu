@@ -3,6 +3,7 @@ package httpapi
 import (
 	"maps"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -93,7 +94,7 @@ func TestCashierWithdrawal(t *testing.T) {
 		if strings.Contains(rec.Body.String(), "expected") {
 			t.Errorf("the response mentions the expected cash: %s", rec.Body.String())
 		}
-		if got := env.me(t, cashier); got != me {
+		if got := env.me(t, cashier); !reflect.DeepEqual(got, me) {
 			t.Errorf("GET /auth/me after the approval = %+v, want still %+v", got, me)
 		}
 

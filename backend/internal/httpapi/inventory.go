@@ -16,7 +16,7 @@ import (
 
 // KardexSourceBody identifies the document or operation that caused a movement.
 type KardexSourceBody struct {
-	Type      string     `json:"type" enum:"catalog_import,purchase,sale,adjustment" doc:"Document or operation kind."`
+	Type      string     `json:"type" enum:"catalog_import,purchase,sale,adjustment,lot_assignment,supplier_return" doc:"Document or operation kind."`
 	ID        *uuid.UUID `json:"id" doc:"Origin document ID, or null when the source has no document table."`
 	Number    *string    `json:"number" doc:"Document number when available (such as supplier invoice number)."`
 	PartyName *string    `json:"party_name" doc:"Counterparty name when available (such as supplier name)."`
@@ -129,7 +129,7 @@ func registerInventory(api huma.API, db database.Beginner) {
 			IncludeCosts: p.Role == auth.RoleOwner || p.Role == auth.RoleAdmin,
 		})
 		if err != nil {
-			return nil, mapInventoryError(err)
+			return nil, mapInventoryError(err, "query")
 		}
 
 		out := &KardexListOutput{}
@@ -186,19 +186,84 @@ func registerInventory(api huma.API, db database.Beginner) {
 		}
 		return out, nil
 	})
+
+	registerBatches(api, db)
 }
 
-func mapInventoryError(err error) error {
-	var ve *inventory.ValidationError
+// mapInventoryError turns err into a response. in is where the operation takes
+// its input: "query" or "body".
+func mapInventoryError(err error, in string) error {
+	var (
+		ve           *inventory.ValidationError
+		negative     *inventory.NegativeStockBlocksLotTrackingError
+		mismatch     *inventory.LotAssignmentMismatchError
+		expiry       *inventory.BatchExpiryConflictError
+		insufficient *inventory.InsufficientStockError
+	)
 	switch {
 	case errors.As(err, &ve):
 		return huma.Error422UnprocessableEntity("validation failed", &huma.ErrorDetail{
-			Location: "query." + ve.Field,
+			Location: in + "." + ve.Field,
 			Message:  ve.Message,
 		})
 	case errors.Is(err, inventory.ErrProductNotFound):
 		return huma.Error404NotFound("product not found")
+	case errors.Is(err, inventory.ErrBatchNotFound):
+		return huma.Error404NotFound("lot not found")
+	case errors.Is(err, inventory.ErrBatchNotAllowed):
+		return huma.Error409Conflict("product is not tracked by lot")
+	case errors.Is(err, inventory.ErrLotsModuleDisabled):
+		return errLotsModuleDisabled()
+	case errors.Is(err, inventory.ErrProductBusy):
+		return huma.Error409Conflict("product is busy with concurrent sales; retry")
+	case errors.As(err, &negative):
+		return huma.Error409Conflict("product has negative stock; adjust it before tracking lots",
+			stockDetails("location has negative stock", negative.Locations)...)
+	case errors.As(err, &mismatch):
+		const msg = "lot assignments must add up to the stock of each location"
+		if len(mismatch.Unbatched) == 0 {
+			return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.assignments", Message: "product has no stock to assign"})
+		}
+		return huma.Error409Conflict(msg, stockDetails("stock to assign at the location", mismatch.Unbatched)...)
+	case errors.Is(err, inventory.ErrActiveBatchStockExists):
+		const msg = "product still has stock in lots"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.requires_lot", Message: msg})
+	case errors.As(err, &expiry):
+		return huma.Error409Conflict("lot has another expiry date", &huma.ErrorDetail{
+			Location: "body.assignments",
+			Message:  "lot is registered with another expiry date",
+			Value:    map[string]string{"lot_code": expiry.LotCode, "expires_on": expiry.RegisteredExpiresOn.Format(time.DateOnly)},
+		})
+	case errors.Is(err, inventory.ErrDuplicateDisposalID):
+		const msg = "disposal already exists"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.id", Message: msg})
+	case errors.As(err, &insufficient):
+		return huma.Error409Conflict("insufficient stock", &huma.ErrorDetail{
+			Location: "body.quantity",
+			Message:  "exceeds the lot's stock at the location",
+			Value:    map[string]string{"available": inventory.FormatQuantity(insufficient.AvailableMilli)},
+		})
+	case errors.Is(err, auth.ErrInvalidPIN):
+		return huma.Error403Forbidden("invalid PIN")
+	case errors.Is(err, auth.ErrPINLocked):
+		return huma.Error429TooManyRequests("too many failed PIN attempts, try again later")
 	default:
 		return huma.Error500InternalServerError("internal server error")
 	}
+}
+
+func errLotsModuleDisabled() error {
+	return huma.Error403Forbidden("the lots module is not enabled for this business")
+}
+
+func stockDetails(message string, stock []inventory.LocationStock) []error {
+	details := make([]error, len(stock))
+	for i, s := range stock {
+		details[i] = &huma.ErrorDetail{
+			Location: "body.assignments",
+			Message:  message,
+			Value:    map[string]string{"location_id": s.LocationID.String(), "quantity": inventory.FormatQuantity(s.QtyMilli)},
+		}
+	}
+	return details
 }

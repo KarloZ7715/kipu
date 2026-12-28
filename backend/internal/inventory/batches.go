@@ -18,8 +18,13 @@ import (
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
 
-// maxExpiringDays bounds how far ahead ListExpiringBatches looks.
-const maxExpiringDays = 3650
+const (
+	// maxExpiringDays bounds how far ahead ListExpiringBatches looks.
+	maxExpiringDays = 3650
+
+	defaultExpiringLimit = 50
+	maxExpiringLimit     = 200
+)
 
 // Expiry dates outside this range are typing mistakes.
 var (
@@ -88,8 +93,8 @@ func GetOrCreateBatch(ctx context.Context, tx pgx.Tx, productID uuid.UUID, lotCo
 	if err != nil {
 		return Batch{}, err
 	}
-	if problem := checkExpiresOn(expiresOn); problem != "" {
-		return Batch{}, &ValidationError{Field: "expires_on", Message: problem}
+	if err := ValidateExpiresOn(expiresOn); err != nil {
+		return Batch{}, err
 	}
 
 	q := store.New(tx)
@@ -118,6 +123,15 @@ func GetOrCreateBatch(ctx context.Context, tx pgx.Tx, productID uuid.UUID, lotCo
 		return Batch{}, &BatchExpiryConflictError{LotCode: code, RegisteredExpiresOn: registered}
 	}
 	return Batch{ID: row.ID, ProductID: row.ProductID, LotCode: row.LotCode, ExpiresOn: day}, nil
+}
+
+// ValidateExpiresOn returns a *ValidationError when an expiry date is not between
+// 2000-01-01 and 2100-12-31.
+func ValidateExpiresOn(t time.Time) error {
+	if problem := checkExpiresOn(t); problem != "" {
+		return &ValidationError{Field: "expires_on", Message: problem}
+	}
+	return nil
 }
 
 // checkExpiresOn describes what is wrong with an expiry date, if anything.
@@ -160,6 +174,8 @@ type BatchBalance struct {
 // ProductBatches is a product's stock by lot, soonest expiry first.
 type ProductBatches struct {
 	ProductID   uuid.UUID
+	ProductName string
+	BaseUnit    string
 	RequiresLot bool
 	IsMedicine  bool
 	OnHand      string
@@ -224,6 +240,8 @@ func ListProductBatches(ctx context.Context, db database.Beginner, tenantID, pro
 
 		result = ProductBatches{
 			ProductID:   productID,
+			ProductName: product.Name,
+			BaseUnit:    product.BaseUnit,
 			RequiresLot: product.RequiresLot,
 			IsMedicine:  product.IsMedicine,
 			OnHand:      formatScaledInt(onHand, qtyExp),
@@ -265,6 +283,11 @@ type ExpiringFilter struct {
 	// or already expired.
 	WithinDays int32
 	LocationID *uuid.UUID
+	// ExcludeExpired leaves out the lots that already expired.
+	ExcludeExpired bool
+	// Limit is 50 when zero.
+	Limit  int32
+	Offset int32
 }
 
 // ExpiringBatch is the stock of a lot, at one location, that expired or is about
@@ -284,25 +307,50 @@ type ExpiringBatch struct {
 	Quantity     string
 }
 
+// ExpiringPage is a page of expiring lots with the total that match the filter.
+type ExpiringPage struct {
+	Items []ExpiringBatch
+	Total int64
+}
+
 // ListExpiringBatches returns the lots with stock that already expired or expire
 // within filter.WithinDays, soonest first.
-func ListExpiringBatches(ctx context.Context, db database.Beginner, tenantID uuid.UUID, filter ExpiringFilter) ([]ExpiringBatch, error) {
+func ListExpiringBatches(ctx context.Context, db database.Beginner, tenantID uuid.UUID, filter ExpiringFilter) (ExpiringPage, error) {
 	if filter.WithinDays < 0 || filter.WithinDays > maxExpiringDays {
-		return nil, &ValidationError{Field: "within_days", Message: fmt.Sprintf("must be between 0 and %d", maxExpiringDays)}
+		return ExpiringPage{}, &ValidationError{Field: "within_days", Message: fmt.Sprintf("must be between 0 and %d", maxExpiringDays)}
 	}
 	if filter.LocationID != nil && *filter.LocationID == uuid.Nil {
-		return nil, &ValidationError{Field: "location_id", Message: "must be a valid UUID"}
+		return ExpiringPage{}, &ValidationError{Field: "location_id", Message: "must be a valid UUID"}
+	}
+	limit := filter.Limit
+	if limit == 0 {
+		limit = defaultExpiringLimit
+	}
+	if limit < 1 || limit > maxExpiringLimit {
+		return ExpiringPage{}, &ValidationError{Field: "limit", Message: fmt.Sprintf("must be between 1 and %d", maxExpiringLimit)}
+	}
+	if filter.Offset < 0 {
+		return ExpiringPage{}, &ValidationError{Field: "offset", Message: "must be >= 0"}
 	}
 
-	var batches []ExpiringBatch
+	var page ExpiringPage
 	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		rows, err := store.New(tx).ListExpiringBatches(ctx, store.ListExpiringBatchesParams{
+		q := store.New(tx)
+		total, err := q.CountExpiringBatches(ctx, store.CountExpiringBatchesParams{
 			TenantID: tenantID, WithinDays: filter.WithinDays, LocationID: filter.LocationID,
+			IncludeExpired: !filter.ExcludeExpired,
+		})
+		if err != nil {
+			return fmt.Errorf("inventory: count expiring lots: %w", err)
+		}
+		rows, err := q.ListExpiringBatches(ctx, store.ListExpiringBatchesParams{
+			TenantID: tenantID, WithinDays: filter.WithinDays, LocationID: filter.LocationID,
+			IncludeExpired: !filter.ExcludeExpired, RowLimit: limit, RowOffset: filter.Offset,
 		})
 		if err != nil {
 			return fmt.Errorf("inventory: list expiring lots: %w", err)
 		}
-		batches = make([]ExpiringBatch, len(rows))
+		batches := make([]ExpiringBatch, len(rows))
 		for i, r := range rows {
 			qty, err := formatNumeric(r.Quantity, qtyExp)
 			if err != nil {
@@ -321,7 +369,8 @@ func ListExpiringBatches(ctx context.Context, db database.Beginner, tenantID uui
 				Quantity:     qty,
 			}
 		}
+		page = ExpiringPage{Items: batches, Total: total}
 		return nil
 	})
-	return batches, err
+	return page, err
 }

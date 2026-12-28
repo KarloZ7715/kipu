@@ -45,8 +45,10 @@ type BatchDisposalResult struct {
 	ProductID         uuid.UUID
 	UnitCostMicros    int64
 	BalanceAfterMilli int64
-	AuthorizedBy      uuid.UUID
-	CreatedAt         time.Time
+	// Reason is the given one without surrounding spaces.
+	Reason       string
+	AuthorizedBy uuid.UUID
+	CreatedAt    time.Time
 }
 
 // ValidateBatchDisposalInput returns a *ValidationError for invalid input. Call
@@ -145,6 +147,7 @@ func DisposeBatch(ctx context.Context, db database.Beginner, approval auth.Appro
 			ProductID:         batch.ProductID,
 			UnitCostMicros:    b.avgMicros,
 			BalanceAfterMilli: b.qtyMilli,
+			Reason:            reason,
 			AuthorizedBy:      authorizedBy,
 			CreatedAt:         movement.CreatedAt,
 		}

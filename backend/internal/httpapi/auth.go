@@ -17,10 +17,11 @@ import (
 
 // PrincipalBody is the authenticated user and tenant identity returned by auth operations.
 type PrincipalBody struct {
-	TenantID uuid.UUID `json:"tenant_id" doc:"Authenticated tenant ID."`
-	UserID   uuid.UUID `json:"user_id" doc:"Authenticated user ID."`
-	FullName string    `json:"full_name" doc:"User display name."`
-	Role     string    `json:"role" enum:"owner,admin,cashier,warehouse" doc:"Fixed user role."`
+	TenantID       uuid.UUID `json:"tenant_id" doc:"Authenticated tenant ID."`
+	UserID         uuid.UUID `json:"user_id" doc:"Authenticated user ID."`
+	FullName       string    `json:"full_name" doc:"User display name."`
+	Role           string    `json:"role" enum:"owner,admin,cashier,warehouse" doc:"Fixed user role."`
+	EnabledModules []string  `json:"enabled_modules" nullable:"false" doc:"Optional modules enabled for the business, such as lots."`
 }
 
 // PrincipalOutput wraps PrincipalBody for Huma JSON responses.
@@ -48,10 +49,11 @@ type PasswordSetupInput struct {
 func principalOutput(p auth.Principal) *PrincipalOutput {
 	return &PrincipalOutput{
 		Body: PrincipalBody{
-			TenantID: p.TenantID,
-			UserID:   p.UserID,
-			FullName: p.FullName,
-			Role:     p.Role,
+			TenantID:       p.TenantID,
+			UserID:         p.UserID,
+			FullName:       p.FullName,
+			Role:           p.Role,
+			EnabledModules: p.EnabledModules,
 		},
 	}
 }

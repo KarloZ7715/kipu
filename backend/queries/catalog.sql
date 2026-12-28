@@ -52,13 +52,13 @@ WHERE tenant_id = $1 AND id = $2;
 -- Products ------------------------------------------------------------------
 
 -- name: CreateProduct :one
-INSERT INTO products (tenant_id, category_id, name, base_unit, min_stock, allow_negative_stock)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO products (tenant_id, category_id, name, base_unit, min_stock, allow_negative_stock, requires_lot, is_medicine)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: BatchCreateProducts :batchexec
-INSERT INTO products (tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO products (tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, requires_lot, is_medicine)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: ListProductNames :many
 SELECT id, name FROM products
@@ -143,6 +143,8 @@ WHERE p.tenant_id = sqlc.arg(tenant_id)
       )
   );
 
+-- UpdateProduct leaves out requires_lot and is_medicine, which only change
+-- through UpdateProductLotFlags.
 -- name: UpdateProduct :one
 UPDATE products
 SET category_id          = sqlc.narg(category_id),
@@ -226,6 +228,8 @@ SELECT
     p.name AS product_name,
     p.base_unit,
     p.is_active AS product_is_active,
+    p.requires_lot,
+    p.is_medicine,
     pp.name AS presentation_name,
     pp.conversion_factor,
     pp.barcode,
@@ -246,6 +250,8 @@ SELECT
     p.name AS product_name,
     p.base_unit,
     p.is_active AS product_is_active,
+    p.requires_lot,
+    p.is_medicine,
     pp.name AS presentation_name,
     pp.conversion_factor,
     pp.barcode,

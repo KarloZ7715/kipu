@@ -448,6 +448,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/inventory/batch-disposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write off a lot's stock or return it to its supplier
+         * @description The only way out for expired stock. Every role needs the PIN of an owner or admin. A wrong PIN returns 403, and after 5 in a row that PIN is locked for 15 minutes (429). A repeated ID returns 409 with an error at body.id.
+         */
+        post: operations["dispose-batch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inventory/expiring-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List lots with stock that expired or expire soon */
+        get: operations["list-expiring-batches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/presentations/{id}": {
         parameters: {
             query?: never;
@@ -500,7 +537,10 @@ export interface paths {
         };
         /** Get a product with its presentations */
         get: operations["get-product"];
-        /** Update a product */
+        /**
+         * Update a product
+         * @description Replaces a product, except for requires_lot and is_medicine, which only change with PUT /products/{id}/lot-tracking.
+         */
         put: operations["update-product"];
         post?: never;
         /**
@@ -508,6 +548,66 @@ export interface paths {
          * @description Deletes a product and its presentations. Returns 409 if referenced by sales or inventory movements; deactivate it instead.
          */
         delete: operations["delete-product"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/products/{id}/batch-suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggest the lots to take a quantity from
+         * @description Picks the unexpired lots that expire first. It reserves nothing. Returns 409 when the product is not tracked by lot.
+         */
+        get: operations["suggest-product-batches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/products/{id}/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a product's stock by lot
+         * @description Costs are included only for owner and admin.
+         */
+        get: operations["list-product-batches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/products/{id}/lot-tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change whether a product is tracked by lot
+         * @description Turning it on needs the lots module (403) and moves all existing stock into the given lots at its current average cost. Returns 409 when the assignments do not add up to the stock of each location, when a location has negative stock, when turning it off while lots have stock, or when concurrent sales keep the product busy.
+         */
+        put: operations["configure-lot-tracking"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -687,6 +787,62 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        BatchDisposalBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BatchDisposalBody.json
+             */
+            readonly $schema?: string;
+            /** @description Supervisor that approved it. */
+            authorized_by: string;
+            /** @description Stock of the lot left at the location (3-decimal string). */
+            balance_after: string;
+            /** @description Lot ID. */
+            batch_id: string;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Movement ID. */
+            id: string;
+            /**
+             * @description How the stock left.
+             * @enum {string}
+             */
+            kind: "writeoff" | "supplier_return";
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Quantity taken out in base units (3-decimal string). */
+            quantity: string;
+            /** @description Why the stock left. */
+            reason: string;
+        };
+        BatchPickBody: {
+            /** @description Lot ID. */
+            batch_id: string;
+            /** @description Last calendar day the lot can be sold (YYYY-MM-DD). */
+            expires_on: string;
+            /** @description Lot code. */
+            lot_code: string;
+            /** @description Quantity to take in base units (3-decimal string). */
+            quantity: string;
+        };
+        BatchSuggestionOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BatchSuggestionOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Part of the quantity that unexpired lots cannot cover (3-decimal string). */
+            missing_quantity: string;
+            /** @description Lots to take the quantity from, soonest expiry first. */
+            picks: components["schemas"]["BatchPickBody"][];
+        };
         CashMovementBody: {
             /**
              * Format: uri
@@ -880,6 +1036,11 @@ export interface components {
             /** @description Optional category ID. */
             category_id?: string;
             /**
+             * @description Whether it is a medicine. Needs requires_lot.
+             * @default false
+             */
+            is_medicine: boolean;
+            /**
              * @description Minimum stock threshold as a decimal string.
              * @default 0
              */
@@ -888,6 +1049,11 @@ export interface components {
             name: string;
             /** @description Optional initial presentations created atomically with the product. */
             presentations?: components["schemas"]["PresentationCreateFields"][] | null;
+            /**
+             * @description Track stock by lot and expiry date. Needs the lots module. Change it later with PUT /products/{id}/lot-tracking.
+             * @default false
+             */
+            requires_lot: boolean;
         };
         CreatePurchaseInputBody: {
             /**
@@ -908,6 +1074,31 @@ export interface components {
             supplier_id: string;
             /** @description Optional supplier invoice number (unique per supplier). */
             supplier_invoice_number?: string;
+        };
+        DisposeBatchInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/DisposeBatchInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Supervisor approval, required from every role. */
+            approval: components["schemas"]["SupervisorPINBody"];
+            /** @description Lot ID. */
+            batch_id: string;
+            /** @description Movement ID, a UUID generated by the client. Repeating it returns 409 instead of taking the stock out twice. */
+            id: string;
+            /**
+             * @description Whether the stock is written off or returned to its supplier.
+             * @enum {string}
+             */
+            kind: "writeoff" | "supplier_return";
+            /** @description Location ID. Optional when the business has a single location. */
+            location_id?: string;
+            /** @description Quantity in base units, greater than 0. */
+            quantity: string;
+            /** @description Why the stock leaves. */
+            reason: string;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -955,6 +1146,49 @@ export interface components {
              * @example https://example.com/errors/example
              */
             type: string;
+        };
+        ExpiringBatchBody: {
+            /**
+             * @description Product base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Lot ID. */
+            batch_id: string;
+            /**
+             * Format: int32
+             * @description Days until expires_on, negative once expired.
+             */
+            days_left: number;
+            /** @description Last calendar day the lot can be sold (YYYY-MM-DD). */
+            expires_on: string;
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Location name. */
+            location_name: string;
+            /** @description Lot code. */
+            lot_code: string;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Product name. */
+            product_name: string;
+            /** @description Stock in base units (3-decimal string). */
+            quantity: string;
+        };
+        ExpiringBatchesOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ExpiringBatchesOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Lots with stock, soonest expiry first. */
+            items: components["schemas"]["ExpiringBatchBody"][];
+            /**
+             * Format: int64
+             * @description Total lots and locations matching the filter.
+             */
+            total: number;
         };
         FiscalChangeInputBody: {
             /**
@@ -1147,6 +1381,11 @@ export interface components {
             balances_created: number;
             /**
              * Format: int64
+             * @description New lots created.
+             */
+            batches_created: number;
+            /**
+             * Format: int64
              * @description New categories created.
              */
             categories_created: number;
@@ -1206,6 +1445,8 @@ export interface components {
             category?: string;
             /** @description Base units per presentation. */
             conversion_factor: string;
+            /** @description Expiry date of the lot (YYYY-MM-DD). */
+            expires_on?: string;
             /**
              * Format: int64
              * @description Converted base-unit initial cost in millionths of a peso.
@@ -1216,10 +1457,16 @@ export interface components {
              * @description Converted base-unit initial stock in thousandths.
              */
             initial_stock_milli?: number;
+            /** @description Whether the product is a medicine. */
+            is_medicine: boolean;
+            /** @description Normalized lot code. */
+            lot_code?: string;
             /** @description Presentation name. */
             presentation: string;
             /** @description Normalized product name. */
             product_name: string;
+            /** @description Whether the product will be tracked by lot. */
+            requires_lot: boolean;
             /**
              * Format: int64
              * @description 1-based row number.
@@ -1373,7 +1620,7 @@ export interface components {
              * @description Document or operation kind.
              * @enum {string}
              */
-            type: "catalog_import" | "purchase" | "sale" | "adjustment";
+            type: "catalog_import" | "purchase" | "sale" | "adjustment" | "lot_assignment" | "supplier_return";
         };
         KardexSummaryBody: {
             /** @description Stock balance at the end of the date range (or current balance without date_to) in base units (3-decimal string), or null when filtered by type. */
@@ -1416,6 +1663,8 @@ export interface components {
             base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
             /** @description Base units per presentation as a 3-decimal string. */
             conversion_factor: string;
+            /** @description Whether the product is a medicine. */
+            is_medicine: boolean;
             /** @description Presentation ID. */
             presentation_id: string;
             /** @description Whether the presentation is active. */
@@ -1430,6 +1679,8 @@ export interface components {
             product_is_active: boolean;
             /** @description Product name. */
             product_name: string;
+            /** @description Whether the product's stock is tracked by lot and expiry date. */
+            requires_lot: boolean;
             /**
              * Format: int64
              * @description Unit sale price in minor currency units (cents).
@@ -1444,6 +1695,44 @@ export interface components {
              * @enum {string}
              */
             tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
+        };
+        LotAssignmentBody: {
+            /** @description Last calendar day the lot can be sold (YYYY-MM-DD), even if it already passed. */
+            expires_on: string;
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Lot code: 1 to 40 letters, digits, spaces, or . / _ -. Stored in uppercase. */
+            lot_code: string;
+            /** @description Quantity in base units, greater than 0. */
+            quantity: string;
+        };
+        LotTrackingBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/LotTrackingBody.json
+             */
+            readonly $schema?: string;
+            /** @description Whether the product is a medicine. */
+            is_medicine: boolean;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Whether the product is tracked by lot. */
+            requires_lot: boolean;
+        };
+        LotTrackingInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/LotTrackingInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Lots of the existing stock. When turning tracking on, they must add up to the stock of each location; otherwise leave it out. */
+            assignments?: components["schemas"]["LotAssignmentBody"][] | null;
+            /** @description Whether it is a medicine. Needs requires_lot. */
+            is_medicine: boolean;
+            /** @description Whether to track the product by lot and expiry date. */
+            requires_lot: boolean;
         };
         OpenCashSessionInputBody: {
             /**
@@ -1600,6 +1889,8 @@ export interface components {
              * @example https://example.com/schemas/PrincipalBody.json
              */
             readonly $schema?: string;
+            /** @description Optional modules enabled for the business, such as lots. */
+            enabled_modules: string[];
             /** @description User display name. */
             full_name: string;
             /**
@@ -1611,6 +1902,55 @@ export interface components {
             tenant_id: string;
             /** @description Authenticated user ID. */
             user_id: string;
+        };
+        ProductBatchBody: {
+            /** @description Average cost per base unit in pesos (6-decimal string), omitted for roles that cannot view costs. */
+            avg_cost?: string;
+            /** @description Lot ID, or null when the product is not tracked by lot. */
+            batch_id: string | null;
+            /** @description Last calendar day the lot can be sold (YYYY-MM-DD), or null when the product is not tracked by lot. */
+            expires_on: string | null;
+            /** @description Whether the lot expired and is blocked from sale. */
+            is_expired: boolean;
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Location name. */
+            location_name: string;
+            /** @description Lot code, or null when the product is not tracked by lot. */
+            lot_code: string | null;
+            /** @description Stock in base units (3-decimal string). */
+            quantity: string;
+        };
+        ProductBatchesOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ProductBatchesOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Average cost per base unit in pesos, weighted by stock (6-decimal string). Omitted for roles that cannot view costs. */
+            avg_cost?: string;
+            /**
+             * @description Product base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Stock by lot and location, soonest expiry first. */
+            batches: components["schemas"]["ProductBatchBody"][];
+            /** @description Stock of expired lots (3-decimal string). */
+            expired: string;
+            /** @description Whether the product is a medicine. */
+            is_medicine: boolean;
+            /** @description Total stock in base units (3-decimal string). */
+            on_hand: string;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Product name. */
+            product_name: string;
+            /** @description Whether the product is tracked by lot. */
+            requires_lot: boolean;
+            /** @description Positive stock that has not expired (3-decimal string). */
+            sellable: string;
         };
         ProductBody: {
             /**
@@ -1637,10 +1977,14 @@ export interface components {
             id: string;
             /** @description Whether the product is active. */
             is_active: boolean;
+            /** @description Whether it is a medicine, which is always tracked by lot. */
+            is_medicine: boolean;
             /** @description Minimum stock threshold as a 3-decimal string. */
             min_stock: string;
             /** @description Product name. */
             name: string;
+            /** @description Whether its stock is tracked by lot and expiry date. */
+            requires_lot: boolean;
             /**
              * Format: date-time
              * @description Last update timestamp.
@@ -1672,12 +2016,16 @@ export interface components {
             id: string;
             /** @description Whether the product is active. */
             is_active: boolean;
+            /** @description Whether it is a medicine, which is always tracked by lot. */
+            is_medicine: boolean;
             /** @description Minimum stock threshold as a 3-decimal string. */
             min_stock: string;
             /** @description Product name. */
             name: string;
             /** @description Presentations belonging to this product. */
             presentations: components["schemas"]["PresentationBody"][];
+            /** @description Whether its stock is tracked by lot and expiry date. */
+            requires_lot: boolean;
             /**
              * Format: date-time
              * @description Last update timestamp.
@@ -3198,6 +3546,79 @@ export interface operations {
             };
         };
     };
+    "dispose-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisposeBatchInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDisposalBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-expiring-batches": {
+        parameters: {
+            query?: {
+                /** @description How many days ahead to look. 0 means lots that expire today. */
+                within_days?: number;
+                /** @description Filter by location UUID. */
+                location_id?: string;
+                /** @description Whether to include lots that already expired. */
+                include_expired?: boolean;
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpiringBatchesOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-presentation": {
         parameters: {
             query?: never;
@@ -3457,6 +3878,111 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "suggest-product-batches": {
+        parameters: {
+            query: {
+                /** @description Quantity to take, in base units, greater than 0. */
+                quantity: string;
+                /** @description Location UUID. Optional when the business has a single location. */
+                location_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Product ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchSuggestionOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-product-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductBatchesOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "configure-lot-tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Product ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LotTrackingInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LotTrackingBody"];
+                };
             };
             /** @description Error */
             default: {

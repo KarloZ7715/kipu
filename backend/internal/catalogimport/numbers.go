@@ -6,8 +6,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/KarloZ7715/kipu/backend/internal/catalog"
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
 	"github.com/KarloZ7715/kipu/backend/internal/pos"
 )
 
@@ -29,6 +31,7 @@ var (
 	reAmbiguousDotQty = regexp.MustCompile(`^[+-]?\d{1,3}(\.\d{3})+$`)
 	rePlainQty        = regexp.MustCompile(`^[+-]?\d+([.,]\d+)?$`)
 	reScientificText  = regexp.MustCompile(`^[+-]?\d+([.,]\d+)?[eE][+-]?\d+$`)
+	reMonthOnly       = regexp.MustCompile(`^(\d{1,2}[/-]\d{4}|\d{4}[/-]\d{1,2})$`)
 	reIncTax          = regexp.MustCompile(`^(?:inc|impoconsumo)\s+([0-9]+(?:[.,][0-9]{1,2})?)\s*%?$`)
 )
 
@@ -375,6 +378,74 @@ func parseTaxCell(raw string, isNumericCell bool) (string, string, string) {
 	return "", "", "invalid_tax"
 }
 
+// numericCellDigits returns the digits of a code that Excel stored as a number.
+// exact is false when Excel already lost some, and ok is false when it is not a
+// whole number.
+func numericCellDigits(raw string) (digits string, exact, ok bool) {
+	if strings.ContainsAny(raw, "eE") {
+		return "", false, false
+	}
+	r, valid := new(big.Rat).SetString(raw)
+	if !valid || !r.IsInt() || r.Sign() < 0 {
+		return "", true, false
+	}
+	digits = r.Num().String()
+	return digits, len(digits) <= excelSigDigits, true
+}
+
+// parseLotCodeCell returns the normalized lot code of a non-blank cell.
+func parseLotCodeCell(raw string, isNumericCell bool) (string, string) {
+	if isNumericCell {
+		digits, exact, ok := numericCellDigits(strings.TrimSpace(raw))
+		switch {
+		case !exact:
+			return "", "lot_code_precision_lost"
+		case !ok:
+			return "", "invalid_lot_code"
+		}
+		raw = digits
+	}
+	code, err := inventory.NormalizeLotCode(raw)
+	if err != nil {
+		return "", "invalid_lot_code"
+	}
+	return code, ""
+}
+
+// parseExpiryCell parses a date written as YYYY-MM-DD or DD/MM/YYYY. Cells that
+// Excel formats as a date were already turned into the former by parseXLSX, so
+// a bare number is not a date.
+func parseExpiryCell(raw string, isNumericCell bool) (time.Time, string) {
+	if isNumericCell {
+		return time.Time{}, "invalid_expiry"
+	}
+	raw = strings.TrimSpace(raw)
+	day, err := time.Parse(time.DateOnly, raw)
+	if err != nil {
+		day, err = time.Parse("2/1/2006", raw)
+	}
+	if err != nil {
+		if reMonthOnly.MatchString(raw) {
+			return time.Time{}, "expiry_day_required"
+		}
+		return time.Time{}, "invalid_expiry"
+	}
+	if inventory.ValidateExpiresOn(day) != nil {
+		return time.Time{}, "expiry_out_of_range"
+	}
+	return day, ""
+}
+
+func parseBoolCell(raw string) (value, ok bool) {
+	switch normalizeHeaderKey(raw) {
+	case "si", "yes", "true", "verdadero", "1":
+		return true, true
+	case "no", "false", "falso", "0":
+		return false, true
+	}
+	return false, false
+}
+
 // parseBarcodeCell validates a barcode cell, rejecting scientific notation or
 // >15-digit numeric Excel cells where Excel already lost trailing digits.
 func parseBarcodeCell(raw string, isNumericCell bool) (*string, string) {
@@ -384,16 +455,12 @@ func parseBarcodeCell(raw string, isNumericCell bool) (*string, string) {
 	}
 
 	if isNumericCell {
-		if strings.ContainsAny(trimmed, "eE") {
+		digits, exact, ok := numericCellDigits(trimmed)
+		switch {
+		case !exact:
 			return nil, "barcode_precision_lost"
-		}
-		r, ok := new(big.Rat).SetString(trimmed)
-		if !ok || !r.IsInt() || r.Sign() < 0 {
+		case !ok:
 			return nil, "invalid_barcode"
-		}
-		digits := r.Num().String()
-		if len(digits) > excelSigDigits {
-			return nil, "barcode_precision_lost"
 		}
 		trimmed = digits
 	} else if reScientificText.MatchString(trimmed) {

@@ -15,3 +15,14 @@ WHERE id = $1;
 SELECT id FROM tenants
 WHERE id = $1
 FOR NO KEY UPDATE;
+
+-- SetTenantModule adds or removes one module and returns the enabled ones.
+-- name: SetTenantModule :one
+UPDATE tenants
+SET enabled_modules = CASE
+    WHEN sqlc.arg(enabled)::boolean
+        THEN (enabled_modules - sqlc.arg(module)::text) || jsonb_build_array(sqlc.arg(module)::text)
+    ELSE enabled_modules - sqlc.arg(module)::text
+END
+WHERE id = sqlc.arg(tenant_id)
+RETURNING ARRAY(SELECT jsonb_array_elements_text(enabled_modules) ORDER BY 1)::text[] AS enabled_modules;

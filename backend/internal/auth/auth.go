@@ -49,6 +49,9 @@ type Principal struct {
 	UserID   uuid.UUID
 	FullName string
 	Role     string
+	// EnabledModules are the optional modules of the tenant, such as
+	// inventory.ModuleLots. Only Login and Load set it.
+	EnabledModules []string
 	// SessionVersion is the users.session_version a session must have.
 	SessionVersion int32
 }
@@ -141,6 +144,7 @@ func Login(ctx context.Context, db DB, gate *PasswordGate, email, password strin
 		FullName: row.FullName,
 		Role:     row.Role,
 
+		EnabledModules: row.EnabledModules,
 		SessionVersion: row.SessionVersion,
 	}, nil
 }
@@ -205,6 +209,7 @@ func Load(ctx context.Context, db DB, tenantID, userID uuid.UUID) (Principal, er
 			FullName: row.FullName,
 			Role:     row.Role,
 
+			EnabledModules: row.EnabledModules,
 			SessionVersion: row.SessionVersion,
 		}
 		return nil

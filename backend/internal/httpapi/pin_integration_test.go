@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -138,8 +139,8 @@ func TestPINSwitchChangesActiveUserAndRotatesSession(t *testing.T) {
 			t.Fatalf("POST /auth/pin-switch = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 		}
 		got := decodePrincipal(t, rec)
-		want := httpapi.PrincipalBody{TenantID: owner.tenantID, UserID: cashier.userID, FullName: cashier.fullName, Role: "cashier"}
-		if got != want {
+		want := httpapi.PrincipalBody{TenantID: owner.tenantID, UserID: cashier.userID, FullName: cashier.fullName, Role: "cashier", EnabledModules: []string{}}
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("pin-switch principal = %+v, want %+v", got, want)
 		}
 
@@ -153,7 +154,7 @@ func TestPINSwitchChangesActiveUserAndRotatesSession(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET /auth/me after switch = %d, want 200", rec.Code)
 		}
-		if me := decodePrincipal(t, rec); me != want {
+		if me := decodePrincipal(t, rec); !reflect.DeepEqual(me, want) {
 			t.Fatalf("GET /auth/me after switch = %+v, want %+v", me, want)
 		}
 
@@ -354,15 +355,15 @@ func TestSetMyPIN(t *testing.T) {
 			t.Fatalf("POST /auth/pin-switch with the new PIN = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 		}
 
-		// Warehouse users cannot list PIN users, switch into a cashier session, or
-		// have a PIN.
+		// Warehouse users can choose a supervisor to approve a disposal, but cannot
+		// list PIN users, switch into a cashier session, or have a PIN.
 		warehouse := seedUserInTenant(ctx, t, tx, owner.tenantID, auth.RoleWarehouse, "Diego Bodega", "")
 		warehouseSession := login(t, h, warehouse.email, cashierPassword)
 		if rec := doJSON(t, h, http.MethodGet, "/auth/pin-users", nil, []*http.Cookie{warehouseSession}, nil); rec.Code != http.StatusForbidden {
 			t.Errorf("warehouse GET /auth/pin-users = %d, want 403", rec.Code)
 		}
-		if rec := doJSON(t, h, http.MethodGet, "/auth/supervisors", nil, []*http.Cookie{warehouseSession}, nil); rec.Code != http.StatusForbidden {
-			t.Errorf("warehouse GET /auth/supervisors = %d, want 403", rec.Code)
+		if rec := doJSON(t, h, http.MethodGet, "/auth/supervisors", nil, []*http.Cookie{warehouseSession}, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), owner.fullName) {
+			t.Errorf("warehouse GET /auth/supervisors = %d, want 200 with the owner (body=%s)", rec.Code, rec.Body.String())
 		}
 		if rec := setPIN(warehouseSession, cashierPassword, "482159"); rec.Code != http.StatusForbidden {
 			t.Errorf("warehouse PUT /auth/me/pin = %d, want 403", rec.Code)

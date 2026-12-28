@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -390,5 +392,55 @@ func TestXLSXDateErrorAndEmptyFormulaCells(t *testing.T) {
 	}
 	if len(hRows[0].Cells[ColName].Value) > maxEchoedRunes+3 {
 		t.Fatalf("huge cell Value was not truncated: len=%d", len(hRows[0].Cells[ColName].Value))
+	}
+}
+
+func TestXLSXTextFormulaLotCodes(t *testing.T) {
+	// t="str" marks a formula that returned text; a numeric result has no type.
+	data := buildMinimalXLSX(t, `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="inlineStr"><is><t>Nombre</t></is></c>
+      <c r="B1" t="inlineStr"><is><t>Unidad base</t></is></c>
+      <c r="C1" t="inlineStr"><is><t>Precio venta</t></is></c>
+      <c r="D1" t="inlineStr"><is><t>IVA</t></is></c>
+      <c r="E1" t="inlineStr"><is><t>Lote</t></is></c>
+    </row>
+    <row r="2"><c r="E2" t="str"><f>TEXT(G2,"00000")</f><v>00123</v></c><c r="G2"><v>123</v></c></row>
+    <row r="3"><c r="E3" t="str"><f>"12"&amp;"E4"</f><v>12E4</v></c></row>
+    <row r="4"><c r="E4"><f>100+23</f><v>123</v></c></row>
+  </sheetData>
+</worksheet>`)
+	rows, err := parseFile(data)
+	if err != nil {
+		t.Fatalf("parseFile: %v", err)
+	}
+	want := []string{"00123", "12E4", "123"}
+	if len(rows) != len(want) {
+		t.Fatalf("got %d rows, want %d", len(rows), len(want))
+	}
+	for i, row := range rows {
+		cell := row.Cells[ColLotCode]
+		code, errCode := parseLotCodeCell(cell.Value, cell.IsNumeric)
+		if cell.ErrCode != "" || errCode != "" || code != want[i] {
+			t.Errorf("row %d: cell %+v parsed as %q, %q; want %q", row.RowNumber, cell, code, errCode, want[i])
+		}
+	}
+}
+
+func TestLotesHeaderIsNotRequiresLot(t *testing.T) {
+	if key, ok := columnHeaderLookup()[normalizeHeaderKey("Lotes")]; ok {
+		t.Errorf("header Lotes maps to %s, want no column", key)
+	}
+}
+
+func TestCompareLotKeys(t *testing.T) {
+	low, high := uuid.UUID{0: 1}, uuid.UUID{0: 2}
+	want := []lotKey{{low, "A"}, {low, "B"}, {high, "A"}, {high, "C"}}
+	got := []lotKey{want[3], want[1], want[2], want[0]}
+	slices.SortFunc(got, compareLotKeys)
+	if !slices.Equal(got, want) {
+		t.Errorf("sorted lots = %v, want %v", got, want)
 	}
 }

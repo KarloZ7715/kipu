@@ -72,6 +72,10 @@ type ImportSampleRowBody struct {
 	TaxRate           string `json:"tax_rate" doc:"Tax rate percentage."`
 	InitialCostMicros *int64 `json:"initial_cost_micros,omitempty" doc:"Converted base-unit initial cost in millionths of a peso."`
 	InitialStockMilli *int64 `json:"initial_stock_milli,omitempty" doc:"Converted base-unit initial stock in thousandths."`
+	LotCode           string `json:"lot_code,omitempty" doc:"Normalized lot code."`
+	ExpiresOn         string `json:"expires_on,omitempty" doc:"Expiry date of the lot (YYYY-MM-DD)."`
+	RequiresLot       bool   `json:"requires_lot" doc:"Whether the product will be tracked by lot."`
+	IsMedicine        bool   `json:"is_medicine" doc:"Whether the product is a medicine."`
 }
 
 // ImportSummaryBody aggregates counts from a validation dry-run.
@@ -103,6 +107,7 @@ type ImportCommitBody struct {
 	CategoriesCreated    int `json:"categories_created" doc:"New categories created."`
 	ProductsCreated      int `json:"products_created" doc:"New products created."`
 	PresentationsCreated int `json:"presentations_created" doc:"New presentations created."`
+	BatchesCreated       int `json:"batches_created" doc:"New lots created."`
 	MovementsCreated     int `json:"movements_created" doc:"Opening initial_stock kardex movements written."`
 	BalancesCreated      int `json:"balances_created" doc:"Opening stock balances created."`
 }
@@ -231,6 +236,9 @@ func mapImportError(err error) error {
 		}
 		if len(fe.MissingHeaders) > 0 {
 			detail.Value = fe.MissingHeaders
+		}
+		if fe.Code == catalogimport.CodeLotsModuleDisabled {
+			return huma.Error403Forbidden(fe.Message, detail)
 		}
 		return huma.Error422UnprocessableEntity(fe.Message, detail)
 	}

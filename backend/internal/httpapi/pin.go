@@ -69,7 +69,7 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		Summary:     "List supervisors who can approve with a PIN",
 		Description: "Returns the active owners and admins of the session's tenant that have a PIN set, for the approval picker. They cannot be switched to with it.",
 		Tags:        []string{"Auth"},
-		Security:    posRoles,
+		Security:    requireRoles(auth.RoleOwner, auth.RoleAdmin, auth.RoleCashier, auth.RoleWarehouse),
 	}, func(ctx context.Context, _ *struct{}) (*PINUsersOutput, error) {
 		principal, ok := auth.PrincipalFromContext(ctx)
 		if !ok {
@@ -115,6 +115,7 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		if err := auth.PutSession(ctx, sessions, next); err != nil {
 			return nil, huma.Error500InternalServerError("Could not update session.")
 		}
+		next.EnabledModules = current.EnabledModules
 		return principalOutput(next), nil
 	})
 

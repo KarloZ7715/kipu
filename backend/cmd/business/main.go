@@ -1,8 +1,9 @@
-// Command business lets the Kipu team open a business without touching SQL. It
-// connects as the application role, like the API.
+// Command business lets the Kipu team open a business and choose its modules
+// without touching SQL. It connects as the application role, like the API.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -11,7 +12,9 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
@@ -24,13 +27,16 @@ const usage = `Usage:
   business create -app-url URL -legal-name NAME -document NUMBER [-document-type nit] [-dv DIGIT]
                   -tax-regime responsable_iva|no_responsable -owner-name NAME -owner-email EMAIL
   business renew-access -app-url URL -owner-email EMAIL
+  business modules enable|disable -tenant ID -module lots
 
 create opens a business and prints a one-time link for its owner to choose a
 password. renew-access prints a new link when the first one expired unused.
+modules turns an optional module on or off: lots tracks stock by lot and expiry
+date. Products already tracked by lot stay that way after disabling it.
 DATABASE_URL must connect as the application role.
 `
 
-var errUsage = errors.New("expected create or renew-access; run business help")
+var errUsage = errors.New("expected create, renew-access, or modules; run business help")
 
 func main() {
 	err := run(context.Background(), os.Args[1:], os.Stdout)
@@ -48,8 +54,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errUsage
 	}
 
-	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
+	flags := newFlags(args[0])
 	appURL := flags.String("app-url", "", "")
 	email := flags.String("owner-email", "", "")
 
@@ -100,6 +105,32 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return printAccess(out, base, *email, setup)
 		})
 
+	case "modules":
+		if len(args) < 2 || (args[1] != "enable" && args[1] != "disable") {
+			return errors.New("expected modules enable or modules disable")
+		}
+		flags := newFlags("modules")
+		tenant := flags.String("tenant", "", "")
+		module := flags.String("module", "", "")
+		if err := parseFlags(flags, args[2:]); err != nil {
+			return err
+		}
+		tenantID, err := uuid.Parse(*tenant)
+		if err != nil || tenantID == uuid.Nil {
+			return errors.New("-tenant must be the ID of a business")
+		}
+		if *module == "" {
+			return errors.New("-module is required")
+		}
+		return withPool(ctx, func(pool *pgxpool.Pool) error {
+			enabled, err := signup.SetModule(ctx, pool, tenantID, *module, args[1] == "enable")
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(out, "Enabled modules of %s: %s\n", tenantID, cmp.Or(strings.Join(enabled, ", "), "none"))
+			return err
+		})
+
 	case "help", "-h", "-help", "--help":
 		return flag.ErrHelp
 
@@ -108,14 +139,27 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 }
 
+func newFlags(name string) *flag.FlagSet {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	return flags
+}
+
+func parseFlags(flags *flag.FlagSet, args []string) error {
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q; quote values that have spaces", flags.Arg(0))
+	}
+	return nil
+}
+
 // parse reads the flags and returns the address of the app. It fails before
 // anything is created, since the access is printed only once.
 func parse(flags *flag.FlagSet, args []string, appURL *string) (*url.URL, error) {
-	if err := flags.Parse(args); err != nil {
+	if err := parseFlags(flags, args); err != nil {
 		return nil, err
-	}
-	if flags.NArg() > 0 {
-		return nil, fmt.Errorf("unexpected argument %q; quote values that have spaces", flags.Arg(0))
 	}
 	base, err := url.Parse(*appURL)
 	if err != nil || base.Host == "" || (base.Scheme != "https" && base.Scheme != "http") {

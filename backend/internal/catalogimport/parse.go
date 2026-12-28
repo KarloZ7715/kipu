@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
@@ -23,7 +25,14 @@ const (
 	maxXLSXCells   = 100_000
 	maxCellChars   = 32_767 // Excel's own cell text limit
 	maxEchoedRunes = 120
+
+	// maxDateSerial is December 31, 9999, the last date Excel supports.
+	maxDateSerial = 2_958_465
 )
+
+// CodeLotsModuleDisabled is the FileError code of a file with lots for a tenant
+// without the lots module.
+const CodeLotsModuleDisabled = "lots_module_disabled"
 
 // FileError represents a file-level failure (format, encoding, size, missing
 // headers, or row limit) that prevents row-by-row validation.
@@ -52,6 +61,9 @@ var (
 	zipMagic  = []byte{0x50, 0x4B, 0x03, 0x04}
 	ole2Magic = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
 	utf8BOM   = []byte{0xEF, 0xBB, 0xBF}
+
+	// reDayToken matches the day of the month in a number format.
+	reDayToken = regexp.MustCompile(`(^|[^d])d{1,2}([^d]|$)`)
 )
 
 // parseFile inspects magic bytes, validates file limits, maps headers, and
@@ -234,12 +246,19 @@ func parseXLSX(data []byte) ([]rawRow, error) {
 		return nil, err
 	}
 
-	dateStyleCache := make(map[int]bool)
+	props, err := f.GetWorkbookProps()
+	if err != nil {
+		return nil, &FileError{Code: "invalid_xlsx", Message: "could not read workbook properties"}
+	}
+	inspector := cellInspector{
+		file: f, sheet: sheetName, date1904: props.Date1904 != nil && *props.Date1904,
+		dateStyles: make(map[int]dateStyle),
+	}
 	out := make([]rawRow, 0, min(len(rows)-1, MaxRows))
 	for i := 1; i < len(rows); i++ {
 		rowNum := i + 1 // 1-based Excel row
-		cells := collectCells(colIndex, rows[i], func(colIdx int, val string) rawCell {
-			return inspectXLSXCell(f, sheetName, colIdx, rowNum, val, dateStyleCache)
+		cells := collectCells(colIndex, rows[i], func(key ColumnKey, colIdx int, val string) rawCell {
+			return inspector.inspect(key, colIdx, rowNum, val)
 		})
 		out, err = appendRow(out, rowNum, cells)
 		if err != nil {
@@ -253,7 +272,17 @@ func parseXLSX(data []byte) ([]rawRow, error) {
 	return out, nil
 }
 
-func inspectXLSXCell(f *excelize.File, sheetName string, colIdx, rowNum int, val string, dateCache map[int]bool) rawCell {
+// cellInspector classifies the cells of one worksheet.
+type cellInspector struct {
+	file  *excelize.File
+	sheet string
+	// date1904 is whether the workbook counts dates from 1904 instead of 1900.
+	date1904   bool
+	dateStyles map[int]dateStyle
+}
+
+func (in cellInspector) inspect(key ColumnKey, colIdx, rowNum int, val string) rawCell {
+	f, sheetName := in.file, in.sheet
 	if utf8.RuneCountInString(val) > maxCellChars {
 		return rawCell{Value: truncateValue(val), ErrCode: "cell_too_long"}
 	}
@@ -283,9 +312,14 @@ func inspectXLSXCell(f *excelize.File, sheetName string, colIdx, rowNum int, val
 		if strings.TrimSpace(val) == "" {
 			return rawCell{ErrCode: "empty_formula_cell"}
 		}
+		// excelize reports this type only for t="str", a formula that returned
+		// text. A lot code keeps it as is: "00123" and "12E4" are not numbers.
+		if key == ColLotCode {
+			return rawCell{Value: val}
+		}
 		// Formula with cached numeric-looking result: check if date-formatted.
-		if isDateStyledCell(f, sheetName, cellRef, dateCache) {
-			return rawCell{Value: val, ErrCode: "date_not_allowed"}
+		if style := in.dateStyle(cellRef); style.isDate {
+			return in.dateCell(key, val, style)
 		}
 		_, isNum := normalizeExcelNumeric(val)
 		return rawCell{Value: val, IsNumeric: isNum}
@@ -293,34 +327,86 @@ func inspectXLSXCell(f *excelize.File, sheetName string, colIdx, rowNum int, val
 		if strings.TrimSpace(val) == "" {
 			return rawCell{}
 		}
-		if isDateStyledCell(f, sheetName, cellRef, dateCache) {
-			return rawCell{Value: val, ErrCode: "date_not_allowed"}
+		if style := in.dateStyle(cellRef); style.isDate {
+			return in.dateCell(key, val, style)
 		}
 		return rawCell{Value: val, IsNumeric: true}
+	case excelize.CellTypeDate:
+		// An ISO 8601 date, which some programs write instead of a number.
+		style := in.dateStyle(cellRef)
+		if !style.isDate {
+			style = dateStyle{isDate: true, hasDay: true, hasYear: true}
+		}
+		return in.dateCell(key, val, style)
 	default:
 		return rawCell{Value: val}
 	}
 }
 
-func isDateStyledCell(f *excelize.File, sheetName, cellRef string, cache map[int]bool) bool {
-	styleID, err := f.GetCellStyle(sheetName, cellRef)
-	if err != nil || styleID == 0 {
-		return false
+// dateCell returns a cell formatted as a date. Only ColExpiresOn takes dates, as
+// YYYY-MM-DD, and only when the format shows the whole date: Excel stores "3/2027"
+// as the first day of the month, and "mar-27" as March 27 of the current year.
+func (in cellInspector) dateCell(key ColumnKey, val string, style dateStyle) rawCell {
+	if key != ColExpiresOn {
+		return rawCell{Value: val, ErrCode: "date_not_allowed"}
 	}
-	if cached, ok := cache[styleID]; ok {
-		return cached
+	day, ok := in.calendarDay(val)
+	switch {
+	case !ok:
+		return rawCell{Value: val, ErrCode: "invalid_expiry"}
+	case !style.hasDay:
+		return rawCell{Value: day, ErrCode: "expiry_day_required"}
+	case !style.hasYear:
+		return rawCell{Value: day, ErrCode: "expiry_year_required"}
 	}
-	isDate := false
-	style, err := f.GetStyle(styleID)
-	if err == nil && style != nil {
-		if isBuiltinDateNumFmt(style.NumFmt) {
-			isDate = true
-		} else if style.CustomNumFmt != nil && isCustomDateFormat(*style.CustomNumFmt) {
-			isDate = true
+	return rawCell{Value: day}
+}
+
+// calendarDay returns the YYYY-MM-DD day of an Excel date, dropping its time.
+func (in cellInspector) calendarDay(val string) (string, bool) {
+	val = strings.TrimSpace(val)
+	if len(val) >= len(time.DateOnly) {
+		if t, err := time.Parse(time.DateOnly, val[:len(time.DateOnly)]); err == nil {
+			return t.Format(time.DateOnly), true
 		}
 	}
-	cache[styleID] = isDate
-	return isDate
+	serial, err := strconv.ParseFloat(val, 64)
+	if err != nil || !(serial >= 0 && serial <= maxDateSerial) {
+		return "", false
+	}
+	// Day 0 for dates after February 1900, which Excel counts as a leap year.
+	epoch := time.Date(1899, time.December, 30, 0, 0, 0, 0, time.UTC)
+	if in.date1904 {
+		epoch = time.Date(1904, time.January, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return epoch.AddDate(0, 0, int(serial)).Format(time.DateOnly), true
+}
+
+// dateStyle is what a number format shows of a date.
+type dateStyle struct {
+	isDate  bool
+	hasDay  bool
+	hasYear bool
+}
+
+func (in cellInspector) dateStyle(cellRef string) dateStyle {
+	styleID, err := in.file.GetCellStyle(in.sheet, cellRef)
+	if err != nil || styleID == 0 {
+		return dateStyle{}
+	}
+	if cached, ok := in.dateStyles[styleID]; ok {
+		return cached
+	}
+	var result dateStyle
+	if style, err := in.file.GetStyle(styleID); err == nil && style != nil {
+		if isBuiltinDateNumFmt(style.NumFmt) {
+			result = builtinDateStyle(style.NumFmt)
+		} else if style.CustomNumFmt != nil {
+			result = customDateStyle(*style.CustomNumFmt)
+		}
+	}
+	in.dateStyles[styleID] = result
+	return result
 }
 
 func isBuiltinDateNumFmt(id int) bool {
@@ -331,9 +417,22 @@ func isBuiltinDateNumFmt(id int) bool {
 		(id >= 71 && id <= 81)
 }
 
-func isCustomDateFormat(fmtStr string) bool {
+// builtinDateStyle describes a format for which isBuiltinDateNumFmt holds. The
+// East Asian and Thai ones count as incomplete, since they vary by language.
+func builtinDateStyle(id int) dateStyle {
+	switch id {
+	case 14, 15, 22: // m/d/yy, d-mmm-yy, m/d/yy h:mm
+		return dateStyle{isDate: true, hasDay: true, hasYear: true}
+	case 16: // d-mmm
+		return dateStyle{isDate: true, hasDay: true}
+	default:
+		return dateStyle{isDate: true}
+	}
+}
+
+func customDateStyle(fmtStr string) dateStyle {
 	// Strip quoted literals and bracketed locale/color tokens before checking
-	// for date/time format tokens (y, m, d, h, s).
+	// for date/time format tokens (y, m, d, h, s). ddd and dddd are weekday names.
 	var b strings.Builder
 	inQuotes := false
 	inBrackets := false
@@ -357,7 +456,11 @@ func isCustomDateFormat(fmtStr string) bool {
 		}
 	}
 	lower := strings.ToLower(b.String())
-	return strings.ContainsAny(lower, "ydhs")
+	return dateStyle{
+		isDate:  strings.ContainsAny(lower, "ymdhs"),
+		hasDay:  reDayToken.MatchString(lower),
+		hasYear: strings.Contains(lower, "y"),
+	}
 }
 
 func pickDataSheet(f *excelize.File) string {
@@ -433,7 +536,7 @@ func parseCSV(data []byte) ([]rawRow, error) {
 		}
 		lineNum, _ := r.FieldPos(0)
 
-		cells := collectCells(colIndex, rec, func(_ int, val string) rawCell {
+		cells := collectCells(colIndex, rec, func(_ ColumnKey, _ int, val string) rawCell {
 			if utf8.RuneCountInString(val) > maxCellChars {
 				return rawCell{Value: truncateValue(val), ErrCode: "cell_too_long"}
 			}
@@ -451,14 +554,14 @@ func parseCSV(data []byte) ([]rawRow, error) {
 	return out, nil
 }
 
-func collectCells(colIndex map[ColumnKey]int, record []string, build func(colIdx int, val string) rawCell) map[ColumnKey]rawCell {
+func collectCells(colIndex map[ColumnKey]int, record []string, build func(key ColumnKey, colIdx int, val string) rawCell) map[ColumnKey]rawCell {
 	cells := make(map[ColumnKey]rawCell, len(colIndex))
 	for key, idx := range colIndex {
 		val := ""
 		if idx < len(record) {
 			val = record[idx]
 		}
-		cell := build(idx, val)
+		cell := build(key, idx, val)
 		if cell.ErrCode != "" || strings.TrimSpace(cell.Value) != "" {
 			cells[key] = cell
 		}

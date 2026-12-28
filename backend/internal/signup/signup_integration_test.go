@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -183,5 +184,29 @@ func TestCreateBusinessRejectsInvalidData(t *testing.T) {
 				t.Errorf("CreateBusiness() error = %v, want one about %s", err, tt.field)
 			}
 		})
+	}
+}
+
+func TestSetModule(t *testing.T) {
+	tx, ctx := testTx(t), t.Context()
+	business, err := CreateBusiness(ctx, tx, validInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		enabled bool
+		want    []string
+	}{{true, []string{"lots"}}, {true, []string{"lots"}}, {false, nil}, {false, nil}} {
+		got, err := SetModule(ctx, tx, business.TenantID, "lots", tt.enabled)
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("SetModule(%t) = %v, %v; want %v", tt.enabled, got, err, tt.want)
+		}
+	}
+	if _, err := SetModule(ctx, tx, uuid.New(), "lots", true); !errors.Is(err, ErrBusinessNotFound) {
+		t.Errorf("unknown business: error = %v, want ErrBusinessNotFound", err)
+	}
+	if _, err := SetModule(ctx, tx, business.TenantID, "other", true); !errors.Is(err, ErrUnknownModule) {
+		t.Errorf("unknown module: error = %v, want ErrUnknownModule", err)
 	}
 }
