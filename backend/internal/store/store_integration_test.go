@@ -72,9 +72,10 @@ func setTenant(ctx context.Context, t *testing.T, tx pgx.Tx, tenantID uuid.UUID)
 }
 
 type seededUser struct {
-	tenantID   uuid.UUID
-	userID     uuid.UUID
-	locationID uuid.UUID
+	tenantID        uuid.UUID
+	userID          uuid.UUID
+	locationID      uuid.UUID
+	fiscalProfileID uuid.UUID
 	// categoryID, productID, and presentationID are set after seedCatalog.
 	categoryID     uuid.UUID
 	productID      uuid.UUID
@@ -103,7 +104,8 @@ func seedUser(ctx context.Context, t *testing.T, tx pgx.Tx, email string) seeded
 	if _, err := q.CreateTenant(ctx, tenantID); err != nil {
 		t.Fatalf("create tenant: %v", err)
 	}
-	if _, err := q.CreateFiscalProfile(ctx, fiscalProfileParams(tenantID, "2026-01-01")); err != nil {
+	profile, err := q.CreateFiscalProfile(ctx, fiscalProfileParams(tenantID, "2026-01-01"))
+	if err != nil {
 		t.Fatalf("create fiscal profile: %v", err)
 	}
 
@@ -130,7 +132,12 @@ func seedUser(ctx context.Context, t *testing.T, tx pgx.Tx, email string) seeded
 		t.Fatalf("create auth identity: %v", err)
 	}
 
-	return seededUser{tenantID: tenantID, userID: user.ID, locationID: location.ID}
+	return seededUser{
+		tenantID:        tenantID,
+		userID:          user.ID,
+		locationID:      location.ID,
+		fiscalProfileID: profile.ID,
+	}
 }
 
 func requirePgError(t *testing.T, err error, code string) {
