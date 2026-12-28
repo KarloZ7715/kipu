@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 )
 
 const (
@@ -30,6 +31,7 @@ var (
 	ErrInvalidPaymentMethod = errors.New("pos: invalid payment method")
 	ErrInvalidPaymentAmount = errors.New("pos: payment amount must be greater than zero")
 	ErrPaymentMismatch      = errors.New("pos: payments do not match total plus cash rounding")
+	ErrDiscountTooLarge     = errors.New("pos: discount exceeds the amount it applies to")
 )
 
 // TaxRegime identifies whether a tenant collects and breaks down IVA.
@@ -80,16 +82,23 @@ type LineInput struct {
 	TaxRateBps int64
 	// PriceIncludesTax reports whether UnitPriceCents already includes tax.
 	PriceIncludesTax bool
+	// DiscountCents is the line's own discount, an amount for the whole line in
+	// the same terms as UnitPriceCents. It is taken off before taxes.
+	DiscountCents int64
 }
 
 // LineTotals holds the calculated tax breakdown for one sale line.
 // TaxRateBps is the effective rate applied (0 for IVA lines under TaxRegimeNoResponsable).
 type LineTotals struct {
-	TaxType        TaxType
-	TaxRateBps     int64
-	TaxBaseCents   int64
-	TaxAmountCents int64
-	LineTotalCents int64
+	TaxType    TaxType
+	TaxRateBps int64
+	// GrossCents is quantity times unit price, before any discount.
+	GrossCents int64
+	// SaleDiscountCents is the line's share of the discount on the whole sale.
+	SaleDiscountCents int64
+	TaxBaseCents      int64
+	TaxAmountCents    int64
+	LineTotalCents    int64
 }
 
 // SaleTotals aggregates line calculations for a sale.
@@ -118,6 +127,13 @@ type PaymentSummary struct {
 // When regime is TaxRegimeNoResponsable, IVA lines (iva_5, iva_19) are billed
 // at 0% with zero tax discriminated.
 func CalculateSale(regime TaxRegime, lines []LineInput) (SaleTotals, error) {
+	return CalculateDiscountedSale(regime, lines, 0)
+}
+
+// CalculateDiscountedSale is CalculateSale with saleDiscountCents taken off the
+// whole sale. The discount is split among the lines in proportion to their
+// amounts after their own discounts (see SplitDiscount), before taxes.
+func CalculateDiscountedSale(regime TaxRegime, lines []LineInput, saleDiscountCents int64) (SaleTotals, error) {
 	if regime != TaxRegimeResponsableIVA && regime != TaxRegimeNoResponsable {
 		return SaleTotals{}, fmt.Errorf("%w: %q", ErrInvalidTaxRegime, regime)
 	}
@@ -125,9 +141,22 @@ func CalculateSale(regime TaxRegime, lines []LineInput) (SaleTotals, error) {
 		return SaleTotals{}, ErrEmptySale
 	}
 
+	amounts := make([]int64, len(lines))
+	for i, line := range lines {
+		gross, err := checkLine(line)
+		if err != nil {
+			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
+		}
+		amounts[i] = gross - line.DiscountCents
+	}
+	shares, err := SplitDiscount(saleDiscountCents, amounts)
+	if err != nil {
+		return SaleTotals{}, err
+	}
+
 	out := SaleTotals{Lines: make([]LineTotals, 0, len(lines))}
 	for i, line := range lines {
-		if err := appendLine(&out, regime, line); err != nil {
+		if err := appendLine(&out, regime, line, shares[i]); err != nil {
 			return SaleTotals{}, fmt.Errorf("line %d: %w", i, err)
 		}
 	}
@@ -135,8 +164,85 @@ func CalculateSale(regime TaxRegime, lines []LineInput) (SaleTotals, error) {
 	return out, nil
 }
 
-func appendLine(out *SaleTotals, regime TaxRegime, line LineInput) error {
-	lt, err := calculateLine(regime, line)
+// LineAmountCents returns quantity times unit price, rounded half up to a
+// cent, as PostgreSQL rounds round(quantity * price).
+func LineAmountCents(qtyMilli, unitPriceCents int64) (int64, error) {
+	return mulDivHalfUp(unitPriceCents, qtyMilli, QtyScale)
+}
+
+// SplitDiscount splits discountCents among amounts in proportion to each one,
+// by largest remainder: every share is between zero and its amount, and the
+// shares add up to discountCents exactly. Ties go to the earlier amount.
+func SplitDiscount(discountCents int64, amounts []int64) ([]int64, error) {
+	var total int64
+	for _, a := range amounts {
+		if a < 0 {
+			return nil, ErrInvalidAmount
+		}
+		var err error
+		if total, err = addChecked(total, a); err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case discountCents < 0:
+		return nil, ErrInvalidAmount
+	case discountCents > total:
+		return nil, ErrDiscountTooLarge
+	}
+
+	shares := make([]int64, len(amounts))
+	if discountCents == 0 {
+		return shares, nil
+	}
+	remainders := make([]*big.Int, len(amounts))
+	left := discountCents
+	den := big.NewInt(total)
+	for i, a := range amounts {
+		q, r := new(big.Int).QuoRem(new(big.Int).Mul(big.NewInt(discountCents), big.NewInt(a)), den, new(big.Int))
+		shares[i], remainders[i] = q.Int64(), r
+		left -= shares[i]
+	}
+	// left is the sum of the fractional parts, so fewer amounts than there are
+	// non-zero remainders get one more cent, and none goes over its amount.
+	order := make([]int, len(amounts))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return remainders[b].Cmp(remainders[a]) })
+	for _, i := range order[:left] {
+		shares[i]++
+	}
+	return shares, nil
+}
+
+// ChargedTax is a tax a line pays, as stored in sale_item_taxes.
+type ChargedTax struct {
+	// Code is "iva" or "inc".
+	Code        string
+	RateBps     int64
+	BaseCents   int64
+	AmountCents int64
+}
+
+// ChargedTaxes returns the taxes line pays under regime. An excluido line pays
+// none and an exento line pays IVA at 0%. IVA is never charged under
+// TaxRegimeNoResponsable, while INC always is.
+func ChargedTaxes(regime TaxRegime, line LineTotals) []ChargedTax {
+	code := "iva"
+	switch {
+	case line.TaxType == TaxINC:
+		code = "inc"
+	case line.TaxType == TaxExcluido || regime == TaxRegimeNoResponsable:
+		return nil
+	}
+	return []ChargedTax{{
+		Code: code, RateBps: line.TaxRateBps, BaseCents: line.TaxBaseCents, AmountCents: line.TaxAmountCents,
+	}}
+}
+
+func appendLine(out *SaleTotals, regime TaxRegime, line LineInput, saleDiscountCents int64) error {
+	lt, err := calculateLine(regime, line, saleDiscountCents)
 	if err != nil {
 		return err
 	}
@@ -159,25 +265,40 @@ func appendLine(out *SaleTotals, regime TaxRegime, line LineInput) error {
 	return nil
 }
 
-func calculateLine(regime TaxRegime, line LineInput) (LineTotals, error) {
+// checkLine validates line and returns its amount before discounts.
+func checkLine(line LineInput) (int64, error) {
 	if line.QtyMilli <= 0 {
-		return LineTotals{}, ErrInvalidQuantity
+		return 0, ErrInvalidQuantity
 	}
-	if line.UnitPriceCents < 0 {
-		return LineTotals{}, ErrInvalidAmount
+	if line.UnitPriceCents < 0 || line.DiscountCents < 0 {
+		return 0, ErrInvalidAmount
 	}
 	if err := ValidateTax(line.TaxType, line.TaxRateBps); err != nil {
+		return 0, err
+	}
+	gross, err := LineAmountCents(line.QtyMilli, line.UnitPriceCents)
+	if err != nil {
+		return 0, err
+	}
+	if line.DiscountCents > gross {
+		return 0, ErrDiscountTooLarge
+	}
+	return gross, nil
+}
+
+func calculateLine(regime TaxRegime, line LineInput, saleDiscountCents int64) (LineTotals, error) {
+	gross, err := checkLine(line)
+	if err != nil {
 		return LineTotals{}, err
+	}
+	lineAmount := gross - line.DiscountCents - saleDiscountCents
+	if saleDiscountCents < 0 || lineAmount < 0 {
+		return LineTotals{}, ErrDiscountTooLarge
 	}
 
 	effectiveRate := line.TaxRateBps
 	if regime == TaxRegimeNoResponsable && (line.TaxType == TaxIVA5 || line.TaxType == TaxIVA19) {
 		effectiveRate = 0
-	}
-
-	lineAmount, err := mulDivHalfUp(line.UnitPriceCents, line.QtyMilli, QtyScale)
-	if err != nil {
-		return LineTotals{}, err
 	}
 
 	var base, tax, lineTotal int64
@@ -204,11 +325,13 @@ func calculateLine(regime TaxRegime, line LineInput) (LineTotals, error) {
 	}
 
 	return LineTotals{
-		TaxType:        line.TaxType,
-		TaxRateBps:     effectiveRate,
-		TaxBaseCents:   base,
-		TaxAmountCents: tax,
-		LineTotalCents: lineTotal,
+		TaxType:           line.TaxType,
+		TaxRateBps:        effectiveRate,
+		GrossCents:        gross,
+		SaleDiscountCents: saleDiscountCents,
+		TaxBaseCents:      base,
+		TaxAmountCents:    tax,
+		LineTotalCents:    lineTotal,
 	}, nil
 }
 

@@ -155,6 +155,32 @@ func (q *Queries) CreateCashSession(ctx context.Context, arg CreateCashSessionPa
 	return i, err
 }
 
+const getCashRegister = `-- name: GetCashRegister :one
+SELECT tenant_id, id, location_id, code, name, is_active, created_at, updated_at FROM cash_registers
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetCashRegisterParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetCashRegister(ctx context.Context, arg GetCashRegisterParams) (CashRegister, error) {
+	row := q.db.QueryRow(ctx, getCashRegister, arg.TenantID, arg.ID)
+	var i CashRegister
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.LocationID,
+		&i.Code,
+		&i.Name,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getOpenCashSession = `-- name: GetOpenCashSession :one
 SELECT tenant_id, id, register_id, opening_cash_cents, opened_by, opened_at, expected_cash_cents, counted_cash_cents, discrepancy_cents, closed_by, closed_at FROM cash_register_sessions
 WHERE tenant_id = $1 AND register_id = $2 AND closed_at IS NULL

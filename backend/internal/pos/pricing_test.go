@@ -26,7 +26,7 @@ func TestCalculateSale(t *testing.T) {
 			wantTax:      190_000,
 			wantTotal:    1_190_000,
 			wantLines: []LineTotals{
-				{TaxType: TaxIVA19, TaxRateBps: 1900, TaxBaseCents: 1_000_000, TaxAmountCents: 190_000, LineTotalCents: 1_190_000},
+				{TaxType: TaxIVA19, TaxRateBps: 1900, GrossCents: 1_190_000, TaxBaseCents: 1_000_000, TaxAmountCents: 190_000, LineTotalCents: 1_190_000},
 			},
 		},
 		{
@@ -96,9 +96,9 @@ func TestCalculateSale(t *testing.T) {
 			wantTax:      8_000,
 			wantTotal:    1_398_000,
 			wantLines: []LineTotals{
-				{TaxType: TaxIVA19, TaxRateBps: 0, TaxBaseCents: 1_190_000, TaxAmountCents: 0, LineTotalCents: 1_190_000},
-				{TaxType: TaxIVA5, TaxRateBps: 0, TaxBaseCents: 100_000, TaxAmountCents: 0, LineTotalCents: 100_000},
-				{TaxType: TaxINC, TaxRateBps: 800, TaxBaseCents: 100_000, TaxAmountCents: 8_000, LineTotalCents: 108_000},
+				{TaxType: TaxIVA19, TaxRateBps: 0, GrossCents: 1_190_000, TaxBaseCents: 1_190_000, TaxAmountCents: 0, LineTotalCents: 1_190_000},
+				{TaxType: TaxIVA5, TaxRateBps: 0, GrossCents: 100_000, TaxBaseCents: 100_000, TaxAmountCents: 0, LineTotalCents: 100_000},
+				{TaxType: TaxINC, TaxRateBps: 800, GrossCents: 108_000, TaxBaseCents: 100_000, TaxAmountCents: 8_000, LineTotalCents: 108_000},
 			},
 		},
 		{
@@ -493,5 +493,52 @@ func TestValidatePayments(t *testing.T) {
 					got.TotalPaidCents, tt.totalCents, got.CashRoundingCents)
 			}
 		})
+	}
+}
+
+func TestSplitDiscountAndChargedTaxes(t *testing.T) {
+	shares, err := SplitDiscount(100, []int64{100, 100, 100})
+	if err != nil {
+		t.Fatalf("SplitDiscount() error = %v", err)
+	}
+	if len(shares) != 3 || shares[0] != 34 || shares[1] != 33 || shares[2] != 33 {
+		t.Fatalf("SplitDiscount(100, [100,100,100]) = %v, want [34 33 33]", shares)
+	}
+
+	got, err := CalculateDiscountedSale(TaxRegimeResponsableIVA, []LineInput{
+		{QtyMilli: 1_000, UnitPriceCents: 119_000, TaxType: TaxIVA19, TaxRateBps: 1900, PriceIncludesTax: true, DiscountCents: 19_000},
+		{QtyMilli: 1_000, UnitPriceCents: 100_000, TaxType: TaxExento, TaxRateBps: 0, PriceIncludesTax: false},
+		{QtyMilli: 1_000, UnitPriceCents: 100_000, TaxType: TaxExcluido, TaxRateBps: 0, PriceIncludesTax: false},
+	}, 30_000)
+	if err != nil {
+		t.Fatalf("CalculateDiscountedSale() error = %v", err)
+	}
+	var sumSaleDisc int64
+	for _, l := range got.Lines {
+		sumSaleDisc += l.SaleDiscountCents
+	}
+	if sumSaleDisc != 30_000 {
+		t.Fatalf("sum(SaleDiscountCents) = %d, want 30000", sumSaleDisc)
+	}
+
+	if taxes := ChargedTaxes(TaxRegimeResponsableIVA, got.Lines[0]); len(taxes) != 1 || taxes[0].Code != "iva" || taxes[0].RateBps != 1900 {
+		t.Fatalf("IVA19 taxes = %+v", taxes)
+	}
+	if taxes := ChargedTaxes(TaxRegimeResponsableIVA, got.Lines[1]); len(taxes) != 1 || taxes[0].Code != "iva" || taxes[0].RateBps != 0 || taxes[0].AmountCents != 0 {
+		t.Fatalf("exento taxes = %+v", taxes)
+	}
+	if taxes := ChargedTaxes(TaxRegimeResponsableIVA, got.Lines[2]); len(taxes) != 0 {
+		t.Fatalf("excluido taxes = %+v, want none", taxes)
+	}
+	if taxes := ChargedTaxes(TaxRegimeNoResponsable, got.Lines[0]); len(taxes) != 0 {
+		t.Fatalf("no_responsable IVA taxes = %+v, want none", taxes)
+	}
+
+	summary, err := ValidatePayments(50_000, []PaymentInput{
+		{Method: PaymentStoreCredit, AmountCents: 20_000},
+		{Method: PaymentOnAccount, AmountCents: 30_000},
+	})
+	if err != nil || summary.NonCashPaidCents != 50_000 || summary.CashRoundingCents != 0 {
+		t.Fatalf("credit payments = (%+v, %v)", summary, err)
 	}
 }

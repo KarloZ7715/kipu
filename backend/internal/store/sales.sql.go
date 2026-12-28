@@ -404,6 +404,77 @@ func (q *Queries) GetSaleByClientSaleID(ctx context.Context, arg GetSaleByClient
 	return i, err
 }
 
+const listPresentationsForSale = `-- name: ListPresentationsForSale :many
+SELECT
+    pp.id AS presentation_id,
+    pp.product_id,
+    p.name AS product_name,
+    pp.name AS presentation_name,
+    pp.conversion_factor,
+    pp.sale_price_cents,
+    pp.price_includes_tax,
+    pp.tax_type,
+    pp.tax_rate,
+    pp.is_active AS presentation_is_active,
+    p.is_active AS product_is_active
+FROM product_presentations AS pp
+JOIN products AS p ON p.tenant_id = pp.tenant_id AND p.id = pp.product_id
+WHERE pp.tenant_id = $1
+  AND pp.id = ANY($2::uuid[])
+`
+
+type ListPresentationsForSaleParams struct {
+	TenantID        uuid.UUID
+	PresentationIds []uuid.UUID
+}
+
+type ListPresentationsForSaleRow struct {
+	PresentationID       uuid.UUID
+	ProductID            uuid.UUID
+	ProductName          string
+	PresentationName     string
+	ConversionFactor     pgtype.Numeric
+	SalePriceCents       int64
+	PriceIncludesTax     bool
+	TaxType              string
+	TaxRate              pgtype.Numeric
+	PresentationIsActive bool
+	ProductIsActive      bool
+}
+
+// ListPresentationsForSale returns what a sale line snapshots from the catalog.
+func (q *Queries) ListPresentationsForSale(ctx context.Context, arg ListPresentationsForSaleParams) ([]ListPresentationsForSaleRow, error) {
+	rows, err := q.db.Query(ctx, listPresentationsForSale, arg.TenantID, arg.PresentationIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPresentationsForSaleRow{}
+	for rows.Next() {
+		var i ListPresentationsForSaleRow
+		if err := rows.Scan(
+			&i.PresentationID,
+			&i.ProductID,
+			&i.ProductName,
+			&i.PresentationName,
+			&i.ConversionFactor,
+			&i.SalePriceCents,
+			&i.PriceIncludesTax,
+			&i.TaxType,
+			&i.TaxRate,
+			&i.PresentationIsActive,
+			&i.ProductIsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSaleItemAllocations = `-- name: ListSaleItemAllocations :many
 SELECT a.tenant_id, a.id, a.sale_item_id, a.product_id, a.batch_id, a.movement_id, a.base_quantity, a.cogs_cents
 FROM sale_item_allocations AS a
