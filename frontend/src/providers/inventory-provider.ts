@@ -1,0 +1,55 @@
+import { apiClient } from '@/api/client'
+import type { components, operations } from '@/api/schema'
+import { toHttpError } from '@/providers/data-provider'
+
+export type KardexResponse = components['schemas']['KardexListOutputBody']
+export type KardexMovement = components['schemas']['KardexMovementBody']
+export type KardexBalance = components['schemas']['KardexBalanceBody']
+export type KardexSummary = components['schemas']['KardexSummaryBody']
+export type KardexMovementType = KardexMovement['type']
+export type PurchaseDetail = components['schemas']['PurchaseDetailBody']
+
+export type KardexQuery = NonNullable<
+  operations['list-product-movements']['parameters']['query']
+>
+
+export async function getProductMovements(
+  productId: string,
+  query: KardexQuery,
+): Promise<KardexResponse> {
+  const { data, error, response } = await apiClient.GET(
+    '/products/{id}/movements',
+    {
+      params: {
+        path: { id: productId },
+        query,
+      },
+    },
+  )
+  if (!response.ok || !data) {
+    throw toHttpError(
+      response.status,
+      error,
+      'No pudimos cargar el kárdex de este producto.',
+    )
+  }
+  return data
+}
+
+export async function getPurchaseDetail(
+  purchaseId: string,
+): Promise<PurchaseDetail> {
+  const { data, error, response } = await apiClient.GET('/purchases/{id}', {
+    params: {
+      path: { id: purchaseId },
+    },
+  })
+  if (!response.ok || !data) {
+    throw toHttpError(
+      response.status,
+      error,
+      'No pudimos cargar el detalle de la compra.',
+    )
+  }
+  return data
+}

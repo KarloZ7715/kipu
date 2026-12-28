@@ -863,6 +863,11 @@ export function ProductsPage() {
         state={drawerState}
         categories={categories}
         canEdit={canEdit}
+        canViewKardex={
+          user?.role === 'owner' ||
+          user?.role === 'admin' ||
+          user?.role === 'warehouse'
+        }
         onClose={() => setDrawerState({ open: false })}
         onChangeState={setDrawerState}
         onMutated={async () => {
