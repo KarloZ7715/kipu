@@ -15,6 +15,9 @@ import (
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
 	"github.com/KarloZ7715/kipu/backend/internal/database"
 	"github.com/KarloZ7715/kipu/backend/internal/fiscal"
+	"github.com/KarloZ7715/kipu/backend/internal/pos"
+	"github.com/KarloZ7715/kipu/backend/internal/purchasing"
+	"github.com/KarloZ7715/kipu/backend/internal/signup"
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
 
@@ -300,4 +303,288 @@ func TestSimultaneousWrites(t *testing.T) {
 			t.Errorf("legal name = %s, want the first correction", got)
 		}
 	})
+}
+
+// TestProfileChangesDoNotAlterPastSalesOrPurchases proves that a newly created
+// business in unknown/internal mode can post purchases and internal sales, and
+// that later profile corrections, identity corrections, regime changes, or
+// switching to DIAN never alter earlier sales or purchases.
+func TestProfileChangesDoNotAlterPastSalesOrPurchases(t *testing.T) {
+	pool := appPool(t)
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+
+	dv, _ := fiscal.CheckDigit("900123456")
+	biz, err := signup.CreateBusiness(t.Context(), tx, signup.Input{
+		Fiscal: fiscal.FirstProfile{
+			DocumentType:      "nit",
+			DocumentNumber:    "900123456",
+			VerificationDigit: &dv,
+			LegalName:         "Drogueria Piloto",
+			TaxRegime:         "no_responsable",
+		},
+		OwnerName:  "Owner Piloto",
+		OwnerEmail: "piloto-" + uuid.NewString() + "@example.com",
+	})
+	if err != nil {
+		t.Fatalf("CreateBusiness() error = %v", err)
+	}
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{
+		TenantID: biz.TenantID, UserID: biz.OwnerID, Role: auth.RoleOwner,
+	})
+
+	today := fiscal.DateOf(time.Now())
+	todayStr := today.Time.Format(time.DateOnly)
+
+	// Seed one supplier and one IVA-19 product inside the new business.
+	var (
+		locationID     uuid.UUID
+		supplierID     uuid.UUID
+		productID      uuid.UUID
+		presentationID uuid.UUID
+	)
+	if err := database.WithTenant(ctx, tx, biz.TenantID, func(inner pgx.Tx) error {
+		q := store.New(inner)
+		locs, err := q.ListLocations(ctx, biz.TenantID)
+		if err != nil || len(locs) == 0 {
+			return errors.New("missing main location")
+		}
+		locationID = locs[0].ID
+
+		sup, err := q.CreateSupplier(ctx, store.CreateSupplierParams{
+			TenantID: biz.TenantID, Name: "Mayorista Norte",
+		})
+		if err != nil {
+			return err
+		}
+		supplierID = sup.ID
+
+		var zero, one, rate19 pgtype.Numeric
+		_ = zero.Scan("0")
+		_ = one.Scan("1")
+		_ = rate19.Scan("19")
+		prod, err := q.CreateProduct(ctx, store.CreateProductParams{
+			TenantID: biz.TenantID, Name: "Acetaminofen 500 mg", BaseUnit: "unit", MinStock: zero,
+		})
+		if err != nil {
+			return err
+		}
+		productID = prod.ID
+
+		pres, err := q.CreatePresentation(ctx, store.CreatePresentationParams{
+			TenantID: biz.TenantID, ProductID: prod.ID, Name: "Caja x10",
+			ConversionFactor: one, SalePriceCents: 250_000, PriceIncludesTax: true,
+			TaxType: "iva_19", TaxRate: rate19,
+		})
+		if err != nil {
+			return err
+		}
+		presentationID = pres.ID
+		return nil
+	}); err != nil {
+		t.Fatalf("seed catalog: %v", err)
+	}
+
+	// 1. Register a purchase while the business is still in unknown/internal.
+	if _, err := purchasing.ReceivePurchase(ctx, tx, purchasing.PurchaseInput{
+		SupplierID:  supplierID,
+		LocationID:  &locationID,
+		PurchasedOn: todayStr,
+		Items: []purchasing.PurchaseItemInput{
+			{PresentationID: presentationID, Quantity: "10", UnitCostCents: 120_000},
+		},
+	}); err != nil {
+		t.Fatalf("ReceivePurchase() error = %v", err)
+	}
+
+	// 2. Price and record an internal sale using the initial profile on today.
+	saleLines := []pos.LineInput{{
+		QtyMilli:         pos.QtyScale,
+		UnitPriceCents:   250_000,
+		TaxType:          pos.TaxIVA19,
+		TaxRateBps:       1900,
+		PriceIncludesTax: true,
+	}}
+	var (
+		initialProfile store.TenantFiscalProfile
+		saleID         uuid.UUID
+	)
+	if err := database.WithTenant(ctx, tx, biz.TenantID, func(inner pgx.Tx) error {
+		var err error
+		initialProfile, err = fiscal.ProfileOn(ctx, inner, biz.TenantID, today)
+		if err != nil {
+			return err
+		}
+		if initialProfile.InvoicingObligation != "unknown" || initialProfile.IssuanceMode != "internal" || initialProfile.TaxRegime != "no_responsable" || initialProfile.Revision != 1 {
+			t.Fatalf("initial profile = %+v, want rev 1 unknown/internal/no_responsable", initialProfile)
+		}
+
+		totals, err := pos.CalculateSale(pos.TaxRegime(initialProfile.TaxRegime), saleLines)
+		if err != nil {
+			return err
+		}
+		if totals.TaxTotalCents != 0 || totals.SubtotalCents != 250_000 || totals.TotalCents != 250_000 {
+			t.Fatalf("no_responsable totals = %+v, want 0 tax and 250000 total", totals)
+		}
+
+		q := store.New(inner)
+		sale, err := q.CreateSale(ctx, store.CreateSaleParams{
+			TenantID:        biz.TenantID,
+			ClientSaleID:    uuid.New(),
+			LocationID:      locationID,
+			FiscalProfileID: initialProfile.ID,
+			SubtotalCents:   totals.SubtotalCents,
+			TaxTotalCents:   totals.TaxTotalCents,
+			TotalCents:      totals.TotalCents,
+			CreatedBy:       biz.OwnerID,
+		})
+		if err != nil {
+			return err
+		}
+		saleID = sale.ID
+
+		var one, zero, unitCost pgtype.Numeric
+		_ = one.Scan("1")
+		_ = zero.Scan("0")
+		_ = unitCost.Scan("1200.000000")
+		lt := totals.Lines[0]
+		if _, err := q.CreateSaleItem(ctx, store.CreateSaleItemParams{
+			TenantID:         biz.TenantID,
+			SaleID:           sale.ID,
+			LineNumber:       1,
+			ProductID:        productID,
+			PresentationID:   presentationID,
+			ProductName:      "Acetaminofen 500 mg",
+			PresentationName: "Caja x10",
+			ConversionFactor: one,
+			Quantity:         one,
+			UnitPriceCents:   250_000,
+			PriceIncludesTax: true,
+			UnitCost:         unitCost,
+			TaxType:          string(lt.TaxType),
+			TaxRate:          zero,
+			TaxBaseCents:     lt.TaxBaseCents,
+			TaxAmountCents:   lt.TaxAmountCents,
+			LineTotalCents:   lt.LineTotalCents,
+		}); err != nil {
+			return err
+		}
+		_, err = q.CreateSalePayment(ctx, store.CreateSalePaymentParams{
+			TenantID: biz.TenantID, SaleID: sale.ID, Method: "cash", AmountCents: totals.TotalCents,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("create initial sale: %v", err)
+	}
+
+	// Snapshot full rows of every historical sale, purchase, and movement table.
+	tables := []string{"sales", "sale_items", "sale_payments", "purchases", "purchase_items", "inventory_movements"}
+	snapshot := func() map[string][]string {
+		out := make(map[string][]string, len(tables))
+		if err := database.WithTenant(ctx, tx, biz.TenantID, func(inner pgx.Tx) error {
+			for _, tbl := range tables {
+				rows, err := inner.Query(ctx, "SELECT to_jsonb(t)::text FROM "+tbl+" AS t WHERE tenant_id = $1 ORDER BY id", biz.TenantID)
+				if err != nil {
+					return err
+				}
+				var list []string
+				for rows.Next() {
+					var s string
+					if err := rows.Scan(&s); err != nil {
+						rows.Close()
+						return err
+					}
+					list = append(list, s)
+				}
+				rows.Close()
+				if err := rows.Err(); err != nil {
+					return err
+				}
+				out[tbl] = list
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("snapshot: %v", err)
+		}
+		return out
+	}
+
+	before := snapshot()
+	for _, tbl := range tables {
+		if len(before[tbl]) == 0 {
+			t.Fatalf("snapshot[%s] is empty before mutations", tbl)
+		}
+	}
+
+	// 3. Mutate the fiscal profile via confirmation/correction, identity
+	// correction, future change, and switching to DIAN issuance mode.
+	if _, err := fiscal.CorrectProfile(ctx, tx, initialProfile.ID, "legal", situation("Drogueria Piloto SAS")); err != nil {
+		t.Fatalf("CorrectProfile() error = %v", err)
+	}
+	if _, err := fiscal.CorrectIdentity(ctx, tx, nit("legal", "890903938"), "NIT typo"); err != nil {
+		t.Fatalf("CorrectIdentity() error = %v", err)
+	}
+	tomorrow := today.Time.AddDate(0, 0, 1).Format(time.DateOnly)
+	if _, err := fiscal.RegisterChange(ctx, tx, tomorrow, situation("Drogueria Piloto SAS")); err != nil {
+		t.Fatalf("RegisterChange() error = %v", err)
+	}
+	dv2, _ := fiscal.CheckDigit("890903938")
+	if err := database.WithTenant(ctx, tx, biz.TenantID, func(inner pgx.Tx) error {
+		_, err := inner.Exec(ctx, `INSERT INTO tenant_fiscal_profiles
+			(tenant_id, valid_from, revision, person_type, document_type, document_number, verification_digit,
+			 legal_name, tax_regime, invoicing_obligation, issuance_mode)
+			VALUES ($1, $2, 4, 'legal', 'nit', '890903938', $3, 'Drogueria Piloto SAS', 'responsable_iva', 'obligated', 'dian')`,
+			biz.TenantID, today, dv2)
+		return err
+	}); err != nil {
+		t.Fatalf("insert dian profile: %v", err)
+	}
+
+	// 4. Every past sale and purchase row stays byte-for-byte identical, and
+	// the sale still references revision 1.
+	after := snapshot()
+	for _, tbl := range tables {
+		if len(before[tbl]) != len(after[tbl]) {
+			t.Fatalf("%s row count changed: %d -> %d", tbl, len(before[tbl]), len(after[tbl]))
+		}
+		for i := range before[tbl] {
+			if before[tbl][i] != after[tbl][i] {
+				t.Errorf("%s[%d] changed after fiscal mutations:\nbefore: %s\nafter:  %s", tbl, i, before[tbl][i], after[tbl][i])
+			}
+		}
+	}
+
+	// 5. Prove the profile change actually took effect for new operations on
+	// the same date, and that kipu_app cannot rewrite sales.fiscal_profile_id.
+	if err := database.WithTenant(ctx, tx, biz.TenantID, func(inner pgx.Tx) error {
+		current, err := fiscal.ProfileOn(ctx, inner, biz.TenantID, today)
+		if err != nil {
+			return err
+		}
+		if current.ID == initialProfile.ID || current.Revision != 4 || current.IssuanceMode != "dian" || current.TaxRegime != "responsable_iva" {
+			t.Fatalf("ProfileOn(today) after mutations = %+v, want rev 4 dian/responsable_iva", current)
+		}
+
+		newTotals, err := pos.CalculateSale(pos.TaxRegime(current.TaxRegime), saleLines)
+		if err != nil {
+			return err
+		}
+		if newTotals.TaxTotalCents != 39_916 || newTotals.SubtotalCents != 210_084 {
+			t.Fatalf("responsable_iva totals = %+v, want tax=39916 subtotal=210084", newTotals)
+		}
+
+		storedSale, err := store.New(inner).GetSale(ctx, store.GetSaleParams{TenantID: biz.TenantID, ID: saleID})
+		if err != nil {
+			return err
+		}
+		if storedSale.FiscalProfileID != initialProfile.ID {
+			t.Fatalf("stored sale fiscal_profile_id = %s, want initial rev 1 (%s)", storedSale.FiscalProfileID, initialProfile.ID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify post-mutation behavior: %v", err)
+	}
 }

@@ -7,11 +7,11 @@
 -- rolls back, so call it before changing stock.
 -- name: CreateSale :one
 INSERT INTO sales (
-    tenant_id, client_sale_id, location_id,
+    tenant_id, client_sale_id, location_id, fiscal_profile_id,
     buyer_id_type, buyer_id_number, buyer_name, buyer_email,
     subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT ON CONSTRAINT sales_client_sale_id_key DO NOTHING
 RETURNING *;
 

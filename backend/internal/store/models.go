@@ -170,6 +170,7 @@ type Sale struct {
 	CreatedBy         uuid.UUID
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+	FiscalProfileID   uuid.UUID
 }
 
 type SaleItem struct {

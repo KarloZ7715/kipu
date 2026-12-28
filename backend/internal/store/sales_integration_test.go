@@ -14,13 +14,14 @@ import (
 // saleParams returns an anonymous sale of $2,500 COP with 19% IVA included.
 func saleParams(owner seededUser) store.CreateSaleParams {
 	return store.CreateSaleParams{
-		TenantID:      owner.tenantID,
-		ClientSaleID:  uuid.New(),
-		LocationID:    owner.locationID,
-		SubtotalCents: 210084,
-		TaxTotalCents: 39916,
-		TotalCents:    250000,
-		CreatedBy:     owner.userID,
+		TenantID:        owner.tenantID,
+		ClientSaleID:    uuid.New(),
+		LocationID:      owner.locationID,
+		FiscalProfileID: owner.fiscalProfileID,
+		SubtotalCents:   210084,
+		TaxTotalCents:   39916,
+		TotalCents:      250000,
+		CreatedBy:       owner.userID,
 	}
 }
 
@@ -177,6 +178,7 @@ func TestSaleRecordsAreImmutable(t *testing.T) {
 	for _, sql := range []string{
 		"UPDATE sales SET total_cents = 1 WHERE tenant_id = $1",
 		"UPDATE sales SET client_sale_id = gen_random_uuid() WHERE tenant_id = $1",
+		"UPDATE sales SET fiscal_profile_id = gen_random_uuid() WHERE tenant_id = $1",
 		"DELETE FROM sales WHERE tenant_id = $1",
 		"UPDATE sale_items SET unit_price_cents = 1 WHERE tenant_id = $1",
 		"DELETE FROM sale_items WHERE tenant_id = $1",
@@ -405,6 +407,7 @@ func TestSalesCannotReferenceAnotherTenantsRows(t *testing.T) {
 		insert func(ctx context.Context, q *store.Queries, attacker, victim seededUser) error
 	}{
 		{"sale location", sale(func(p *store.CreateSaleParams, v seededUser) { p.LocationID = v.locationID })},
+		{"sale fiscal_profile", sale(func(p *store.CreateSaleParams, v seededUser) { p.FiscalProfileID = v.fiscalProfileID })},
 		{"sale created_by", sale(func(p *store.CreateSaleParams, v seededUser) { p.CreatedBy = v.userID })},
 		{"item sale", item(func(p *store.CreateSaleItemParams, v seededUser) { p.SaleID = v.saleID })},
 		{"item product", item(func(p *store.CreateSaleItemParams, v seededUser) { p.ProductID = v.productID })},

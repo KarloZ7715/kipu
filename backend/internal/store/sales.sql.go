@@ -15,19 +15,20 @@ import (
 const createSale = `-- name: CreateSale :one
 
 INSERT INTO sales (
-    tenant_id, client_sale_id, location_id,
+    tenant_id, client_sale_id, location_id, fiscal_profile_id,
     buyer_id_type, buyer_id_number, buyer_name, buyer_email,
     subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT ON CONSTRAINT sales_client_sale_id_key DO NOTHING
-RETURNING tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, fiscal_status, cude, qr_url, created_by, created_at, updated_at
+RETURNING tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, fiscal_status, cude, qr_url, created_by, created_at, updated_at, fiscal_profile_id
 `
 
 type CreateSaleParams struct {
 	TenantID          uuid.UUID
 	ClientSaleID      uuid.UUID
 	LocationID        uuid.UUID
+	FiscalProfileID   uuid.UUID
 	BuyerIDType       *string
 	BuyerIDNumber     *string
 	BuyerName         *string
@@ -50,6 +51,7 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		arg.TenantID,
 		arg.ClientSaleID,
 		arg.LocationID,
+		arg.FiscalProfileID,
 		arg.BuyerIDType,
 		arg.BuyerIDNumber,
 		arg.BuyerName,
@@ -80,6 +82,7 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FiscalProfileID,
 	)
 	return i, err
 }
@@ -196,7 +199,7 @@ func (q *Queries) CreateSalePayment(ctx context.Context, arg CreateSalePaymentPa
 }
 
 const getSale = `-- name: GetSale :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, fiscal_status, cude, qr_url, created_by, created_at, updated_at FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, fiscal_status, cude, qr_url, created_by, created_at, updated_at, fiscal_profile_id FROM sales
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -227,12 +230,13 @@ func (q *Queries) GetSale(ctx context.Context, arg GetSaleParams) (Sale, error) 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FiscalProfileID,
 	)
 	return i, err
 }
 
 const getSaleByClientSaleID = `-- name: GetSaleByClientSaleID :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, fiscal_status, cude, qr_url, created_by, created_at, updated_at FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, fiscal_status, cude, qr_url, created_by, created_at, updated_at, fiscal_profile_id FROM sales
 WHERE tenant_id = $1 AND client_sale_id = $2
 `
 
@@ -263,6 +267,7 @@ func (q *Queries) GetSaleByClientSaleID(ctx context.Context, arg GetSaleByClient
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FiscalProfileID,
 	)
 	return i, err
 }
