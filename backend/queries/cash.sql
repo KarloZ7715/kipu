@@ -23,6 +23,10 @@ WHERE r.tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.narg(register_id)::uuid IS NULL OR r.id = sqlc.narg(register_id)::uuid)
 ORDER BY r.code;
 
+-- name: GetCashRegister :one
+SELECT * FROM cash_registers
+WHERE tenant_id = $1 AND id = $2;
+
 -- LockCashRegister makes opening a session and deactivating the register wait
 -- for each other. NO KEY UPDATE does not block rows that reference it.
 -- name: LockCashRegister :one

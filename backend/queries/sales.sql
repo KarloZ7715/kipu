@@ -28,6 +28,25 @@ RETURNING *;
 SELECT * FROM sales
 WHERE tenant_id = $1 AND id = $2;
 
+-- ListPresentationsForSale returns what a sale line snapshots from the catalog.
+-- name: ListPresentationsForSale :many
+SELECT
+    pp.id AS presentation_id,
+    pp.product_id,
+    p.name AS product_name,
+    pp.name AS presentation_name,
+    pp.conversion_factor,
+    pp.sale_price_cents,
+    pp.price_includes_tax,
+    pp.tax_type,
+    pp.tax_rate,
+    pp.is_active AS presentation_is_active,
+    p.is_active AS product_is_active
+FROM product_presentations AS pp
+JOIN products AS p ON p.tenant_id = pp.tenant_id AND p.id = pp.product_id
+WHERE pp.tenant_id = sqlc.arg(tenant_id)
+  AND pp.id = ANY(sqlc.arg(presentation_ids)::uuid[]);
+
 -- name: GetSaleByClientSaleID :one
 SELECT * FROM sales
 WHERE tenant_id = $1 AND client_sale_id = $2;

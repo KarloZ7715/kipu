@@ -686,6 +686,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register a POS sale atomically
+         * @description Computes pricing, taxes, and $50 COP cash rounding server-side, deducts stock from the kardex (FEFO or manual picks), and records the sale in one transaction. Returns 201 on creation and 200 on an idempotent replay with the same client_sale_id and payload, or 409 if client_sale_id was reused with a different payload. COGS fields are omitted for cashiers. Supervisor PIN approval returns 403 on wrong PIN and 429 after 5 failed attempts.
+         */
+        post: operations["create-sale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sales/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a sale by ID
+         * @description Returns the sale header, lines, taxes, stock allocations, and payments. COGS fields are omitted for cashiers.
+         */
+        get: operations["get-sale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/suppliers": {
         parameters: {
             query?: never;
@@ -1074,6 +1114,38 @@ export interface components {
             supplier_id: string;
             /** @description Optional supplier invoice number (unique per supplier). */
             supplier_invoice_number?: string;
+        };
+        CreateSaleInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreateSaleInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional supervisor PIN approval. Not included in idempotency hash. */
+            approval?: components["schemas"]["SupervisorPINBody"];
+            /** @description Optional buyer identification snapshot. */
+            buyer?: components["schemas"]["SaleBuyerInputBody"];
+            /** @description Client-generated UUID for idempotent retries. */
+            client_sale_id: string;
+            /** @description Optional active customer ID. Required for store_credit or on_account payments. */
+            customer_id?: string;
+            /**
+             * Format: int64
+             * @description Sale-level discount in minor units (cents), distributed proportionally across lines.
+             */
+            discount_cents?: number;
+            /** @description Sale lines. */
+            items: components["schemas"]["SaleItemInputBody"][];
+            /**
+             * Format: date-time
+             * @description Optional sale timestamp (RFC 3339). Defaults to server time.
+             */
+            occurred_at?: string;
+            /** @description Payments covering total_cents + cash_rounding_cents. */
+            payments: components["schemas"]["SalePaymentInputBody"][];
+            /** @description Open cash register session ID. */
+            session_id: string;
         };
         DisposeBatchInputBody: {
             /**
@@ -2263,6 +2335,288 @@ export interface components {
              * @description Total number of matching purchases.
              */
             total: number;
+        };
+        SaleBatchPickInputBody: {
+            /** @description Lot ID. */
+            batch_id: string;
+            /** @description Quantity to take from this lot in base units (3-decimal string). */
+            quantity: string;
+        };
+        SaleBuyerInputBody: {
+            /** @description Optional buyer email. */
+            email?: string;
+            /** @description Buyer document number. */
+            id_number: string;
+            /**
+             * @description Buyer document type.
+             * @enum {string}
+             */
+            id_type: "cc" | "ce" | "nit" | "ti" | "passport" | "pep" | "ppt";
+            /** @description Buyer full name or business name. */
+            name: string;
+        };
+        SaleDetailBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SaleDetailBody.json
+             */
+            readonly $schema?: string;
+            /** @description Supervisor that approved the sale, or null. */
+            authorized_by: string | null;
+            /** @description Buyer email, or null. */
+            buyer_email: string | null;
+            /** @description Buyer document number, or null. */
+            buyer_id_number: string | null;
+            /** @description Buyer document type, or null. */
+            buyer_id_type: string | null;
+            /** @description Buyer name, or null. */
+            buyer_name: string | null;
+            /**
+             * Format: int64
+             * @description Signed $50 COP rounding applied to the cash portion in cents.
+             */
+            cash_rounding_cents: number;
+            /** @description Client-generated idempotency UUID. */
+            client_sale_id: string;
+            /** @description User ID that recorded the sale. */
+            created_by: string;
+            /** @description Customer ID, or null. */
+            customer_id: string | null;
+            /**
+             * Format: int64
+             * @description Sale-level discount in cents.
+             */
+            discount_cents: number;
+            /** @description Fiscal profile revision in force on occurred_at. */
+            fiscal_profile_id: string;
+            /** @description Sale ID. */
+            id: string;
+            /** @description Sale lines ordered by line_number. */
+            items: components["schemas"]["SaleItemBody"][];
+            /**
+             * Format: int32
+             * @description Number of lines in the sale.
+             */
+            line_count: number;
+            /** @description Location ID from the session's cash register. */
+            location_id: string;
+            /**
+             * Format: date-time
+             * @description Timestamp when the sale occurred.
+             */
+            occurred_at: string;
+            /** @description Payments applied to this sale. */
+            payments: components["schemas"]["SalePaymentBody"][];
+            /**
+             * Format: date-time
+             * @description Timestamp when the server persisted the sale.
+             */
+            received_at: string;
+            /** @description Cash register ID. */
+            register_id: string;
+            /**
+             * Format: int64
+             * @description Sequential internal sale number per business.
+             */
+            sale_number: number;
+            /** @description Cash register session ID. */
+            session_id: string;
+            /**
+             * Format: int64
+             * @description Sum of line tax bases in cents.
+             */
+            subtotal_cents: number;
+            /**
+             * Format: int64
+             * @description Sum of line taxes in cents.
+             */
+            tax_total_cents: number;
+            /**
+             * Format: int64
+             * @description Sale total (subtotal_cents + tax_total_cents) in cents.
+             */
+            total_cents: number;
+        };
+        SaleItemAllocationBody: {
+            /** @description Quantity deducted from this balance in base units (3-decimal string). */
+            base_quantity: string;
+            /** @description Lot ID, or null when the product is not tracked by lot. */
+            batch_id: string | null;
+            /**
+             * Format: int64
+             * @description Cost of goods sold in minor units (cents), omitted for cashiers.
+             */
+            cogs_cents?: number;
+            /** @description Allocation ID. */
+            id: string;
+            /** @description Linked sale_out kardex movement ID. */
+            movement_id: string;
+            /** @description Product ID. */
+            product_id: string;
+        };
+        SaleItemBody: {
+            /** @description Kardex stock allocations for this line. */
+            allocations: components["schemas"]["SaleItemAllocationBody"][];
+            /** @description Sold quantity in base units (3-decimal string). */
+            base_quantity: string;
+            /**
+             * Format: int64
+             * @description Total COGS for this line in cents, omitted for cashiers.
+             */
+            cogs_cents?: number;
+            /** @description Snapshot of base units per presentation (3-decimal string). */
+            conversion_factor: string;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /**
+             * Format: int64
+             * @description Line-level discount in cents.
+             */
+            discount_cents: number;
+            /** @description Sale item ID. */
+            id: string;
+            /**
+             * Format: int32
+             * @description 1-based line order.
+             */
+            line_number: number;
+            /**
+             * Format: int64
+             * @description Line total (tax_base_cents + tax_amount_cents) in cents.
+             */
+            line_total_cents: number;
+            /**
+             * Format: int64
+             * @description Catalog list price per presentation in cents.
+             */
+            list_price_cents: number;
+            /** @description Presentation ID. */
+            presentation_id: string;
+            /** @description Snapshot of presentation name. */
+            presentation_name: string;
+            /** @description Whether list_price_cents includes tax. */
+            price_includes_tax: boolean;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Snapshot of product name. */
+            product_name: string;
+            /** @description Sold quantity in presentations (3-decimal string). */
+            quantity: string;
+            /**
+             * Format: int64
+             * @description Line's share of sale-level discount in cents.
+             */
+            sale_discount_cents: number;
+            /**
+             * Format: int64
+             * @description Total tax charged on the line in cents.
+             */
+            tax_amount_cents: number;
+            /**
+             * Format: int64
+             * @description Taxable base after discounts in cents.
+             */
+            tax_base_cents: number;
+            /**
+             * @description Line tax classification.
+             * @enum {string}
+             */
+            tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
+            /** @description Taxes charged on this line. */
+            taxes: components["schemas"]["SaleItemTaxBody"][];
+        };
+        SaleItemInputBody: {
+            /**
+             * Format: int64
+             * @description Line-level discount in minor units (cents).
+             */
+            discount_cents?: number;
+            /** @description Optional manual lot picks in base units. Omit for automatic FEFO allocation. */
+            picks?: components["schemas"]["SaleBatchPickInputBody"][] | null;
+            /** @description Active presentation ID. */
+            presentation_id: string;
+            /** @description Positive quantity in presentations (up to 3 decimals). */
+            quantity: string;
+        };
+        SaleItemTaxBody: {
+            /**
+             * Format: int64
+             * @description Tax amount in minor units (cents).
+             */
+            amount_cents: number;
+            /**
+             * Format: int64
+             * @description Tax base in minor units (cents), or null for fixed taxes.
+             */
+            base_cents: number | null;
+            /**
+             * Format: int64
+             * @description Fixed tax per base unit in cents, or null for percentage taxes.
+             */
+            fixed_amount_cents: number | null;
+            /** @description Sale item tax ID. */
+            id: string;
+            /** @description Tax rate percentage (3-decimal string), or null for fixed taxes. */
+            rate: string | null;
+            /**
+             * @description Tax code.
+             * @enum {string}
+             */
+            tax_code: "iva" | "inc" | "inc_bolsas";
+        };
+        SalePaymentBody: {
+            /**
+             * Format: int64
+             * @description Amount applied to the sale in cents.
+             */
+            amount_cents: number;
+            /**
+             * Format: int64
+             * @description Cash change returned in cents, or null for non-cash.
+             */
+            change_cents: number | null;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Payment ID. */
+            id: string;
+            /**
+             * @description Payment method.
+             * @enum {string}
+             */
+            method: "cash" | "nequi" | "daviplata" | "bre_b" | "bank_transfer" | "debit_card" | "credit_card" | "store_credit" | "on_account";
+            /** @description Optional payment reference code. */
+            reference_code: string | null;
+            /**
+             * Format: int64
+             * @description Cash tendered in cents, or null for non-cash.
+             */
+            tendered_cents: number | null;
+        };
+        SalePaymentInputBody: {
+            /**
+             * Format: int64
+             * @description Amount applied to the sale in minor units (cents).
+             */
+            amount_cents: number;
+            /**
+             * @description Payment method.
+             * @enum {string}
+             */
+            method: "cash" | "nequi" | "daviplata" | "bre_b" | "bank_transfer" | "debit_card" | "credit_card" | "store_credit" | "on_account";
+            /** @description Optional payment reference or voucher code. */
+            reference_code?: string;
+            /**
+             * Format: int64
+             * @description Cash tendered in minor units (required for cash, omitted for non-cash).
+             */
+            tendered_cents?: number;
         };
         SearchCatalogOutputBody: {
             /**
@@ -4270,6 +4624,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PurchaseDetailBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-sale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSaleInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleDetailBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-sale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleDetailBody"];
                 };
             };
             /** @description Error */
