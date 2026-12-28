@@ -2,7 +2,6 @@ package inventory
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -75,8 +74,14 @@ type KardexMovement struct {
 	Reason        *string
 	CreatedBy     uuid.UUID
 	CreatedByName string
-	Source        *KardexSource
-	Cost          *KardexCost
+	// LotCode and BatchExpiresOn (YYYY-MM-DD) are set when BatchID is.
+	LotCode        *string
+	BatchExpiresOn *string
+	// AuthorizedBy is the supervisor who approved the movement, if any.
+	AuthorizedBy     *uuid.UUID
+	AuthorizedByName *string
+	Source           *KardexSource
+	Cost             *KardexCost
 }
 
 // KardexBalance is one current stock_balances row for a product.
@@ -223,12 +228,9 @@ func ListProductMovements(
 	err = database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 
-		prod, err := q.GetProduct(ctx, store.GetProductParams{TenantID: tenantID, ID: productID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrProductNotFound
-		}
+		prod, err := getProduct(ctx, q, tenantID, productID)
 		if err != nil {
-			return fmt.Errorf("inventory: get product: %w", err)
+			return err
 		}
 
 		rows, err := q.ListProductMovements(ctx, store.ListProductMovementsParams{
@@ -317,6 +319,11 @@ func ListProductMovements(
 				Reason:        r.Reason,
 				CreatedBy:     r.CreatedBy,
 				CreatedByName: r.CreatedByName,
+
+				LotCode:          r.LotCode,
+				BatchExpiresOn:   formatDate(r.BatchExpiresOn),
+				AuthorizedBy:     r.AuthorizedBy,
+				AuthorizedByName: r.AuthorizedByName,
 			}
 			if r.SourceType != nil {
 				item.Source = &KardexSource{

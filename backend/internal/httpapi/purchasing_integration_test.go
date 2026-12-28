@@ -336,3 +336,42 @@ WHERE tenant_id = $1 AND product_id = $2
 		t.Fatalf("retry after supplier deactivation = %d, want 409 (body=%s)", rec.Code, rec.Body.String())
 	}
 }
+
+func TestPurchaseOfLotTrackedProductWithoutLotIsRejected(t *testing.T) {
+	env, cookiesA, _ := setupCatalogTest(t)
+	seedDefaultLocation(t, env.tx, env.tenantA)
+
+	rec := httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/suppliers", map[string]any{
+		"name": "Droguería Central",
+	}, cookiesA[auth.RoleOwner]))
+	var sup SupplierBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &sup); err != nil || rec.Code != http.StatusCreated {
+		t.Fatalf("create supplier = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	prod, err := catalog.CreateProduct(env.ctx, env.tx, env.tenantA, catalog.ProductInput{
+		Name: "Acetaminofén 500 mg", BaseUnit: "unit", IsActive: true,
+	}, []catalog.PresentationInput{
+		{Name: "Tableta", ConversionFactor: "1", SalePriceCents: 50_000, PriceIncludesTax: true, TaxType: "excluido", TaxRate: "0", IsActive: true},
+	})
+	if err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	err = database.WithTenant(env.ctx, env.tx, env.tenantA, func(inner pgx.Tx) error {
+		_, err := inner.Exec(env.ctx, "UPDATE products SET requires_lot = true WHERE tenant_id = $1 AND id = $2", env.tenantA, prod.ID)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("track lots: %v", err)
+	}
+
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, jsonRequest(t, http.MethodPost, "/purchases", map[string]any{
+		"supplier_id":  sup.ID,
+		"purchased_on": "2026-12-20",
+		"items":        []map[string]any{{"presentation_id": prod.Presentations[0].ID, "quantity": "1", "unit_cost_cents": 10_000}},
+	}, cookiesA[auth.RoleOwner]))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("POST /purchases = %d, want 422; body=%s", rec.Code, rec.Body.String())
+	}
+}

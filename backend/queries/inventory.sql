@@ -3,14 +3,26 @@
 
 -- Inventory movements ---------------------------------------------------------
 
+-- CreateMovement uses the client's id when it sends one.
 -- name: CreateMovement :one
 INSERT INTO inventory_movements (
-    tenant_id, location_id, product_id, batch_id, movement_type,
-    quantity_delta, unit_cost, created_by,
+    tenant_id, id, location_id, product_id, batch_id, movement_type,
+    quantity_delta, unit_cost, created_by, authorized_by,
     source_type, source_id, reason, balance_after, avg_cost_after
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES (
+    sqlc.arg(tenant_id), COALESCE(sqlc.narg(id)::uuid, gen_random_uuid()),
+    sqlc.arg(location_id), sqlc.arg(product_id), sqlc.narg(batch_id), sqlc.arg(movement_type),
+    sqlc.arg(quantity_delta), sqlc.arg(unit_cost), sqlc.arg(created_by), sqlc.narg(authorized_by),
+    sqlc.narg(source_type), sqlc.narg(source_id), sqlc.narg(reason), sqlc.arg(balance_after), sqlc.narg(avg_cost_after)
+)
 RETURNING *;
+
+-- name: MovementExists :one
+SELECT EXISTS (
+    SELECT 1 FROM inventory_movements
+    WHERE tenant_id = $1 AND id = $2
+);
 
 -- name: BatchCreateMovements :batchexec
 INSERT INTO inventory_movements (
@@ -29,6 +41,8 @@ SELECT m.id,
        l.name AS location_name,
        m.product_id,
        m.batch_id,
+       b.lot_code,
+       b.expires_on AS batch_expires_on,
        m.movement_type,
        m.quantity_delta,
        m.unit_cost,
@@ -39,6 +53,8 @@ SELECT m.id,
        m.reason,
        m.created_by,
        u.full_name AS created_by_name,
+       m.authorized_by,
+       a.full_name AS authorized_by_name,
        m.created_at,
        p.supplier_invoice_number AS purchase_invoice_number,
        s.name AS purchase_supplier_name
@@ -47,6 +63,10 @@ JOIN locations AS l
     ON l.tenant_id = m.tenant_id AND l.id = m.location_id
 JOIN users AS u
     ON u.tenant_id = m.tenant_id AND u.id = m.created_by
+LEFT JOIN users AS a
+    ON a.tenant_id = m.tenant_id AND a.id = m.authorized_by
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = m.tenant_id AND b.id = m.batch_id
 LEFT JOIN purchases AS p
     ON m.source_type = 'purchase' AND p.tenant_id = m.tenant_id AND p.id = m.source_id
 LEFT JOIN suppliers AS s
@@ -120,7 +140,8 @@ INSERT INTO stock_balances (tenant_id, location_id, product_id, batch_id, quanti
 VALUES ($1, $2, $3, $4, $5, $6);
 
 -- LockStockBalance locks one balance until the transaction ends. Callers that
--- lock several must go in (product_id, batch_id) ascending order.
+-- lock several must go in (product_id, batch_id NULLS FIRST, location_id)
+-- ascending order.
 -- name: LockStockBalance :one
 SELECT * FROM stock_balances
 WHERE tenant_id = sqlc.arg(tenant_id)
@@ -154,13 +175,132 @@ JOIN locations AS l
 WHERE sb.tenant_id = $1 AND sb.product_id = $2
 ORDER BY l.name, sb.location_id, sb.batch_id NULLS FIRST;
 
--- Negative-stock rules --------------------------------------------------------
+-- LockProductLocationBatches locks a product's lot balances with stock at some
+-- locations. Empty ones are left out, or every sale would lock all past lots.
+-- OF sb: kipu_app has no UPDATE on inventory_batches, so it cannot lock it.
+-- name: LockProductLocationBatches :many
+SELECT sb.id,
+       sb.location_id,
+       b.id AS batch_id,
+       sb.quantity,
+       sb.avg_cost,
+       b.expires_on,
+       b.created_at AS batch_created_at,
+       (b.expires_on < business_date(now()))::boolean AS is_expired
+FROM stock_balances AS sb
+JOIN inventory_batches AS b
+    ON b.tenant_id = sb.tenant_id AND b.product_id = sb.product_id AND b.id = sb.batch_id
+WHERE sb.tenant_id = sqlc.arg(tenant_id)
+  AND sb.product_id = sqlc.arg(product_id)
+  AND sb.location_id = ANY(sqlc.arg(location_ids)::uuid[])
+  AND sb.quantity > 0
+ORDER BY sb.product_id ASC, sb.batch_id ASC NULLS FIRST, sb.location_id ASC
+FOR UPDATE OF sb;
 
--- ListNegativeStockRules resolves each product's rule: the product's
--- allow_negative_stock when set, otherwise its tenant's.
--- name: ListNegativeStockRules :many
+-- name: LockAllProductBalances :many
+SELECT * FROM stock_balances
+WHERE tenant_id = $1 AND product_id = $2
+ORDER BY product_id ASC, batch_id ASC NULLS FIRST, location_id ASC
+FOR UPDATE;
+
+-- Lots ------------------------------------------------------------------------
+
+-- name: EnsureInventoryBatch :exec
+INSERT INTO inventory_batches (tenant_id, product_id, lot_code, expires_on, created_by)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT ON CONSTRAINT inventory_batches_lot_key DO NOTHING;
+
+-- name: GetInventoryBatchByLot :one
+SELECT * FROM inventory_batches
+WHERE tenant_id = $1 AND product_id = $2 AND lot_code = $3;
+
+-- name: GetInventoryBatch :one
+SELECT *, (expires_on < business_date(now()))::boolean AS is_expired
+FROM inventory_batches
+WHERE tenant_id = $1 AND id = $2;
+
+-- ListProductBatches returns one row per lot and location. A lot-tracked
+-- product may keep an empty balance without a lot from before; it is left out.
+-- name: ListProductBatches :many
+SELECT sb.location_id,
+       l.name AS location_name,
+       sb.batch_id,
+       b.lot_code,
+       b.expires_on,
+       b.created_at AS batch_created_at,
+       COALESCE(b.expires_on < business_date(now()), false)::boolean AS is_expired,
+       sb.quantity,
+       sb.avg_cost
+FROM stock_balances AS sb
+JOIN products AS p
+    ON p.tenant_id = sb.tenant_id AND p.id = sb.product_id
+JOIN locations AS l
+    ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = sb.tenant_id AND b.id = sb.batch_id
+WHERE sb.tenant_id = sqlc.arg(tenant_id)
+  AND sb.product_id = sqlc.arg(product_id)
+  AND (sqlc.narg(location_id)::uuid IS NULL OR sb.location_id = sqlc.narg(location_id)::uuid)
+  AND (sb.batch_id IS NOT NULL OR NOT p.requires_lot)
+ORDER BY b.expires_on ASC NULLS FIRST, b.created_at, b.id, l.name, sb.location_id;
+
+-- ListExpiringBatches returns lots with stock that already expired or expire
+-- within some days.
+-- name: ListExpiringBatches :many
+SELECT b.id AS batch_id,
+       b.lot_code,
+       b.expires_on,
+       (b.expires_on - business_date(now()))::integer AS days_left,
+       b.product_id,
+       p.name AS product_name,
+       p.base_unit,
+       sb.location_id,
+       l.name AS location_name,
+       sb.quantity
+FROM inventory_batches AS b
+JOIN stock_balances AS sb
+    ON sb.tenant_id = b.tenant_id AND sb.product_id = b.product_id AND sb.batch_id = b.id
+JOIN products AS p
+    ON p.tenant_id = b.tenant_id AND p.id = b.product_id
+JOIN locations AS l
+    ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
+WHERE b.tenant_id = sqlc.arg(tenant_id)
+  AND b.expires_on <= business_date(now()) + sqlc.arg(within_days)::integer
+  AND sb.quantity > 0
+  AND (sqlc.narg(location_id)::uuid IS NULL OR sb.location_id = sqlc.narg(location_id)::uuid)
+ORDER BY b.expires_on ASC, b.lot_code ASC, b.id, l.name, sb.location_id;
+
+-- Product rules ---------------------------------------------------------------
+
+-- ListProductInventoryRules resolves each product's rules and keeps them from
+-- changing until the transaction ends. allow_negative_stock is the product's
+-- when set, otherwise its tenant's, and never applies to lot-tracked stock.
+-- Lock products before their balances.
+-- name: ListProductInventoryRules :many
 SELECT p.id AS product_id,
-       COALESCE(p.allow_negative_stock, t.allow_negative_stock)::boolean AS allow_negative_stock
+       (COALESCE(p.allow_negative_stock, t.allow_negative_stock) AND NOT p.requires_lot)::boolean AS allow_negative_stock,
+       p.requires_lot,
+       p.is_medicine
 FROM products AS p
 JOIN tenants AS t ON t.id = p.tenant_id
-WHERE p.tenant_id = sqlc.arg(tenant_id) AND p.id = ANY(sqlc.arg(product_ids)::uuid[]);
+WHERE p.tenant_id = sqlc.arg(tenant_id) AND p.id = ANY(sqlc.arg(product_ids)::uuid[])
+ORDER BY p.id ASC
+FOR SHARE OF p;
+
+-- name: LockProductForLotTracking :one
+SELECT id, requires_lot, is_medicine FROM products
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE;
+
+-- name: UpdateProductLotFlags :one
+UPDATE products
+SET requires_lot = $3, is_medicine = $4
+WHERE tenant_id = $1 AND id = $2
+RETURNING *;
+
+-- name: TenantHasModule :one
+SELECT EXISTS (
+    SELECT 1 FROM tenants
+    WHERE id = sqlc.arg(tenant_id)
+      AND enabled_modules @> jsonb_build_array(sqlc.arg(module)::text)
+);

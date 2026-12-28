@@ -160,6 +160,18 @@ var tenantTables = []tenantTable{
 		},
 	},
 	{
+		name:     "inventory_batches",
+		countAll: "SELECT count(*) FROM inventory_batches",
+		countOf:  "SELECT count(*) FROM inventory_batches WHERE tenant_id = $1",
+		// Lots are immutable, like inventory_movements.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE inventory_batches SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			return q.EnsureInventoryBatch(ctx, batchParams(victim, "INJECTED"))
+		},
+	},
+	{
 		name:     "stock_balances",
 		countAll: "SELECT count(*) FROM stock_balances",
 		countOf:  "SELECT count(*) FROM stock_balances WHERE tenant_id = $1",
@@ -168,7 +180,7 @@ var tenantTables = []tenantTable{
 		moveAll:  "UPDATE stock_balances SET tenant_id = $1",
 		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
 			return q.EnsureStockBalance(ctx, store.EnsureStockBalanceParams{
-				TenantID: victim.tenantID, LocationID: victim.locationID, ProductID: victim.productID, BatchID: ptr(uuid.New()),
+				TenantID: victim.tenantID, LocationID: victim.locationID, ProductID: victim.productID, BatchID: &victim.batchID,
 			})
 		},
 	},

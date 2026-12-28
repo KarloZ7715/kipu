@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,7 +68,31 @@ func ensureBalance(ctx context.Context, t *testing.T, q *store.Queries, owner se
 	}
 }
 
-// seedStock adds one initial_stock movement and its unbatched balance to
+// createBatch registers a lot of owner's product that expires in 2099.
+func createBatch(ctx context.Context, t *testing.T, q *store.Queries, owner seededUser) uuid.UUID {
+	t.Helper()
+
+	if err := q.EnsureInventoryBatch(ctx, batchParams(owner, "L-1")); err != nil {
+		t.Fatalf("create lot: %v", err)
+	}
+	batch, err := q.GetInventoryBatchByLot(ctx, store.GetInventoryBatchByLotParams{
+		TenantID: owner.tenantID, ProductID: owner.productID, LotCode: "L-1",
+	})
+	if err != nil {
+		t.Fatalf("get lot: %v", err)
+	}
+	return batch.ID
+}
+
+func batchParams(owner seededUser, lotCode string) store.EnsureInventoryBatchParams {
+	return store.EnsureInventoryBatchParams{
+		TenantID: owner.tenantID, ProductID: owner.productID, LotCode: lotCode,
+		ExpiresOn: pgtype.Date{Time: time.Date(2099, 12, 31, 0, 0, 0, 0, time.UTC), Valid: true},
+		CreatedBy: owner.userID,
+	}
+}
+
+// seedStock adds one initial_stock movement, its unbatched balance, and a lot to
 // owner's tenant (after seedCatalog) and leaves the transaction scoped to it.
 func seedStock(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser) seededUser {
 	t.Helper()
@@ -80,6 +105,7 @@ func seedStock(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser) s
 		t.Fatalf("create movement: %v", err)
 	}
 	owner.movementID = mov.ID
+	owner.batchID = createBatch(ctx, t, q, owner)
 	ensureBalance(ctx, t, q, owner, nil)
 	return owner
 }
@@ -173,13 +199,72 @@ func TestMovementDeltaMustMatchType(t *testing.T) {
 	})
 }
 
+func TestInventoryBatchesAreImmutable(t *testing.T) {
+	pool := appPool(t)
+
+	for _, sql := range []string{
+		"UPDATE inventory_batches SET expires_on = '2199-01-01' WHERE tenant_id = $1",
+		"DELETE FROM inventory_batches WHERE tenant_id = $1",
+	} {
+		inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			owner := seedStock(ctx, t, tx, seedInventoryOwner(ctx, t, tx, "immutable"))
+			_, err := tx.Exec(ctx, sql, owner.tenantID)
+			requirePgError(t, err, pgInsufficientAccess)
+		})
+	}
+}
+
+func TestInventoryBatchLotCodeMustBeNormalized(t *testing.T) {
+	pool := appPool(t)
+
+	for _, code := range []string{"", "l-1", " L1", "L1 ", "-L1", "L#1", strings.Repeat("A", 41)} {
+		inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			owner := seedInventoryOwner(ctx, t, tx, "lot-code")
+			err := store.New(tx).EnsureInventoryBatch(ctx, batchParams(owner, code))
+			requirePgError(t, err, pgCheckViolation)
+		})
+	}
+}
+
+func TestStockCannotUseTheLotOfAnotherProduct(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		owner := seedStock(ctx, t, tx, seedInventoryOwner(ctx, t, tx, "wrong-lot"))
+		q := store.New(tx)
+		other, err := q.CreateProduct(ctx, store.CreateProductParams{
+			TenantID: owner.tenantID, Name: "Other", BaseUnit: "unit", MinStock: zeroQty,
+		})
+		if err != nil {
+			t.Fatalf("create product: %v", err)
+		}
+		batch := owner.batchID
+		owner.productID = other.ID
+
+		err = q.EnsureStockBalance(ctx, store.EnsureStockBalanceParams(balanceKey(owner, &batch)))
+		requirePgError(t, err, pgForeignKeyViolation)
+	})
+}
+
+func TestMedicineRequiresLotTracking(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		owner := seedInventoryOwner(ctx, t, tx, "medicine")
+		_, err := store.New(tx).UpdateProductLotFlags(ctx, store.UpdateProductLotFlagsParams{
+			TenantID: owner.tenantID, ID: owner.productID, IsMedicine: true,
+		})
+		requirePgError(t, err, pgCheckViolation)
+	})
+}
+
 func TestStockBalanceIsUniquePerLocationProductAndBatch(t *testing.T) {
 	pool := appPool(t)
 
 	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 		owner := seedInventoryOwner(ctx, t, tx, "balance")
 		q := store.New(tx)
-		batch := uuid.New()
+		batch := createBatch(ctx, t, q, owner)
 
 		// Ensuring twice is a no-op, with and without a lot.
 		for range 2 {
@@ -216,7 +301,7 @@ func TestLockAndUpdateStockBalance(t *testing.T) {
 	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 		owner := seedInventoryOwner(ctx, t, tx, "lock")
 		q := store.New(tx)
-		batch := uuid.New()
+		batch := createBatch(ctx, t, q, owner)
 		ensureBalance(ctx, t, q, owner, nil)
 		ensureBalance(ctx, t, q, owner, &batch)
 
@@ -260,7 +345,7 @@ func TestSumMovementQuantityPerBalanceKey(t *testing.T) {
 	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 		owner := seedInventoryOwner(ctx, t, tx, "sum")
 		q := store.New(tx)
-		batch := uuid.New()
+		batch := createBatch(ctx, t, q, owner)
 
 		sum := func(batchID *uuid.UUID, want string) {
 			t.Helper()

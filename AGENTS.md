@@ -21,7 +21,9 @@
 - A migration that reads or changes rows must lift `FORCE ROW LEVEL SECURITY` on that table and restore it in the same transaction: `FORCE` also hides every row from `kipu_migrator`, without an error.
 - A closed `cash_register_sessions` row never changes, enforced by a trigger. Anything that adds cash to a session must lock its row (`FOR SHARE` or stronger) and check that it is open in the same transaction, as the `cash_movements` trigger does. Closing a session must lock its row (`LockCashSession`, `FOR UPDATE`) first and compute `expected_cash_cents` in a subsequent statement so concurrent movements are never missed. Never return `expected_cash_cents` to a `cashier`.
 - `inventory_movements` is append-only: its migration must `REVOKE UPDATE, DELETE ON inventory_movements FROM kipu_app`, since default privileges grant both. Order kardex reads by `seq DESC` (not `created_at`, which is transaction start time), never expose `seq` in the API, and pass an explicit `inventory.Source` on every stock write.
-- Lock stock rows with `SELECT ... FOR UPDATE` ordered by `(product_id, batch_id)` ascending to avoid deadlocks between concurrent sales.
+- Lock stock in this order to avoid deadlocks: `products` (`FOR SHARE`, ascending `id`), then create `inventory_batches` by ascending `(product_id, lot_code)`, then `stock_balances` with `FOR UPDATE OF sb` ordered by `(product_id, batch_id NULLS FIRST, location_id)`. Switching lot tracking locks the product `FOR UPDATE` instead.
+- Sell only through `inventory.SellStock` with every line of the sale in one call, and take expired stock out only through `inventory.DisposeBatch`. Triggers are only a backstop: they reject movements without a lot on `requires_lot` products, outbound movements of an expired lot other than a `writeoff` or `supplier_return` whose `authorized_by` is an owner or admin, and switching `requires_lot` while stock remains without a lot (turning on) or in lots (turning off). `inventory_batches` is immutable for `kipu_app`.
+- Decide whether a lot expired in SQL with `business_date(now())`, never with Go's clock.
 
 ## Code
 
