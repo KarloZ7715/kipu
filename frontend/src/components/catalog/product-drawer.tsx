@@ -12,11 +12,13 @@ import {
   ArrowRightIcon,
   BarcodeIcon,
   ChevronDownIcon,
+  HistoryIcon,
   LockIcon,
   PlusIcon,
   Trash2Icon,
 } from 'lucide-react'
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
 import { PresentationCord } from '@/components/brand/kipu-svgs'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
@@ -268,6 +270,7 @@ export function ProductDrawer({
   state,
   categories,
   canEdit,
+  canViewKardex = false,
   onClose,
   onChangeState,
   onMutated,
@@ -275,6 +278,7 @@ export function ProductDrawer({
   state: ProductDrawerState
   categories: Category[]
   canEdit: boolean
+  canViewKardex?: boolean
   onClose: () => void
   onChangeState: (next: ProductDrawerState) => void
   onMutated: () => void | Promise<void>
@@ -424,6 +428,8 @@ export function ProductDrawer({
               void refetchProduct()
             }}
             canEdit={canEdit}
+            canViewKardex={canViewKardex}
+            onClose={onClose}
             categoryItems={categoryItems}
             onEditPresentation={(presentation) =>
               onChangeState({
@@ -1147,6 +1153,8 @@ function EditProductView({
   isError,
   onRetry,
   canEdit,
+  canViewKardex,
+  onClose,
   categoryItems,
   onEditPresentation,
   onSaved,
@@ -1157,6 +1165,8 @@ function EditProductView({
   isError: boolean
   onRetry: () => void
   canEdit: boolean
+  canViewKardex: boolean
+  onClose: () => void
   categoryItems: Array<{ value: string | null; label: string }>
   onEditPresentation: (presentation: Presentation | null) => void
   onSaved: () => Promise<void>
@@ -1346,11 +1356,26 @@ function EditProductView({
           )}
           {!canEdit && <Badge variant="outline">Solo lectura</Badge>}
         </div>
-        <SheetDescription>
-          {product.presentations.length === 1
-            ? '1 presentación configurada'
-            : `${product.presentations.length} presentaciones configuradas`}
-        </SheetDescription>
+        <div className="flex items-center justify-between gap-2">
+          <SheetDescription>
+            {product.presentations.length === 1
+              ? '1 presentación configurada'
+              : `${product.presentations.length} presentaciones configuradas`}
+          </SheetDescription>
+          {canViewKardex && (
+            <Button
+              variant="ghost"
+              size="sm"
+              nativeButton={false}
+              className="h-7 shrink-0 px-2 text-xs font-semibold text-monte hover:bg-monte-tint hover:text-monte"
+              onClick={onClose}
+              render={<Link to={`/catalogo/productos/${product.id}/kardex`} />}
+            >
+              <HistoryIcon data-icon="inline-start" />
+              Ver kárdex
+            </Button>
+          )}
+        </div>
       </SheetHeader>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-5">

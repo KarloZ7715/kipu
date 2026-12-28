@@ -629,9 +629,895 @@
   transition: transform 80ms ease-out;
 }
 
+/* ==========================================================================
+   Kárdex Ledger (KIP-46 · Entró / Salió / Quedó + @container responsive)
+   ========================================================================== */
+.kx-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--foreground);
+  cursor: pointer;
+  transition: border-color 120ms ease-out;
+}
+.kx-pick-btn:hover {
+  border-color: var(--border-strong);
+}
+.kx-pick-btn[data-on] {
+  border-color: var(--monte);
+  color: var(--monte);
+  font-weight: 600;
+}
+.kx-select-trigger {
+  height: 40px !important;
+  background: var(--card) !important;
+  border-color: var(--border) !important;
+  font-size: 14px;
+  font-weight: 500;
+}
+.kx-select-trigger[data-on] {
+  border-color: var(--monte) !important;
+  color: var(--monte);
+  font-weight: 600;
+}
+
+.kx-hay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 7px;
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 32px;
+  font-weight: 500;
+  color: var(--foreground-secondary);
+}
+.kx-hay b {
+  position: relative;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.kx-hay svg {
+  position: absolute;
+  left: -3px;
+  bottom: -2px;
+  width: calc(100% + 6px);
+  height: 7px;
+  overflow: visible;
+}
+.kx-hay path {
+  stroke: var(--maiz);
+  stroke-width: 3;
+}
+
+/* Folder-divider tabs per location */
+.kx-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+  padding-inline: 1px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.kx-tab {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  height: 40px;
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  border-radius: 9px 9px 0 0;
+  background: var(--muted);
+  color: var(--foreground-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+.kx-tab b {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.kx-tab:hover {
+  background: #f4f1ea;
+}
+.kx-tab[aria-pressed="true"] {
+  background: var(--sidebar);
+  border-bottom-color: var(--sidebar);
+  color: var(--foreground);
+  font-weight: 700;
+}
+.kx-tab:focus-visible {
+  outline: 2px solid var(--monte);
+  outline-offset: -3px;
+}
+.kx-tabs + .kx-ledger {
+  margin-top: -1px;
+  border-top-left-radius: 0;
+}
+
+.kx-ledger {
+  container: ledger / inline-size;
+  overflow: clip;
+  scroll-margin-top: 72px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.kx-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.kx-table th {
+  font-weight: inherit;
+  text-align: left;
+}
+.kx-table thead th {
+  position: sticky;
+  top: 56px;
+  z-index: 3;
+  padding: 8px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.kx-table thead .kx-key {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--foreground);
+}
+.kx-table thead small {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.kx-table tbody :is(td, th) {
+  padding: 7px 8px;
+  vertical-align: middle;
+}
+.kx-table .kx-r {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kx-table .kx-what,
+.kx-table thead .kx-what {
+  width: 100%;
+}
+.kx-table .kx-what {
+  max-width: 0;
+}
+.kx-table tr > :first-child {
+  padding-left: 20px;
+}
+.kx-table tr > :last-child {
+  padding-right: 20px;
+}
+
+.kx-mv > * {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.kx-table tbody:last-child > tr:last-child > * {
+  border-bottom: 0;
+}
+@media (hover: hover) {
+  .kx-mv:not(.k-row):hover > * {
+    background: var(--sidebar);
+  }
+}
+.kx-mv.k-row[data-selected] > * {
+  border-bottom-color: transparent !important;
+}
+
+.kx-when {
+  position: relative;
+}
+.kx-when-in {
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.kx-when-in .kx-date {
+  display: none;
+}
+.kx-when-in .kx-by-in {
+  display: block;
+  color: var(--muted-foreground);
+}
+.kx-table .kx-by {
+  display: none;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+.kx-sede-in {
+  display: none;
+  white-space: nowrap;
+  margin-left: 8px;
+  font-size: 13px;
+  color: var(--foreground-secondary);
+}
+.kx-sede-c {
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--foreground-secondary);
+}
+.kx-kind {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.kx-detail {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+.kx-party {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kx-inv {
+  flex: none;
+  color: var(--foreground-secondary);
+}
+.kx-code {
+  font: 500 12.5px/18px var(--font-mono);
+}
+.kx-inv-btn {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--monte);
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.kx-inv-btn::after {
+  content: "";
+  position: absolute;
+  inset: -9px -8px;
+}
+.kx-note-hand {
+  min-width: 0;
+}
+.kx-reason {
+  margin: 0;
+  max-width: 60ch;
+  font: 600 21px/22px var(--font-hand);
+  color: var(--anil);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.kx-reason[data-clamp] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.kx-more {
+  flex: none;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--monte);
+  cursor: pointer;
+}
+.kx-more:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.kx-in,
+.kx-out {
+  font-weight: 700;
+}
+.kx-mv .kx-in {
+  color: var(--monte);
+}
+.kx-mv[data-dir="loss"] :is(.kx-out, .kx-kind) {
+  color: var(--destructive);
+}
+.kx-left {
+  font-weight: 700;
+}
+.kx-mv .kx-left {
+  background: rgb(107 102 93 / 0.045);
+}
+.kx-pad {
+  visibility: hidden;
+}
+.kx-cpu,
+.kx-avg {
+  font-size: 13px;
+}
+
+/* Period summary row on top, opening balance row at bottom */
+.kx-sum-row > * {
+  height: 42px;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+}
+.kx-sum-row .kx-left {
+  font-size: 16px;
+  font-weight: 800;
+}
+.kx-sum-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+}
+.kx-sum-in strong {
+  font-weight: 700;
+}
+.kx-sum-in span {
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.kx-before-row > * {
+  background: var(--sidebar);
+  border-top: 1px solid var(--border);
+}
+.kx-before-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 14px;
+  font-weight: 600;
+}
+.kx-link {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--monte);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.kx-table .kx-day th {
+  padding-top: 12px;
+  padding-bottom: 2px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 700;
+}
+
+/* Purchase detail sheet table */
+.kx-purchase-lines th {
+  padding: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.kx-purchase-lines td {
+  padding: 11px 8px;
+  vertical-align: top;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.kx-purchase-lines .kx-r {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kx-purchase-lines tr > :first-child {
+  padding-left: 12px;
+}
+.kx-purchase-lines tr > :last-child {
+  padding-right: 12px;
+}
+.kx-purchase-lines small {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--muted-foreground);
+}
+.kx-purchase-lines [data-here] td {
+  background: var(--paper-note);
+}
+.kx-purchase-lines [data-here] td:first-child {
+  border-radius: 8px 0 0 8px;
+}
+.kx-purchase-lines [data-here] td:last-child {
+  border-radius: 0 8px 8px 0;
+}
+.kx-purchase-lines [data-here] small {
+  color: var(--foreground-secondary);
+}
+.kx-here {
+  display: block;
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 700;
+  color: var(--maiz-ink);
+}
+
+/* Empty, loading, error states */
+.kx-blank {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 36px 24px 44px;
+  text-align: center;
+}
+.kx-blank svg {
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.kx-sk-row {
+  display: grid;
+  grid-template-columns: 110px 1fr 48px 48px 48px;
+  align-items: center;
+  gap: 18px;
+  height: 40px;
+  padding: 0 20px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.kx-sk-row:last-child {
+  border-bottom: 0;
+}
+
+.kx-stroke {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 2;
+  animation: kx-draw var(--dur, 240ms) var(--ease-stroke) var(--delay, 0ms) both;
+}
+@keyframes kx-draw {
+  from {
+    stroke-dashoffset: 1.1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Wide (>=900px): compact one-line rows with date once per day in the margin */
+@container ledger (min-width: 900px) {
+  .kx-table .kx-day {
+    display: none;
+  }
+  .kx-table thead th,
+  .kx-table tbody :is(td, th) {
+    padding-inline: 10px;
+  }
+  .kx-table tr > :first-child {
+    padding-left: 20px;
+  }
+  .kx-table tr > :last-child {
+    padding-right: 20px;
+  }
+  .kx-table .kx-mv > * {
+    height: 36px;
+    padding-block: 4px;
+  }
+  .kx-table tbody:not(:last-child) .kx-mv:last-child > * {
+    border-bottom-color: var(--border);
+  }
+  .kx-when-in {
+    display: grid;
+    grid-template-columns: 70px auto;
+    gap: 0 8px;
+  }
+  .kx-when-in .kx-date {
+    display: block;
+    font-weight: 700;
+    opacity: 0;
+  }
+  .kx-mv:nth-child(2) .kx-date {
+    opacity: 1;
+  }
+  .kx-when-in .kx-by-in {
+    grid-column: 2;
+    font-size: 12px;
+    line-height: 15px;
+  }
+  .kx-what-in {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .kx-what-in .kx-kind {
+    min-width: 118px;
+  }
+  .kx-table[data-all] :is(td, th) {
+    padding-inline: 7px;
+  }
+  .kx-table[data-all] .kx-what-in .kx-kind {
+    min-width: 108px;
+  }
+  .kx-table[data-all] tr > :first-child {
+    padding-left: 20px;
+  }
+  .kx-table[data-all] tr > :last-child {
+    padding-right: 20px;
+  }
+  .kx-detail {
+    flex: 1;
+  }
+  .kx-note-hand {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+}
+
+/* Extra-wide (>=1080px): promote Registró to its own column once Movimiento has room */
+@container ledger (min-width: 1080px) {
+  .kx-when-in .kx-by-in {
+    display: none;
+  }
+  .kx-table .kx-by {
+    display: table-cell;
+  }
+}
+
+/* Medium (600-899px): two-line rows under day headings, sede inline next to kind */
+@container ledger (min-width: 600px) and (max-width: 899px) {
+  .kx-table .kx-sede-c,
+  .kx-table .kx-sede-h {
+    display: none;
+  }
+  .kx-sede-in {
+    display: inline-block;
+  }
+  .kx-table tr > :nth-last-child(2) {
+    padding-right: 20px;
+  }
+  .kx-detail {
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+  .kx-party {
+    max-width: 100%;
+  }
+}
+
+/* Narrow (<600px): stacked cards with label injection on every number */
+@container ledger (max-width: 599px) {
+  .kx-table,
+  .kx-table tbody {
+    display: block;
+  }
+  .kx-table thead {
+    display: none;
+  }
+  .kx-table tr {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  }
+  .kx-table tbody:last-child > tr:last-child,
+  .kx-mv[data-selected] {
+    border-bottom-color: transparent;
+  }
+  .kx-table tbody tr > :is(td, th) {
+    display: block;
+    width: auto;
+    max-width: none !important;
+    height: auto;
+    padding: 0 !important;
+    border: 0;
+    background: none !important;
+  }
+  .kx-table tbody .kx-by,
+  .kx-table tbody :empty {
+    display: none;
+  }
+  .kx-sg,
+  .kx-pad {
+    display: none;
+  }
+  .kx-table .kx-day {
+    padding: 14px 14px 0;
+    border: 0;
+  }
+  .kx-table .kx-day th {
+    grid-column: 1 / -1;
+  }
+  .kx-mv > .kx-what {
+    grid-area: 1 / 1 / 2 / 3;
+  }
+  .kx-mv > :is(.kx-in, .kx-out) {
+    grid-area: 1 / 2;
+    z-index: 1;
+  }
+  .kx-mv > .kx-left {
+    grid-area: 2 / 2;
+    font-size: 13px;
+    line-height: 19px;
+  }
+  .kx-mv > .kx-when {
+    position: static;
+    grid-area: 2 / 1;
+  }
+  .kx-inv {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .kx-mv > .kx-sede-c {
+    grid-area: 3 / 1 / 4 / 3;
+  }
+  .kx-mv:has(.kx-sede-c) > .kx-sede-c {
+    grid-area: 2 / 1;
+    line-height: 19px;
+    font-weight: 600;
+  }
+  .kx-mv:has(.kx-sede-c) > .kx-when {
+    grid-area: 3 / 1;
+  }
+  .kx-when-in {
+    white-space: normal;
+    line-height: 19px;
+  }
+  .kx-when-in .kx-by-in {
+    display: inline;
+    margin-left: 8px;
+  }
+  .kx-in::before {
+    content: "Entró ";
+    font-weight: 500;
+  }
+  .kx-out::before {
+    content: "Salió ";
+    font-weight: 500;
+  }
+  .kx-left::before {
+    content: "Quedó ";
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .kx-table[data-all] .kx-mv .kx-left::before {
+    content: "Quedó en la sede ";
+  }
+  .kx-mv > .kx-cpu {
+    grid-area: 4 / 1;
+    text-align: left;
+  }
+  .kx-mv > .kx-avg {
+    grid-area: 4 / 2;
+  }
+  .kx-cpu::before {
+    content: "Costó ";
+    color: var(--muted-foreground);
+  }
+  .kx-cpu::after {
+    content: " por " attr(data-unit);
+    color: var(--muted-foreground);
+  }
+  .kx-avg::before {
+    content: "Promedio ";
+    color: var(--muted-foreground);
+  }
+  .kx-mv:not([data-dir="in"]) > .kx-avg {
+    display: none;
+  }
+  .kx-table .kx-sum-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 18px;
+    background: var(--sidebar);
+    border-color: var(--border);
+  }
+  .kx-sum-row > th {
+    flex: 1 0 100%;
+  }
+  .kx-sum-row > :is(.kx-sede-c, .kx-avg) {
+    display: none !important;
+  }
+  .kx-sum-row .kx-left {
+    margin-left: auto;
+    font-size: 14px;
+  }
+  .kx-table .kx-before-row {
+    background: var(--sidebar);
+  }
+  .kx-before-row .kx-left::before {
+    content: "Había ";
+  }
+  .kx-before-row .kx-sede-c {
+    display: none !important;
+  }
+}
+
+@media (max-width: 560px) {
+  .kx-tab {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    height: 50px;
+    padding: 7px 12px;
+    line-height: 17px;
+  }
+  .kx-tabs[data-few] .kx-tab {
+    flex: 1;
+  }
+}
+
+/* Kárdex illustrations: empty, no match and load error (opt-in motion) */
+.kx-ill {
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.kx-ill-word {
+  font: 700 21px var(--font-hand);
+  fill: #1f5c43;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kx-ill-put {
+    animation: kx-ill-put 420ms var(--ease-stroke)
+      calc(120ms + var(--i) * 70ms) backwards;
+  }
+  .kx-ill-fade {
+    animation: kx-ill-fade 260ms ease-out 120ms backwards;
+  }
+  .kx-ill-lean {
+    transform-box: view-box;
+    animation: kx-ill-lean 620ms var(--ease-knot) 420ms backwards;
+  }
+  .kx-ill-word {
+    animation: kx-ill-write 360ms var(--ease-tie)
+      calc(900ms + var(--i) * 260ms) backwards;
+  }
+  .kx-ill-scan {
+    animation: kx-ill-scan 1500ms var(--ease-tie) 700ms backwards;
+  }
+  .kx-ill-ask {
+    stroke-dasharray: 1 2;
+    animation: kx-ill-draw 320ms var(--ease-stroke) 2100ms backwards;
+  }
+  .kx-ill-ask-dot {
+    animation: kx-ill-fade 120ms ease-out 2380ms backwards;
+  }
+  .kx-ill-voice {
+    animation: kx-ill-voice 520ms ease-in-out calc(320ms + var(--i) * 130ms) 2
+      backwards;
+  }
+  .kx-ill-phone[data-state="calling"] :is(.kx-ill-burst, .kx-ill-fray) {
+    opacity: 0;
+  }
+  .kx-ill-phone[data-state="snapped"] .kx-ill-burst {
+    stroke-dasharray: 1 2;
+    animation: kx-ill-burst-pop 520ms var(--ease-stroke) both;
+  }
+}
+
+@keyframes kx-ill-put {
+  from {
+    opacity: 0;
+    transform: translateY(-9px);
+  }
+}
+@keyframes kx-ill-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes kx-ill-lean {
+  from {
+    opacity: 0;
+    transform: rotate(5deg);
+  }
+}
+@keyframes kx-ill-write {
+  from {
+    clip-path: inset(-20% 100% -20% 0);
+  }
+  to {
+    clip-path: inset(-20% -5% -20% 0);
+  }
+}
+@keyframes kx-ill-scan {
+  0% {
+    opacity: 0;
+    transform: translateY(-9px);
+  }
+  14% {
+    opacity: 1;
+    transform: none;
+  }
+  26% {
+    transform: none;
+  }
+  48% {
+    transform: translateY(21px);
+  }
+  62% {
+    transform: translateY(21px);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes kx-ill-draw {
+  from {
+    stroke-dashoffset: 1.1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes kx-ill-burst-pop {
+  0% {
+    stroke-dashoffset: 1.1;
+    opacity: 0;
+  }
+  24% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  52% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -1.1;
+    opacity: 0;
+  }
+}
+@keyframes kx-ill-voice {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  40% {
+    opacity: 0.15;
+  }
+}
+
 /* Always keep reduced-motion overrides last */
 @media (prefers-reduced-motion: reduce) {
   .stroke,
+  .kx-stroke,
   .toast-after {
     animation: none;
   }

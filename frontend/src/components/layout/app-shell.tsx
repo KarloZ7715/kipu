@@ -45,13 +45,16 @@ export function AppShell() {
   }
 
   const isCatalogSection = pathname.startsWith('/catalogo')
+  const isKardexRoute = pathname.endsWith('/kardex')
   const isReadOnly = user?.role === 'cashier' || user?.role === 'warehouse'
 
-  const tipText = isReadOnly
-    ? 'Puedes consultar precios, presentaciones y escanear códigos. Solo propietario o administrador puede editar.'
-    : pathname.startsWith('/catalogo/categorias')
-      ? 'Al eliminar una categoría tus productos no se borran: solo quedan sin categoría asignada.'
-      : 'Usa F2 para buscar al instante o escanea un código de barras con tu lector USB desde la lista de Productos.'
+  const tipText = isKardexRoute
+    ? '¿El conteo no te cuadra? Empieza por las bajas y los ajustes.'
+    : isReadOnly
+      ? 'Puedes consultar precios, presentaciones y escanear códigos. Solo propietario o administrador puede editar.'
+      : pathname.startsWith('/catalogo/categorias')
+        ? 'Al eliminar una categoría tus productos no se borran: solo quedan sin categoría asignada.'
+        : 'Usa F2 para buscar al instante o escanea un código de barras con tu lector USB desde la lista de Productos.'
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">

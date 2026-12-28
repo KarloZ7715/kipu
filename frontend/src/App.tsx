@@ -7,6 +7,7 @@ import { FiscalProfilePage } from '@/pages/business/fiscal-profile-page'
 import { UsersPage } from '@/pages/business/users-page'
 import { CategoriesPage } from '@/pages/catalog/categories-page'
 import { ImportCatalogPage } from '@/pages/catalog/import-catalog-page'
+import { ProductKardexPage } from '@/pages/catalog/product-kardex-page'
 import { ProductsPage } from '@/pages/catalog/products-page'
 import { HomePage } from '@/pages/home'
 import { LoginPage } from '@/pages/login'
@@ -75,6 +76,10 @@ export default function App() {
                 element={<Navigate to="/catalogo/productos" replace />}
               />
               <Route path="catalogo/productos" element={<ProductsPage />} />
+              <Route
+                path="catalogo/productos/:productId/kardex"
+                element={<ProductKardexPage />}
+              />
               <Route path="catalogo/importar" element={<ImportCatalogPage />} />
               <Route path="catalogo/categorias" element={<CategoriesPage />} />
               <Route
