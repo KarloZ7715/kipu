@@ -131,4 +131,99 @@ func TestSimultaneousRegisterOperations(t *testing.T) {
 			t.Fatalf("opening error = %v, want ErrRegisterInactive", err)
 		}
 	})
+
+	t.Run("two withdrawals", func(t *testing.T) {
+		register, err := cash.OpenSession(ctx, pool, newRegister(t, "CAJA-6"), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repeated := uuid.New()
+		withdraw := func(ctx context.Context, db database.Beginner, id uuid.UUID) error {
+			_, err := cash.Withdraw(ctx, db, *register.SessionID, cash.Withdrawal{ID: id, AmountCents: 1, Reason: "Bank"})
+			return err
+		}
+		err = simultaneously(ctx, t, pool,
+			func(tx pgx.Tx) error {
+				if err := withdraw(ctx, tx, repeated); err != nil {
+					return err
+				}
+				// A different one does not wait for the first to commit.
+				ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				return withdraw(ctx, pool, uuid.New())
+			},
+			func() error { return withdraw(ctx, pool, repeated) })
+		if !errors.Is(err, cash.ErrDuplicateMovement) {
+			t.Fatalf("repeated withdrawal error = %v, want ErrDuplicateMovement", err)
+		}
+	})
+
+	t.Run("withdrawal during a closing", func(t *testing.T) {
+		register, err := cash.OpenSession(ctx, pool, newRegister(t, "CAJA-4"), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := *register.SessionID
+		err = simultaneously(ctx, t, pool,
+			func(tx pgx.Tx) error {
+				return database.WithTenant(ctx, tx, tenantID, func(tx pgx.Tx) error {
+					if _, err := store.New(tx).LockCashSession(ctx, store.LockCashSessionParams{TenantID: tenantID, ID: session}); err != nil {
+						return err
+					}
+					_, err := tx.Exec(ctx, `UPDATE cash_register_sessions SET expected_cash_cents = 0, counted_cash_cents = 0,
+						discrepancy_cents = 0, closed_by = opened_by, closed_at = now() WHERE tenant_id = $1 AND id = $2`, tenantID, session)
+					return err
+				})
+			},
+			func() error {
+				_, err := cash.Withdraw(ctx, pool, session, cash.Withdrawal{ID: uuid.New(), AmountCents: 1, Reason: "Late"})
+				return err
+			})
+		if !errors.Is(err, cash.ErrSessionClosed) {
+			t.Fatalf("withdrawal error = %v, want ErrSessionClosed", err)
+		}
+	})
+
+	t.Run("supervisor demoted while a withdrawal waits", func(t *testing.T) {
+		const pin = "482159"
+		register, err := cash.OpenSession(ctx, pool, newRegister(t, "CAJA-5"), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := *register.SessionID
+		if err := database.WithTenant(ctx, pool, tenantID, func(tx pgx.Tx) error {
+			return auth.AssignPIN(ctx, tx, tenantID, userID, auth.RoleOwner, pin)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		asCashier := auth.WithPrincipal(ctx, auth.Principal{TenantID: tenantID, UserID: userID, Role: auth.RoleCashier})
+		in := cash.Withdrawal{ID: uuid.New(), AmountCents: 1, Reason: "Bank", Approval: &cash.SupervisorPIN{UserID: userID, PIN: pin}}
+
+		// The PIN is accepted, and the withdrawal then waits for the session.
+		err = simultaneously(ctx, t, pool,
+			func(tx pgx.Tx) error {
+				return database.WithTenant(ctx, tx, tenantID, func(tx pgx.Tx) error {
+					_, err := store.New(tx).LockCashSession(ctx, store.LockCashSessionParams{TenantID: tenantID, ID: session})
+					return err
+				})
+			},
+			func() error {
+				done := make(chan error, 1)
+				go func() {
+					_, err := cash.Withdraw(asCashier, pool, session, in)
+					done <- err
+				}()
+				time.Sleep(200 * time.Millisecond)
+				if err := database.WithTenant(ctx, pool, tenantID, func(tx pgx.Tx) error {
+					_, err := tx.Exec(ctx, "UPDATE users SET role = 'warehouse' WHERE tenant_id = $1 AND id = $2", tenantID, userID)
+					return err
+				}); err != nil {
+					return err
+				}
+				return <-done
+			})
+		if !errors.Is(err, auth.ErrInvalidPIN) {
+			t.Fatalf("withdrawal error = %v, want ErrInvalidPIN", err)
+		}
+	})
 }

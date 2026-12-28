@@ -51,11 +51,23 @@ SELECT * FROM cash_register_sessions
 WHERE tenant_id = $1 AND id = $2
 FOR UPDATE;
 
+-- LockCashSessionForMovement makes a closing wait for the movement, but not
+-- other movements and sales of the session.
+-- name: LockCashSessionForMovement :one
+SELECT * FROM cash_register_sessions
+WHERE tenant_id = $1 AND id = $2
+FOR SHARE;
+
 -- Cash movements --------------------------------------------------------------
 
+-- name: CashMovementExists :one
+SELECT EXISTS (SELECT 1 FROM cash_movements WHERE tenant_id = $1 AND id = $2);
+
+-- CreateCashMovement takes the ID from the client, so a repeated request fails
+-- instead of moving the cash twice.
 -- name: CreateCashMovement :one
 INSERT INTO cash_movements (
-    tenant_id, session_id, movement_type, amount_cents, reason, created_by, authorized_by
+    tenant_id, id, session_id, movement_type, amount_cents, reason, created_by, authorized_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;

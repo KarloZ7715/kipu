@@ -1,4 +1,4 @@
-// Package cash manages cash registers and opens their sessions.
+// Package cash manages cash registers, their sessions, and withdrawals.
 package cash
 
 import (
@@ -29,6 +29,8 @@ const (
 	pgUniqueViolation      = "23505"
 	constraintRegisterCode = "cash_registers_code_key"
 	constraintOneOpen      = "cash_register_sessions_one_open_key"
+	constraintMovementPK   = "cash_movements_pkey"
+	constraintMovementID   = "cash_movements_tenant_id_id_key"
 	firstRegisterCode      = "CAJA-1"
 	firstRegisterName      = "Caja 1"
 )
@@ -75,13 +77,18 @@ func (in *RegisterInput) normalize() error {
 		return &ValidationError{Field: "code", Message: "must have 1 to 10 letters, digits, or hyphens"}
 	}
 	in.Name = strings.TrimSpace(in.Name)
+	return checkText("name", in.Name, maxNameLength)
+}
+
+// checkText checks a trimmed text of field.
+func checkText(field, text string, maxLength int) error {
 	switch {
-	case in.Name == "":
-		return &ValidationError{Field: "name", Message: "must not be blank"}
-	case utf8.RuneCountInString(in.Name) > maxNameLength:
-		return &ValidationError{Field: "name", Message: fmt.Sprintf("must have at most %d characters", maxNameLength)}
-	case !utf8.ValidString(in.Name) || strings.ContainsFunc(in.Name, unicode.IsControl):
-		return &ValidationError{Field: "name", Message: "must not contain control characters"}
+	case text == "":
+		return &ValidationError{Field: field, Message: "must not be blank"}
+	case utf8.RuneCountInString(text) > maxLength:
+		return &ValidationError{Field: field, Message: fmt.Sprintf("must have at most %d characters", maxLength)}
+	case !utf8.ValidString(text) || strings.ContainsFunc(text, unicode.IsControl):
+		return &ValidationError{Field: field, Message: "must not contain control characters"}
 	}
 	return nil
 }
@@ -262,6 +269,8 @@ func mapWriteError(op string, err error) error {
 			return ErrDuplicateCode
 		case constraintOneOpen:
 			return ErrSessionOpen
+		case constraintMovementPK, constraintMovementID:
+			return ErrDuplicateMovement
 		}
 	}
 	return fmt.Errorf("cash: %s: %w", op, err)

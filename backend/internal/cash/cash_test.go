@@ -50,3 +50,40 @@ func TestOpenSessionRejectsBeforeTouchingTheDatabase(t *testing.T) {
 		}
 	}
 }
+
+func TestWithdrawRejectsBeforeCheckingThePIN(t *testing.T) {
+	// A nil database proves that these checks run before any query.
+	valid := Withdrawal{ID: uuid.New(), AmountCents: 1, Reason: "Bank", Approval: &SupervisorPIN{UserID: uuid.New(), PIN: "482159"}}
+	if _, err := Withdraw(t.Context(), nil, uuid.New(), valid); !errors.Is(err, ErrNoPrincipal) {
+		t.Errorf("error = %v, want ErrNoPrincipal", err)
+	}
+
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{TenantID: uuid.New(), UserID: uuid.New(), Role: auth.RoleCashier})
+	unapproved := valid
+	unapproved.Approval = nil
+	if _, err := Withdraw(ctx, nil, uuid.New(), unapproved); !errors.Is(err, ErrApprovalRequired) {
+		t.Errorf("error = %v, want ErrApprovalRequired", err)
+	}
+
+	for name, tt := range map[string]struct {
+		change func(*Withdrawal)
+		field  string
+	}{
+		"nil ID":          {func(w *Withdrawal) { w.ID = uuid.Nil }, "id"},
+		"zero amount":     {func(w *Withdrawal) { w.AmountCents = 0 }, "amount_cents"},
+		"negative amount": {func(w *Withdrawal) { w.AmountCents = -1 }, "amount_cents"},
+		"huge amount":     {func(w *Withdrawal) { w.AmountCents = MaxWithdrawalCents + 1 }, "amount_cents"},
+		"blank reason":    {func(w *Withdrawal) { w.Reason = " " }, "reason"},
+		"long reason":     {func(w *Withdrawal) { w.Reason = strings.Repeat("ñ", maxReasonLength+1) }, "reason"},
+		"NUL in reason":   {func(w *Withdrawal) { w.Reason = "a\x00b" }, "reason"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := valid
+			tt.change(&in)
+			var ve *ValidationError
+			if _, err := Withdraw(ctx, nil, uuid.New(), in); !errors.As(err, &ve) || ve.Field != tt.field {
+				t.Fatalf("error = %v, want one at %s", err, tt.field)
+			}
+		})
+	}
+}
