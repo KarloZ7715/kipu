@@ -2,6 +2,8 @@ package config
 
 import (
 	"errors"
+	"net/netip"
+	"reflect"
 	"testing"
 )
 
@@ -34,6 +36,30 @@ func TestLoad(t *testing.T) {
 			env:     map[string]string{"DATABASE_URL": dbURL, "COOKIE_SECURE": "maybe"},
 			wantErr: ErrInvalidCookieSecure,
 		},
+		{
+			name: "reads TRUSTED_PROXY_CIDRS as CIDRs and single addresses",
+			env:  map[string]string{"DATABASE_URL": dbURL, "TRUSTED_PROXY_CIDRS": " 172.16.0.0/12, 127.0.0.1 ,::1,"},
+			want: Config{HTTPAddr: ":8080", DatabaseURL: dbURL, CookieSecure: true, TrustedProxies: []netip.Prefix{
+				netip.MustParsePrefix("172.16.0.0/12"),
+				netip.MustParsePrefix("127.0.0.1/32"),
+				netip.MustParsePrefix("::1/128"),
+			}},
+		},
+		{
+			name:    "fails when TRUSTED_PROXY_CIDRS has an invalid entry",
+			env:     map[string]string{"DATABASE_URL": dbURL, "TRUSTED_PROXY_CIDRS": "127.0.0.1,caddy"},
+			wantErr: ErrInvalidTrustedProxies,
+		},
+		{
+			name:    "fails when TRUSTED_PROXY_CIDRS has an IPv4-mapped address",
+			env:     map[string]string{"DATABASE_URL": dbURL, "TRUSTED_PROXY_CIDRS": "::ffff:127.0.0.1"},
+			wantErr: ErrInvalidTrustedProxies,
+		},
+		{
+			name:    "fails when TRUSTED_PROXY_CIDRS has an IPv4-mapped CIDR",
+			env:     map[string]string{"DATABASE_URL": dbURL, "TRUSTED_PROXY_CIDRS": "::ffff:127.0.0.0/104"},
+			wantErr: ErrInvalidTrustedProxies,
+		},
 	}
 
 	for _, tt := range tests {
@@ -45,7 +71,7 @@ func TestLoad(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Load() error = %v, want %v", err, tt.wantErr)
 			}
-			if got != tt.want {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("Load() = %+v, want %+v", got, tt.want)
 			}
 		})

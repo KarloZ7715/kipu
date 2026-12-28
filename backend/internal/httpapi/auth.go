@@ -3,7 +3,10 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/danielgtaylor/huma/v2"
@@ -134,7 +137,13 @@ func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func
 	}
 }
 
-func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager) {
+// retryLater adds a Retry-After header of at least one second to err.
+func retryLater(err huma.StatusError, wait time.Duration) error {
+	seconds := max(1, int(math.Ceil(wait.Seconds())))
+	return huma.ErrorWithHeaders(err, http.Header{"Retry-After": {strconv.Itoa(seconds)}})
+}
+
+func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager, gate *auth.PasswordGate, limiter *loginLimiter) {
 	huma.Register(api, huma.Operation{
 		OperationID: "login",
 		Method:      http.MethodPost,
@@ -142,18 +151,31 @@ func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		Summary:     "Log in with email and password",
 		Description: "Authenticates a user, establishes an HTTP-only session cookie, and returns the active principal.",
 		Tags:        []string{"Auth"},
+		Errors: []int{
+			http.StatusUnauthorized, http.StatusForbidden,
+			http.StatusTooManyRequests, http.StatusServiceUnavailable,
+		},
 	}, func(ctx context.Context, input *LoginInput) (*PrincipalOutput, error) {
-		principal, err := auth.Login(ctx, db, input.Body.Email, input.Body.Password)
-		if err != nil {
-			switch {
-			case errors.Is(err, auth.ErrInvalidCredentials):
-				return nil, huma.Error401Unauthorized("Invalid email or password.")
-			case errors.Is(err, auth.ErrTenantSuspended):
-				return nil, huma.Error403Forbidden("This account is suspended.")
-			default:
-				return nil, huma.Error500InternalServerError("Authentication failed.")
-			}
+		done, wait := limiter.admit(clientIPFromContext(ctx), input.Body.Email)
+		if done == nil {
+			return nil, retryLater(huma.Error429TooManyRequests("Too many login attempts. Try again later."), wait)
 		}
+		result := loginAborted
+		defer func() { done(result) }()
+
+		principal, err := auth.Login(ctx, db, gate, input.Body.Email, input.Body.Password)
+		switch {
+		case errors.Is(err, auth.ErrInvalidCredentials):
+			result = loginRejected
+			return nil, huma.Error401Unauthorized("Invalid email or password.")
+		case errors.Is(err, auth.ErrTenantSuspended):
+			return nil, huma.Error403Forbidden("This account is suspended.")
+		case errors.Is(err, auth.ErrLoginBusy):
+			return nil, retryLater(huma.Error503ServiceUnavailable("Too many logins in progress. Try again."), time.Second)
+		case err != nil:
+			return nil, huma.Error500InternalServerError("Authentication failed.")
+		}
+		result = loginAccepted
 
 		if err := auth.PutSession(ctx, sessions, principal); err != nil {
 			return nil, huma.Error500InternalServerError("Could not create session.")
