@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -626,13 +627,13 @@ func TestListProductMovementsJoinsAndTenantIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListProductMovements: %v", err)
 		}
-		if len(rows) != 3 {
-			t.Fatalf("got %d rows, want 3", len(rows))
+		// Newest by seq first; the last two are from seedSale and seedStock.
+		types := make([]string, len(rows))
+		for i, row := range rows {
+			types[i] = row.MovementType
 		}
-		// Newest by seq first: adjustment_out, purchase_in, then seeded initial_stock.
-		if rows[0].MovementType != "adjustment_out" || rows[1].MovementType != "purchase_in" || rows[2].MovementType != "initial_stock" {
-			t.Fatalf("order = [%s, %s, %s], want [adjustment_out, purchase_in, initial_stock]",
-				rows[0].MovementType, rows[1].MovementType, rows[2].MovementType)
+		if want := []string{"adjustment_out", "purchase_in", "sale_out", "initial_stock"}; !slices.Equal(types, want) {
+			t.Fatalf("movements = %v, want %v", types, want)
 		}
 		if rows[1].PurchaseInvoiceNumber == nil || *rows[1].PurchaseInvoiceNumber != invNum {
 			t.Fatalf("purchase invoice = %v, want %q", rows[1].PurchaseInvoiceNumber, invNum)

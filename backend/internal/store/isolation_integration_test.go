@@ -247,9 +247,8 @@ var tenantTables = []tenantTable{
 		name:     "sales",
 		countAll: "SELECT count(*) FROM sales",
 		countOf:  "SELECT count(*) FROM sales WHERE tenant_id = $1",
-		// kipu_app can only update the fiscal columns of a sale, and cannot
-		// delete it, so moveAll is rejected by the missing privilege.
-		updateOf: "UPDATE sales SET fiscal_status = 'pending' WHERE tenant_id = $1",
+		// Sales are immutable, like inventory_movements.
+		updateOf: "",
 		deleteOf: "",
 		moveAll:  "UPDATE sales SET tenant_id = $1",
 		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
@@ -282,6 +281,56 @@ var tenantTables = []tenantTable{
 		moveAll:  "UPDATE sale_payments SET tenant_id = $1",
 		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
 			_, err := q.CreateSalePayment(ctx, paymentParams(victim, victim.saleID, "cash", 1))
+			return err
+		},
+	},
+	{
+		name:     "sale_item_taxes",
+		countAll: "SELECT count(*) FROM sale_item_taxes",
+		countOf:  "SELECT count(*) FROM sale_item_taxes WHERE tenant_id = $1",
+		// Taxes are immutable, like inventory_movements.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE sale_item_taxes SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateSaleItemTax(ctx, bagTax(1, 7_000).params(victim, victim.saleItemID))
+			return err
+		},
+	},
+	{
+		name:     "sale_item_allocations",
+		countAll: "SELECT count(*) FROM sale_item_allocations",
+		countOf:  "SELECT count(*) FROM sale_item_allocations WHERE tenant_id = $1",
+		// Allocations are immutable, like inventory_movements.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE sale_item_allocations SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateSaleItemAllocation(ctx, allocationParams(victim))
+			return err
+		},
+	},
+	{
+		name:     "sale_counters",
+		countAll: "SELECT count(*) FROM sale_counters",
+		countOf:  "SELECT count(*) FROM sale_counters WHERE tenant_id = $1",
+		updateOf: "UPDATE sale_counters SET last_number = 999 WHERE tenant_id = $1",
+		deleteOf: "", // kipu_app cannot delete counters.
+		moveAll:  "UPDATE sale_counters SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.NextSaleNumber(ctx, victim.tenantID)
+			return err
+		},
+	},
+	{
+		name:     "customers",
+		countAll: "SELECT count(*) FROM customers",
+		countOf:  "SELECT count(*) FROM customers WHERE tenant_id = $1",
+		updateOf: "UPDATE customers SET name = 'Hijacked' WHERE tenant_id = $1",
+		deleteOf: "", // kipu_app suppresses customers instead of deleting them.
+		moveAll:  "UPDATE customers SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateCustomer(ctx, customerParams(victim, "1098765432"))
 			return err
 		},
 	},
@@ -329,8 +378,14 @@ var tenantTables = []tenantTable{
 func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, victim seededUser) {
 	t.Helper()
 
-	victim = seedCash(ctx, t, tx, seedSale(ctx, t, tx, seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "victim-"+uuid.NewString()+"@example.com"))))))
-	attacker = seedCash(ctx, t, tx, seedSale(ctx, t, tx, seedPurchase(ctx, t, tx, seedStock(ctx, t, tx, seedCatalog(ctx, t, tx, seedUser(ctx, t, tx, "attacker-"+uuid.NewString()+"@example.com"))))))
+	seed := func(prefix string) seededUser {
+		owner := seedStock(ctx, t, tx, seedInventoryOwner(ctx, t, tx, prefix))
+		// A sale needs an open cash session.
+		owner = seedCash(ctx, t, tx, seedPurchase(ctx, t, tx, owner))
+		return seedCustomer(ctx, t, tx, seedSale(ctx, t, tx, owner))
+	}
+	victim = seed("victim")
+	attacker = seed("attacker")
 	return attacker, victim
 }
 
@@ -344,19 +399,33 @@ func countRows(ctx context.Context, t *testing.T, tx pgx.Tx, sql string, args ..
 	return n
 }
 
+// countSeededRows counts owner's rows in the current tenant, and fails when
+// there are none, because then the matrix would prove nothing. Some tables have
+// more than one: a sale adds its own kardex movement to the one of seedStock.
+func countSeededRows(ctx context.Context, t *testing.T, tx pgx.Tx, tt tenantTable, owner seededUser) int {
+	t.Helper()
+
+	n := countRows(ctx, t, tx, tt.countOf, owner.tenantID)
+	if n == 0 {
+		t.Fatalf("%s: seedTwoTenants left no rows", tt.name)
+	}
+	return n
+}
+
 func TestTenantCannotReadAnotherTenantsRows(t *testing.T) {
 	pool := appPool(t)
 
 	for _, tt := range tenantTables {
 		t.Run(tt.name, func(t *testing.T) {
 			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				_, victim := seedTwoTenants(ctx, t, tx)
+				attacker, victim := seedTwoTenants(ctx, t, tx)
 
 				if got := countRows(ctx, t, tx, tt.countOf, victim.tenantID); got != 0 {
 					t.Errorf("victim rows visible = %d, want 0", got)
 				}
-				if got := countRows(ctx, t, tx, tt.countAll); got != 1 {
-					t.Errorf("rows visible without a tenant filter = %d, want only the attacker's 1", got)
+				own := countSeededRows(ctx, t, tx, tt, attacker)
+				if got := countRows(ctx, t, tx, tt.countAll); got != own {
+					t.Errorf("rows visible without a tenant filter = %d, want only the attacker's %d", got, own)
 				}
 			})
 		})
@@ -369,7 +438,10 @@ func TestTenantCannotUpdateOrDeleteAnotherTenantsRows(t *testing.T) {
 	for _, tt := range tenantTables {
 		t.Run(tt.name, func(t *testing.T) {
 			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				_, victim := seedTwoTenants(ctx, t, tx)
+				attacker, victim := seedTwoTenants(ctx, t, tx)
+				setTenant(ctx, t, tx, victim.tenantID)
+				before := countSeededRows(ctx, t, tx, tt, victim)
+				setTenant(ctx, t, tx, attacker.tenantID)
 
 				for _, sql := range []string{tt.updateOf, tt.deleteOf} {
 					if sql == "" {
@@ -385,8 +457,8 @@ func TestTenantCannotUpdateOrDeleteAnotherTenantsRows(t *testing.T) {
 				}
 
 				setTenant(ctx, t, tx, victim.tenantID)
-				if got := countRows(ctx, t, tx, tt.countOf, victim.tenantID); got != 1 {
-					t.Errorf("victim rows after the attack = %d, want 1", got)
+				if got := countRows(ctx, t, tx, tt.countOf, victim.tenantID); got != before {
+					t.Errorf("victim rows after the attack = %d, want %d", got, before)
 				}
 			})
 		})

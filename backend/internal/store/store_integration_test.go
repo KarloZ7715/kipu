@@ -86,8 +86,11 @@ type seededUser struct {
 	// supplierID and purchaseID are set after seedPurchase.
 	supplierID uuid.UUID
 	purchaseID uuid.UUID
-	// saleID is set after seedSale.
-	saleID uuid.UUID
+	// saleID and saleItemID are set after seedSale.
+	saleID     uuid.UUID
+	saleItemID uuid.UUID
+	// customerID is set after seedCustomer.
+	customerID uuid.UUID
 	// registerID and sessionID are set after seedCash.
 	registerID uuid.UUID
 	sessionID  uuid.UUID
@@ -138,6 +141,23 @@ func seedUser(ctx context.Context, t *testing.T, tx pgx.Tx, email string) seeded
 		userID:          user.ID,
 		locationID:      location.ID,
 		fiscalProfileID: profile.ID,
+	}
+}
+
+// requireConstraint checks that err is a check violation of constraint.
+func requireConstraint(t *testing.T, err error, constraint string) {
+	t.Helper()
+
+	requirePgErrorOn(t, err, pgCheckViolation, constraint)
+}
+
+func requirePgErrorOn(t *testing.T, err error, code, constraint string) {
+	t.Helper()
+
+	requirePgError(t, err, code)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr); pgErr.ConstraintName != constraint {
+		t.Fatalf("violated constraint = %q (%v), want %q", pgErr.ConstraintName, err, constraint)
 	}
 }
 

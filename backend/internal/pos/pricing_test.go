@@ -350,6 +350,45 @@ func TestValidatePayments(t *testing.T) {
 			},
 		},
 		{
+			name:       "store credit pays the exact total without rounding",
+			totalCents: 1_003_000,
+			payments:   []PaymentInput{{Method: PaymentStoreCredit, AmountCents: 1_003_000}},
+			wantSummary: PaymentSummary{
+				TotalPaidCents:   1_003_000,
+				NonCashPaidCents: 1_003_000,
+			},
+		},
+		{
+			name:       "on account pays the exact total without rounding",
+			totalCents: 1_003_000,
+			payments:   []PaymentInput{{Method: PaymentOnAccount, AmountCents: 1_003_000}},
+			wantSummary: PaymentSummary{
+				TotalPaidCents:   1_003_000,
+				NonCashPaidCents: 1_003_000,
+			},
+		},
+		{
+			name:       "store credit and on account leave only the cash part to round",
+			totalCents: 1_003_000,
+			payments: []PaymentInput{
+				{Method: PaymentStoreCredit, AmountCents: 300_000},
+				{Method: PaymentOnAccount, AmountCents: 200_000},
+				{Method: PaymentCash, AmountCents: 505_000}, // $5,030 -> $5,050
+			},
+			wantSummary: PaymentSummary{
+				TotalPaidCents:    1_005_000,
+				CashPaidCents:     505_000,
+				NonCashPaidCents:  500_000,
+				CashRoundingCents: 2_000,
+			},
+		},
+		{
+			name:       "on account rounded like cash fails",
+			totalCents: 1_003_000,
+			payments:   []PaymentInput{{Method: PaymentOnAccount, AmountCents: 1_005_000}},
+			wantErr:    ErrPaymentMismatch,
+		},
+		{
 			name:       "zero total with no payments is valid",
 			totalCents: 0,
 			payments:   nil,

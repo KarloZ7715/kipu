@@ -7,28 +7,36 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createSale = `-- name: CreateSale :one
-
 INSERT INTO sales (
-    tenant_id, client_sale_id, location_id, fiscal_profile_id,
+    tenant_id, id, client_sale_id, request_hash, sale_number,
+    location_id, register_id, session_id, fiscal_profile_id, customer_id,
     buyer_id_type, buyer_id_number, buyer_name, buyer_email,
-    subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by
+    subtotal_cents, tax_total_cents, total_cents, discount_cents, cash_rounding_cents,
+    occurred_at, created_by, authorized_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 ON CONFLICT ON CONSTRAINT sales_client_sale_id_key DO NOTHING
-RETURNING tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, fiscal_status, cude, qr_url, created_by, created_at, updated_at, fiscal_profile_id
+RETURNING tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, customer_id, discount_cents, occurred_at, authorized_by
 `
 
 type CreateSaleParams struct {
 	TenantID          uuid.UUID
+	ID                uuid.UUID
 	ClientSaleID      uuid.UUID
+	RequestHash       []byte
+	SaleNumber        int64
 	LocationID        uuid.UUID
+	RegisterID        uuid.UUID
+	SessionID         uuid.UUID
 	FiscalProfileID   uuid.UUID
+	CustomerID        *uuid.UUID
 	BuyerIDType       *string
 	BuyerIDNumber     *string
 	BuyerName         *string
@@ -36,22 +44,28 @@ type CreateSaleParams struct {
 	SubtotalCents     int64
 	TaxTotalCents     int64
 	TotalCents        int64
+	DiscountCents     int64
 	CashRoundingCents int64
+	OccurredAt        time.Time
 	CreatedBy         uuid.UUID
+	AuthorizedBy      *uuid.UUID
 }
 
-// All sales queries must run inside WithTenant. Sales, items, and payments are
-// historical: kipu_app can only update the fiscal columns of sales.
-// CreateSale returns no row when client_sale_id was already used in the
-// tenant; load the existing sale with GetSaleByClientSaleID. A concurrent
-// insert of the same client_sale_id waits here until the first one commits or
-// rolls back, so call it before changing stock.
+// CreateSale returns no row when client_sale_id was already used in the tenant.
+// Then roll back, load the sale with GetSaleByClientSaleID, and compare
+// request_hash.
 func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, error) {
 	row := q.db.QueryRow(ctx, createSale,
 		arg.TenantID,
+		arg.ID,
 		arg.ClientSaleID,
+		arg.RequestHash,
+		arg.SaleNumber,
 		arg.LocationID,
+		arg.RegisterID,
+		arg.SessionID,
 		arg.FiscalProfileID,
+		arg.CustomerID,
 		arg.BuyerIDType,
 		arg.BuyerIDNumber,
 		arg.BuyerName,
@@ -59,8 +73,11 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		arg.SubtotalCents,
 		arg.TaxTotalCents,
 		arg.TotalCents,
+		arg.DiscountCents,
 		arg.CashRoundingCents,
+		arg.OccurredAt,
 		arg.CreatedBy,
+		arg.AuthorizedBy,
 	)
 	var i Sale
 	err := row.Scan(
@@ -76,13 +93,17 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		&i.TaxTotalCents,
 		&i.TotalCents,
 		&i.CashRoundingCents,
-		&i.FiscalStatus,
-		&i.Cude,
-		&i.QrUrl,
 		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+		&i.ReceivedAt,
 		&i.FiscalProfileID,
+		&i.RequestHash,
+		&i.RegisterID,
+		&i.SessionID,
+		&i.SaleNumber,
+		&i.CustomerID,
+		&i.DiscountCents,
+		&i.OccurredAt,
+		&i.AuthorizedBy,
 	)
 	return i, err
 }
@@ -90,32 +111,34 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 const createSaleItem = `-- name: CreateSaleItem :one
 INSERT INTO sale_items (
     tenant_id, sale_id, line_number, product_id, presentation_id,
-    product_name, presentation_name, conversion_factor, quantity,
-    unit_price_cents, price_includes_tax, unit_cost,
-    tax_type, tax_rate, tax_base_cents, tax_amount_cents, line_total_cents
+    product_name, presentation_name, conversion_factor, quantity, base_quantity,
+    list_price_cents, price_includes_tax, discount_cents, sale_discount_cents,
+    tax_type, tax_base_cents, tax_amount_cents, line_total_cents, cogs_cents
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-RETURNING tenant_id, id, sale_id, line_number, product_id, presentation_id, product_name, presentation_name, conversion_factor, quantity, unit_price_cents, price_includes_tax, unit_cost, tax_type, tax_rate, tax_base_cents, tax_amount_cents, line_total_cents, created_at
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+RETURNING tenant_id, id, sale_id, line_number, product_id, presentation_id, product_name, presentation_name, conversion_factor, quantity, list_price_cents, price_includes_tax, tax_type, tax_base_cents, tax_amount_cents, line_total_cents, created_at, base_quantity, discount_cents, sale_discount_cents, cogs_cents
 `
 
 type CreateSaleItemParams struct {
-	TenantID         uuid.UUID
-	SaleID           uuid.UUID
-	LineNumber       int32
-	ProductID        uuid.UUID
-	PresentationID   uuid.UUID
-	ProductName      string
-	PresentationName string
-	ConversionFactor pgtype.Numeric
-	Quantity         pgtype.Numeric
-	UnitPriceCents   int64
-	PriceIncludesTax bool
-	UnitCost         pgtype.Numeric
-	TaxType          string
-	TaxRate          pgtype.Numeric
-	TaxBaseCents     int64
-	TaxAmountCents   int64
-	LineTotalCents   int64
+	TenantID          uuid.UUID
+	SaleID            uuid.UUID
+	LineNumber        int32
+	ProductID         uuid.UUID
+	PresentationID    uuid.UUID
+	ProductName       string
+	PresentationName  string
+	ConversionFactor  pgtype.Numeric
+	Quantity          pgtype.Numeric
+	BaseQuantity      pgtype.Numeric
+	ListPriceCents    int64
+	PriceIncludesTax  bool
+	DiscountCents     int64
+	SaleDiscountCents int64
+	TaxType           string
+	TaxBaseCents      int64
+	TaxAmountCents    int64
+	LineTotalCents    int64
+	CogsCents         int64
 }
 
 func (q *Queries) CreateSaleItem(ctx context.Context, arg CreateSaleItemParams) (SaleItem, error) {
@@ -129,14 +152,16 @@ func (q *Queries) CreateSaleItem(ctx context.Context, arg CreateSaleItemParams) 
 		arg.PresentationName,
 		arg.ConversionFactor,
 		arg.Quantity,
-		arg.UnitPriceCents,
+		arg.BaseQuantity,
+		arg.ListPriceCents,
 		arg.PriceIncludesTax,
-		arg.UnitCost,
+		arg.DiscountCents,
+		arg.SaleDiscountCents,
 		arg.TaxType,
-		arg.TaxRate,
 		arg.TaxBaseCents,
 		arg.TaxAmountCents,
 		arg.LineTotalCents,
+		arg.CogsCents,
 	)
 	var i SaleItem
 	err := row.Scan(
@@ -150,23 +175,111 @@ func (q *Queries) CreateSaleItem(ctx context.Context, arg CreateSaleItemParams) 
 		&i.PresentationName,
 		&i.ConversionFactor,
 		&i.Quantity,
-		&i.UnitPriceCents,
+		&i.ListPriceCents,
 		&i.PriceIncludesTax,
-		&i.UnitCost,
 		&i.TaxType,
-		&i.TaxRate,
 		&i.TaxBaseCents,
 		&i.TaxAmountCents,
 		&i.LineTotalCents,
 		&i.CreatedAt,
+		&i.BaseQuantity,
+		&i.DiscountCents,
+		&i.SaleDiscountCents,
+		&i.CogsCents,
+	)
+	return i, err
+}
+
+const createSaleItemAllocation = `-- name: CreateSaleItemAllocation :one
+INSERT INTO sale_item_allocations (
+    tenant_id, sale_item_id, product_id, batch_id, movement_id, base_quantity, cogs_cents
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING tenant_id, id, sale_item_id, product_id, batch_id, movement_id, base_quantity, cogs_cents
+`
+
+type CreateSaleItemAllocationParams struct {
+	TenantID     uuid.UUID
+	SaleItemID   uuid.UUID
+	ProductID    uuid.UUID
+	BatchID      *uuid.UUID
+	MovementID   uuid.UUID
+	BaseQuantity pgtype.Numeric
+	CogsCents    int64
+}
+
+func (q *Queries) CreateSaleItemAllocation(ctx context.Context, arg CreateSaleItemAllocationParams) (SaleItemAllocation, error) {
+	row := q.db.QueryRow(ctx, createSaleItemAllocation,
+		arg.TenantID,
+		arg.SaleItemID,
+		arg.ProductID,
+		arg.BatchID,
+		arg.MovementID,
+		arg.BaseQuantity,
+		arg.CogsCents,
+	)
+	var i SaleItemAllocation
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.SaleItemID,
+		&i.ProductID,
+		&i.BatchID,
+		&i.MovementID,
+		&i.BaseQuantity,
+		&i.CogsCents,
+	)
+	return i, err
+}
+
+const createSaleItemTax = `-- name: CreateSaleItemTax :one
+INSERT INTO sale_item_taxes (
+    tenant_id, sale_item_id, tax_code, base_cents, rate, fixed_amount_cents, amount_cents
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING tenant_id, id, sale_item_id, tax_code, base_cents, rate, fixed_amount_cents, amount_cents
+`
+
+type CreateSaleItemTaxParams struct {
+	TenantID         uuid.UUID
+	SaleItemID       uuid.UUID
+	TaxCode          string
+	BaseCents        *int64
+	Rate             pgtype.Numeric
+	FixedAmountCents *int64
+	AmountCents      int64
+}
+
+func (q *Queries) CreateSaleItemTax(ctx context.Context, arg CreateSaleItemTaxParams) (SaleItemTax, error) {
+	row := q.db.QueryRow(ctx, createSaleItemTax,
+		arg.TenantID,
+		arg.SaleItemID,
+		arg.TaxCode,
+		arg.BaseCents,
+		arg.Rate,
+		arg.FixedAmountCents,
+		arg.AmountCents,
+	)
+	var i SaleItemTax
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.SaleItemID,
+		&i.TaxCode,
+		&i.BaseCents,
+		&i.Rate,
+		&i.FixedAmountCents,
+		&i.AmountCents,
 	)
 	return i, err
 }
 
 const createSalePayment = `-- name: CreateSalePayment :one
-INSERT INTO sale_payments (tenant_id, sale_id, method, amount_cents, reference_code)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING tenant_id, id, sale_id, method, amount_cents, reference_code, created_at
+INSERT INTO sale_payments (
+    tenant_id, sale_id, method, amount_cents, tendered_cents, change_cents, reference_code
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING tenant_id, id, sale_id, method, amount_cents, reference_code, created_at, tendered_cents, change_cents
 `
 
 type CreateSalePaymentParams struct {
@@ -174,6 +287,8 @@ type CreateSalePaymentParams struct {
 	SaleID        uuid.UUID
 	Method        string
 	AmountCents   int64
+	TenderedCents *int64
+	ChangeCents   *int64
 	ReferenceCode *string
 }
 
@@ -183,6 +298,8 @@ func (q *Queries) CreateSalePayment(ctx context.Context, arg CreateSalePaymentPa
 		arg.SaleID,
 		arg.Method,
 		arg.AmountCents,
+		arg.TenderedCents,
+		arg.ChangeCents,
 		arg.ReferenceCode,
 	)
 	var i SalePayment
@@ -194,12 +311,14 @@ func (q *Queries) CreateSalePayment(ctx context.Context, arg CreateSalePaymentPa
 		&i.AmountCents,
 		&i.ReferenceCode,
 		&i.CreatedAt,
+		&i.TenderedCents,
+		&i.ChangeCents,
 	)
 	return i, err
 }
 
 const getSale = `-- name: GetSale :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, fiscal_status, cude, qr_url, created_by, created_at, updated_at, fiscal_profile_id FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, customer_id, discount_cents, occurred_at, authorized_by FROM sales
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -224,19 +343,23 @@ func (q *Queries) GetSale(ctx context.Context, arg GetSaleParams) (Sale, error) 
 		&i.TaxTotalCents,
 		&i.TotalCents,
 		&i.CashRoundingCents,
-		&i.FiscalStatus,
-		&i.Cude,
-		&i.QrUrl,
 		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+		&i.ReceivedAt,
 		&i.FiscalProfileID,
+		&i.RequestHash,
+		&i.RegisterID,
+		&i.SessionID,
+		&i.SaleNumber,
+		&i.CustomerID,
+		&i.DiscountCents,
+		&i.OccurredAt,
+		&i.AuthorizedBy,
 	)
 	return i, err
 }
 
 const getSaleByClientSaleID = `-- name: GetSaleByClientSaleID :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, fiscal_status, cude, qr_url, created_by, created_at, updated_at, fiscal_profile_id FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, customer_id, discount_cents, occurred_at, authorized_by FROM sales
 WHERE tenant_id = $1 AND client_sale_id = $2
 `
 
@@ -261,19 +384,107 @@ func (q *Queries) GetSaleByClientSaleID(ctx context.Context, arg GetSaleByClient
 		&i.TaxTotalCents,
 		&i.TotalCents,
 		&i.CashRoundingCents,
-		&i.FiscalStatus,
-		&i.Cude,
-		&i.QrUrl,
 		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+		&i.ReceivedAt,
 		&i.FiscalProfileID,
+		&i.RequestHash,
+		&i.RegisterID,
+		&i.SessionID,
+		&i.SaleNumber,
+		&i.CustomerID,
+		&i.DiscountCents,
+		&i.OccurredAt,
+		&i.AuthorizedBy,
 	)
 	return i, err
 }
 
+const listSaleItemAllocations = `-- name: ListSaleItemAllocations :many
+SELECT a.tenant_id, a.id, a.sale_item_id, a.product_id, a.batch_id, a.movement_id, a.base_quantity, a.cogs_cents
+FROM sale_item_allocations AS a
+JOIN sale_items AS i ON i.tenant_id = a.tenant_id AND i.id = a.sale_item_id
+WHERE a.tenant_id = $1 AND i.sale_id = $2
+ORDER BY i.line_number, a.batch_id NULLS FIRST
+`
+
+type ListSaleItemAllocationsParams struct {
+	TenantID uuid.UUID
+	SaleID   uuid.UUID
+}
+
+func (q *Queries) ListSaleItemAllocations(ctx context.Context, arg ListSaleItemAllocationsParams) ([]SaleItemAllocation, error) {
+	rows, err := q.db.Query(ctx, listSaleItemAllocations, arg.TenantID, arg.SaleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SaleItemAllocation{}
+	for rows.Next() {
+		var i SaleItemAllocation
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.SaleItemID,
+			&i.ProductID,
+			&i.BatchID,
+			&i.MovementID,
+			&i.BaseQuantity,
+			&i.CogsCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSaleItemTaxes = `-- name: ListSaleItemTaxes :many
+SELECT t.tenant_id, t.id, t.sale_item_id, t.tax_code, t.base_cents, t.rate, t.fixed_amount_cents, t.amount_cents
+FROM sale_item_taxes AS t
+JOIN sale_items AS i ON i.tenant_id = t.tenant_id AND i.id = t.sale_item_id
+WHERE t.tenant_id = $1 AND i.sale_id = $2
+ORDER BY i.line_number, t.tax_code
+`
+
+type ListSaleItemTaxesParams struct {
+	TenantID uuid.UUID
+	SaleID   uuid.UUID
+}
+
+func (q *Queries) ListSaleItemTaxes(ctx context.Context, arg ListSaleItemTaxesParams) ([]SaleItemTax, error) {
+	rows, err := q.db.Query(ctx, listSaleItemTaxes, arg.TenantID, arg.SaleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SaleItemTax{}
+	for rows.Next() {
+		var i SaleItemTax
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.SaleItemID,
+			&i.TaxCode,
+			&i.BaseCents,
+			&i.Rate,
+			&i.FixedAmountCents,
+			&i.AmountCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSaleItems = `-- name: ListSaleItems :many
-SELECT tenant_id, id, sale_id, line_number, product_id, presentation_id, product_name, presentation_name, conversion_factor, quantity, unit_price_cents, price_includes_tax, unit_cost, tax_type, tax_rate, tax_base_cents, tax_amount_cents, line_total_cents, created_at FROM sale_items
+SELECT tenant_id, id, sale_id, line_number, product_id, presentation_id, product_name, presentation_name, conversion_factor, quantity, list_price_cents, price_includes_tax, tax_type, tax_base_cents, tax_amount_cents, line_total_cents, created_at, base_quantity, discount_cents, sale_discount_cents, cogs_cents FROM sale_items
 WHERE tenant_id = $1 AND sale_id = $2
 ORDER BY line_number
 `
@@ -283,6 +494,7 @@ type ListSaleItemsParams struct {
 	SaleID   uuid.UUID
 }
 
+// ListSaleItems includes cogs_cents, which a cashier must never receive.
 func (q *Queries) ListSaleItems(ctx context.Context, arg ListSaleItemsParams) ([]SaleItem, error) {
 	rows, err := q.db.Query(ctx, listSaleItems, arg.TenantID, arg.SaleID)
 	if err != nil {
@@ -303,15 +515,17 @@ func (q *Queries) ListSaleItems(ctx context.Context, arg ListSaleItemsParams) ([
 			&i.PresentationName,
 			&i.ConversionFactor,
 			&i.Quantity,
-			&i.UnitPriceCents,
+			&i.ListPriceCents,
 			&i.PriceIncludesTax,
-			&i.UnitCost,
 			&i.TaxType,
-			&i.TaxRate,
 			&i.TaxBaseCents,
 			&i.TaxAmountCents,
 			&i.LineTotalCents,
 			&i.CreatedAt,
+			&i.BaseQuantity,
+			&i.DiscountCents,
+			&i.SaleDiscountCents,
+			&i.CogsCents,
 		); err != nil {
 			return nil, err
 		}
@@ -324,7 +538,7 @@ func (q *Queries) ListSaleItems(ctx context.Context, arg ListSaleItemsParams) ([
 }
 
 const listSalePayments = `-- name: ListSalePayments :many
-SELECT tenant_id, id, sale_id, method, amount_cents, reference_code, created_at FROM sale_payments
+SELECT tenant_id, id, sale_id, method, amount_cents, reference_code, created_at, tendered_cents, change_cents FROM sale_payments
 WHERE tenant_id = $1 AND sale_id = $2
 ORDER BY id
 `
@@ -351,6 +565,8 @@ func (q *Queries) ListSalePayments(ctx context.Context, arg ListSalePaymentsPara
 			&i.AmountCents,
 			&i.ReferenceCode,
 			&i.CreatedAt,
+			&i.TenderedCents,
+			&i.ChangeCents,
 		); err != nil {
 			return nil, err
 		}
@@ -360,4 +576,23 @@ func (q *Queries) ListSalePayments(ctx context.Context, arg ListSalePaymentsPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const nextSaleNumber = `-- name: NextSaleNumber :one
+
+INSERT INTO sale_counters (tenant_id, last_number)
+VALUES ($1, 1)
+ON CONFLICT (tenant_id) DO UPDATE SET last_number = sale_counters.last_number + 1
+RETURNING last_number
+`
+
+// All sales queries must run inside WithTenant. sales and its child tables are
+// append-only: never add UPDATE or DELETE queries for them.
+// NextSaleNumber takes the next number and locks the counter until the
+// transaction ends. Roll back if the sale is not created, or the number is lost.
+func (q *Queries) NextSaleNumber(ctx context.Context, tenantID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, nextSaleNumber, tenantID)
+	var last_number int64
+	err := row.Scan(&last_number)
+	return last_number, err
 }
