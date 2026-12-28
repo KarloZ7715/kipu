@@ -1,8 +1,10 @@
 package catalogimport
 
 import (
+	"bytes"
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,8 +26,18 @@ type plannedLot struct {
 	expiresOn time.Time
 }
 
+// compareLotKeys orders lots by product and code, the lock order of
+// inventory_batches.
+func compareLotKeys(a, b lotKey) int {
+	if c := bytes.Compare(a.productID[:], b.productID[:]); c != 0 {
+		return c
+	}
+	return strings.Compare(a.code, b.code)
+}
+
 // createLots creates the planned lots and puts each stock item in its own.
 func (p *importPlan) createLots(ctx context.Context, tx pgx.Tx) error {
+	slices.SortFunc(p.lots, func(a, b plannedLot) int { return compareLotKeys(a.lotKey, b.lotKey) })
 	batches := make([]inventory.NewBatch, len(p.lots))
 	for i, l := range p.lots {
 		batches[i] = inventory.NewBatch{ProductID: l.productID, LotCode: l.code, ExpiresOn: l.expiresOn}

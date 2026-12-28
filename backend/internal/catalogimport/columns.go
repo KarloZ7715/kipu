@@ -174,7 +174,7 @@ var Columns = []ColumnSpec{
 	{
 		Key:     ColRequiresLot,
 		Header:  "Exige lote",
-		Aliases: []string{"exige lote", "usa lote", "requiere lote", "lotes", "requires_lot"},
+		Aliases: []string{"exige lote", "usa lote", "requiere lote", "requires_lot"},
 		Width:   12,
 		Help:    "Opcional. Sí o No. Si se deja vacío, es Sí cuando hay lote o es medicamento.",
 		Options: []string{"Sí", "No"},

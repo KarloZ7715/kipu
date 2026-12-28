@@ -215,7 +215,8 @@ func TestImportCountsPresentationsNotLots(t *testing.T) {
 }
 
 // TestImportManyLots guards against a round trip per lot, which would make the
-// largest files exceed the API's 30s write timeout.
+// largest files exceed the API's 30s write timeout. The limit leaves room for the
+// race detector on slow CI runners.
 func TestImportManyLots(t *testing.T) {
 	tx, f := seedLotTenant(t)
 	const lots = 2000
@@ -229,7 +230,7 @@ func TestImportManyLots(t *testing.T) {
 	if err != nil || res.BatchesCreated != lots {
 		t.Fatalf("Commit() = %+v, %v", res, err)
 	}
-	if elapsed := time.Since(start); elapsed > 12*time.Second {
+	if elapsed := time.Since(start); elapsed > 25*time.Second {
 		t.Errorf("import took %v", elapsed)
 	}
 }

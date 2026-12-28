@@ -312,6 +312,11 @@ func (in cellInspector) inspect(key ColumnKey, colIdx, rowNum int, val string) r
 		if strings.TrimSpace(val) == "" {
 			return rawCell{ErrCode: "empty_formula_cell"}
 		}
+		// excelize reports this type only for t="str", a formula that returned
+		// text. A lot code keeps it as is: "00123" and "12E4" are not numbers.
+		if key == ColLotCode {
+			return rawCell{Value: val}
+		}
 		// Formula with cached numeric-looking result: check if date-formatted.
 		if style := in.dateStyle(cellRef); style.isDate {
 			return in.dateCell(key, val, style)

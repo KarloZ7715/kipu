@@ -378,7 +378,7 @@ func TestLotTracking(t *testing.T) {
 func (s lotStock) disposal(supervisor uuid.UUID, fields map[string]any) map[string]any {
 	body := map[string]any{
 		"id": uuid.New(), "batch_id": s.expired, "kind": "writeoff", "quantity": "1", "reason": " Vencido ",
-		"approval": map[string]any{"supervisor_id": supervisor, "pin": supervisorPIN},
+		"approval": map[string]any{"user_id": supervisor, "pin": supervisorPIN},
 	}
 	maps.Copy(body, fields)
 	return body
@@ -435,7 +435,7 @@ func TestDisposalLocksTheSupervisorPIN(t *testing.T) {
 	s := env.seedLots(t, cookies[auth.RoleOwner])
 	supervisor := env.setSupervisorPIN(t, cookies[auth.RoleOwner])
 	const path = "/inventory/batch-disposals"
-	wrong := map[string]any{"supervisor_id": supervisor, "pin": "000000"}
+	wrong := map[string]any{"user_id": supervisor, "pin": "000000"}
 
 	for field, value := range map[string]any{
 		"id": uuid.Nil, "location_id": uuid.New(), "batch_id": uuid.Nil, "kind": "gift", "quantity": "0", "reason": "  ",
