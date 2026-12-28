@@ -31,7 +31,7 @@ func sessionParams(owner seededUser, registerID uuid.UUID) store.CreateCashSessi
 
 func cashMovementParams(owner seededUser) store.CreateCashMovementParams {
 	return store.CreateCashMovementParams{
-		TenantID: owner.tenantID, SessionID: owner.sessionID, MovementType: "cash_out",
+		TenantID: owner.tenantID, ID: uuid.New(), SessionID: owner.sessionID, MovementType: "cash_out",
 		AmountCents: 1_000_000, Reason: "Delivery fee", CreatedBy: owner.userID,
 	}
 }

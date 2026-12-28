@@ -12,17 +12,35 @@ import (
 	"github.com/google/uuid"
 )
 
-const createCashMovement = `-- name: CreateCashMovement :one
+const cashMovementExists = `-- name: CashMovementExists :one
 
+SELECT EXISTS (SELECT 1 FROM cash_movements WHERE tenant_id = $1 AND id = $2)
+`
+
+type CashMovementExistsParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+// Cash movements --------------------------------------------------------------
+func (q *Queries) CashMovementExists(ctx context.Context, arg CashMovementExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, cashMovementExists, arg.TenantID, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const createCashMovement = `-- name: CreateCashMovement :one
 INSERT INTO cash_movements (
-    tenant_id, session_id, movement_type, amount_cents, reason, created_by, authorized_by
+    tenant_id, id, session_id, movement_type, amount_cents, reason, created_by, authorized_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING tenant_id, id, session_id, movement_type, amount_cents, reason, created_by, authorized_by, created_at
 `
 
 type CreateCashMovementParams struct {
 	TenantID     uuid.UUID
+	ID           uuid.UUID
 	SessionID    uuid.UUID
 	MovementType string
 	AmountCents  int64
@@ -31,10 +49,12 @@ type CreateCashMovementParams struct {
 	AuthorizedBy *uuid.UUID
 }
 
-// Cash movements --------------------------------------------------------------
+// CreateCashMovement takes the ID from the client, so a repeated request fails
+// instead of moving the cash twice.
 func (q *Queries) CreateCashMovement(ctx context.Context, arg CreateCashMovementParams) (CashMovement, error) {
 	row := q.db.QueryRow(ctx, createCashMovement,
 		arg.TenantID,
+		arg.ID,
 		arg.SessionID,
 		arg.MovementType,
 		arg.AmountCents,
@@ -273,6 +293,38 @@ type LockCashSessionParams struct {
 
 func (q *Queries) LockCashSession(ctx context.Context, arg LockCashSessionParams) (CashRegisterSession, error) {
 	row := q.db.QueryRow(ctx, lockCashSession, arg.TenantID, arg.ID)
+	var i CashRegisterSession
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.RegisterID,
+		&i.OpeningCashCents,
+		&i.OpenedBy,
+		&i.OpenedAt,
+		&i.ExpectedCashCents,
+		&i.CountedCashCents,
+		&i.DiscrepancyCents,
+		&i.ClosedBy,
+		&i.ClosedAt,
+	)
+	return i, err
+}
+
+const lockCashSessionForMovement = `-- name: LockCashSessionForMovement :one
+SELECT tenant_id, id, register_id, opening_cash_cents, opened_by, opened_at, expected_cash_cents, counted_cash_cents, discrepancy_cents, closed_by, closed_at FROM cash_register_sessions
+WHERE tenant_id = $1 AND id = $2
+FOR SHARE
+`
+
+type LockCashSessionForMovementParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+// LockCashSessionForMovement makes a closing wait for the movement, but not
+// other movements and sales of the session.
+func (q *Queries) LockCashSessionForMovement(ctx context.Context, arg LockCashSessionForMovementParams) (CashRegisterSession, error) {
+	row := q.db.QueryRow(ctx, lockCashSessionForMovement, arg.TenantID, arg.ID)
 	var i CashRegisterSession
 	err := row.Scan(
 		&i.TenantID,
