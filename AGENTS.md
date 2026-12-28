@@ -27,6 +27,7 @@
 
 - Share transactions across Go domain packages by passing `pgx.Tx`; add an interface only when a second implementation exists.
 - Fill `created_by` (sales, cash register, movements) from `auth.PrincipalFromContext(ctx).UserID`, never from the request: after a PIN switch (`POST /auth/pin-switch`) the session user is the active cashier.
+- For an operation a supervisor must approve, call `auth.ApproveByPIN` before opening its transaction (a rollback would undo the count of wrong PINs), then `Approval.Confirm(ctx, tx)` inside it, and record the returned ID as `authorized_by`.
 - End-user UI copy is Spanish; code, comments, migrations, docs, commits, and PRs are English. This repo is public: no local paths or internal notes.
 - Keep `typescript` on `^5` (`openapi-typescript` uses its compiler API) and `react-router` on `^7` (peer dependency of `@refinedev/react-router`).
 

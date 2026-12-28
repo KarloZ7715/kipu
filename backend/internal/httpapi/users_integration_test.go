@@ -239,6 +239,31 @@ func TestCashierUser(t *testing.T) {
 	env.cash(t, http.MethodGet, "/auth/me", nil, enter("4321", http.StatusOK), http.StatusOK, nil)
 }
 
+func TestSupervisorPINFollowsTheRole(t *testing.T) {
+	env, cookies, _ := setupCatalogTest(t)
+	owner := cookies[auth.RoleOwner]
+	admin := env.userWithRole(t, owner, auth.RoleAdmin)
+	path := "/users/" + admin.ID.String()
+	setPIN := map[string]any{"current_password": "CatalogTestPassword123!", "pin": "482159"}
+	changeRole := func(role string, wantPIN bool) {
+		t.Helper()
+		var saved savedUser
+		env.cash(t, http.MethodPatch, path, map[string]any{"role": role}, owner, http.StatusOK, &saved)
+		if saved.User.Role != role || saved.User.HasPIN != wantPIN {
+			t.Errorf("user = %+v, want role %s and has_pin %t", saved.User, role, wantPIN)
+		}
+	}
+
+	env.cash(t, http.MethodPut, "/auth/me/pin", setPIN, cookies[auth.RoleAdmin], http.StatusNoContent, nil)
+	// Nobody else can choose a supervisor's PIN.
+	env.cash(t, http.MethodPatch, path, map[string]any{"pin": "111111"}, owner, http.StatusUnprocessableEntity, nil)
+
+	changeRole(auth.RoleOwner, true)
+	changeRole(auth.RoleAdmin, true)
+	changeRole(auth.RoleWarehouse, false)
+	changeRole(auth.RoleAdmin, false)
+}
+
 func TestAdminUserLimit(t *testing.T) {
 	env, cookies, _ := setupCatalogTest(t)
 	owner := cookies[auth.RoleOwner]

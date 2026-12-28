@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AccessLinkDialog } from '@/components/users/access-link-dialog'
+import { SupervisorPinDialog } from '@/components/users/supervisor-pin-dialog'
 import { UserDialog } from '@/components/users/user-dialog'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
 import { ROLE_LABELS } from '@/lib/roles'
@@ -35,6 +36,7 @@ function UserItem({
   canManage,
   isBusy,
   onEdit,
+  onSetPin,
   onSetActive,
   onRenew,
 }: {
@@ -43,6 +45,7 @@ function UserItem({
   canManage: boolean
   isBusy: boolean
   onEdit: () => void
+  onSetPin: () => void
   onSetActive: (active: boolean) => void
   onRenew: () => void
 }) {
@@ -89,6 +92,18 @@ function UserItem({
           >
             Editar
           </Button>
+          {isSelf && (user.role === 'owner' || user.role === 'admin') && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isBusy}
+              onClick={onSetPin}
+            >
+              {user.has_pin
+                ? 'Cambiar PIN de supervisor'
+                : 'Crear PIN de supervisor'}
+            </Button>
+          )}
           {!isSelf && (
             <Button
               variant="ghost"
@@ -116,6 +131,7 @@ export function UsersPage() {
 
   // undefined closed, null creating, or the user being changed.
   const [editing, setEditing] = useState<User | null>()
+  const [settingPin, setSettingPin] = useState<User | null>(null)
   const [deactivating, setDeactivating] = useState<User | null>(null)
   const [link, setLink] = useState<{ name: string; access: UserAccess }>()
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -223,6 +239,7 @@ export function UsersPage() {
                 canManage={isOwner || user.role !== 'owner'}
                 isBusy={busyId === user.id}
                 onEdit={() => setEditing(user)}
+                onSetPin={() => setSettingPin(user)}
                 onSetActive={(active) =>
                   active ? void setActive(user, true) : setDeactivating(user)
                 }
@@ -250,6 +267,18 @@ export function UsersPage() {
             } else {
               showSuccess('Usuario guardado')
             }
+          }}
+        />
+      )}
+
+      {settingPin && (
+        <SupervisorPinDialog
+          user={settingPin}
+          onClose={() => setSettingPin(null)}
+          onSaved={() => {
+            setSettingPin(null)
+            void refresh()
+            showSuccess('PIN de supervisor guardado')
           }}
         />
       )}

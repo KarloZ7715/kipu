@@ -68,7 +68,7 @@ goose -dir migrations create add_something sql
 sqlc generate
 ```
 
-Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind, except the concurrency tests of the cash, fiscal, inventory, store, and users packages: they need committed rows, so each run leaves a few test tenants in the database. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
+Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind, except the concurrency tests of the auth, cash, fiscal, inventory, store, and users packages: they need committed rows, so each run leaves a few test tenants in the database. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
 
 `internal/store/isolation_integration_test.go` holds the cross-tenant leak matrix. It also fails when any tenant table in `public` lacks `ENABLE` + `FORCE ROW LEVEL SECURITY` or a policy with an explicit `WITH CHECK`; `auth_identities` is the only exception to `FORCE`, and `goose_db_version` and `sessions` (pre-auth opaque tokens for `scs/pgxstore`) are the only non-tenant tables excluded. Every tenant table must also appear in its `tenantTables` matrix, so add each new tenant table there in the same PR that creates it; the test fails on missing or stale entries.
 
@@ -85,7 +85,8 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 - `GET /auth/me`: returns the authenticated principal resolved from the session cookie.
 - `GET /auth/pin-users`: lists the tenant's active cashiers with a PIN, for the POS cashier picker.
 - `POST /auth/pin-switch`: switches the active user to another cashier of the session's tenant with their 4 to 6 digit PIN, without a full logout, and rotates the session token. A wrong PIN returns `403`; after 5 wrong PINs in a row that cashier's PIN is locked for 15 minutes (`429`), counted in Postgres.
-- `PUT /auth/me/pin`: lets a cashier set their own PIN after confirming their password (`204`). Only cashiers can have a PIN.
+- `GET /auth/supervisors`: lists the tenant's active owners and admins with a PIN, for the approval picker.
+- `PUT /auth/me/pin`: sets the user's own PIN after confirming their password (`204`): 6 digits, neither repeated (`000000`) nor consecutive (`123456`), for `owner` and `admin`, who approve operations with it, and 4 to 6 for `cashier`. An `owner` or `admin` PIN never works in `POST /auth/pin-switch`.
 - `GET /catalog/import/template?format=xlsx|csv`: downloads the bulk catalog import template (`owner`, `admin`).
 - `POST /catalog/import/validate`: dry-run validation of an uploaded XLSX/CSV catalog file with row-level errors and sample preview (`owner`, `admin`).
 - `POST /catalog/import`: atomically imports validated products, presentations, categories, and opening `initial_stock` movements (`owner`, `admin`).

@@ -11,6 +11,8 @@ export type UserAccess = NonNullable<components['schemas']['UserAccessBody']>
 export type NewUser = components['schemas']['UserCreateInputBody']
 export type UserChange = components['schemas']['UserUpdateInputBody']
 export type UserField = 'full_name' | 'role' | 'email' | 'pin'
+export type MyPin = Omit<components['schemas']['SetPINInputBody'], '$schema'>
+export type MyPinField = keyof MyPin
 
 type UserSaved = components['schemas']['UserSavedOutputBody']
 type UserList = components['schemas']['UserListOutputBody']
@@ -62,6 +64,54 @@ export async function renewUserAccess(id: string): Promise<UserSaved> {
     throw toHttpError(response.status, error, 'No pudimos crear el enlace.')
   }
   return data
+}
+
+/** Sets the PIN of the user who is logged in. */
+export async function setMyPin(body: MyPin): Promise<void> {
+  const { error, response } = await apiClient.PUT('/auth/me/pin', { body })
+  if (!response.ok) {
+    throw toHttpError(response.status, error, 'No pudimos guardar el PIN.')
+  }
+}
+
+/** Returns what is wrong with a supervisor PIN, with the rules of the API. */
+export function validateSupervisorPin(pin: string): string | undefined {
+  if (!/^[0-9]{6}$/.test(pin)) return 'El PIN debe tener 6 números.'
+  if (
+    /^(.)\1+$/.test(pin) ||
+    '0123456789'.includes(pin) ||
+    '9876543210'.includes(pin)
+  ) {
+    return 'Ese PIN es muy fácil de adivinar. No repitas el mismo número ni uses números seguidos, como 123456.'
+  }
+}
+
+/** Maps an error of setMyPin to form fields, or to a general message. */
+export function mapMyPinError(err: unknown): {
+  fields: Partial<Record<MyPinField, string>>
+  message: string | null
+} {
+  switch (getCatalogErrorStatus(err)) {
+    case 401:
+      return {
+        fields: {},
+        message: 'Tu sesión expiró. Inicia sesión de nuevo.',
+      }
+    case 403:
+      return (err as CatalogHttpError).detail === 'Invalid password.'
+        ? {
+            fields: { current_password: 'La contraseña no es correcta.' },
+            message: null,
+          }
+        : { fields: {}, message: 'Tu rol ya no puede tener un PIN.' }
+    case 422:
+      return { fields: { pin: 'Elige otro PIN de 6 números.' }, message: null }
+    default:
+      return {
+        fields: {},
+        message: 'No pudimos guardar el PIN. Intenta de nuevo.',
+      }
+  }
 }
 
 const FIELD_MESSAGES: Record<UserField, string> = {

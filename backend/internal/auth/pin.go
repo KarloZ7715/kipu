@@ -22,38 +22,55 @@ const (
 )
 
 var (
-	// ErrInvalidPIN is returned for a wrong PIN, and also for an unknown,
-	// inactive, or non-cashier user or one without a PIN, so callers cannot
-	// tell those cases apart.
+	// ErrInvalidPIN is returned for a wrong PIN, and also for a user who is
+	// unknown, inactive, without a PIN, or in a role that the operation does not
+	// accept, so callers cannot tell those cases apart.
 	ErrInvalidPIN = errors.New("auth: invalid PIN")
 	// ErrPINLocked is returned while a user's PIN is locked after too many
 	// wrong attempts, even when the PIN is correct.
 	ErrPINLocked = errors.New("auth: PIN locked after too many failed attempts")
-	// ErrPINNotAllowed is returned when a non-cashier tries to set a PIN.
-	ErrPINNotAllowed = errors.New("auth: only cashiers can use a PIN")
-	// ErrInvalidPINFormat is returned when a PIN is not 4 to 6 digits.
-	ErrInvalidPINFormat = errors.New("auth: PIN must be 4 to 6 digits")
+	// ErrPINNotAllowed is returned when setting a PIN for a role that has none.
+	ErrPINNotAllowed = errors.New("auth: this role cannot have a PIN")
+	// ErrInvalidPINFormat is returned when a PIN is not 6 digits, or 4 to 6 for
+	// a cashier.
+	ErrInvalidPINFormat = errors.New("auth: PIN must be 6 digits, or 4 to 6 for a cashier")
+	// ErrGuessablePIN is returned when a supervisor PIN repeats one digit or
+	// counts up or down.
+	ErrGuessablePIN = errors.New("auth: PIN is too easy to guess")
 )
 
-var pinPattern = regexp.MustCompile(`^[0-9]{4,6}$`)
+var (
+	cashierPIN    = regexp.MustCompile(`^[0-9]{4,6}$`)
+	supervisorPIN = regexp.MustCompile(`^[0-9]{6}$`)
+)
 
-// PINUser is a cashier the POS can switch to.
+// PINUser is an active user with a PIN.
 type PINUser struct {
 	UserID   uuid.UUID
 	FullName string
 }
 
-// ListPINUsers returns the tenant's active cashiers that have a PIN set.
-func ListPINUsers(ctx context.Context, db DB, tenantID uuid.UUID) ([]PINUser, error) {
+// ListPINUsers returns the cashiers of tenantID the POS can switch to.
+func ListPINUsers(ctx context.Context, db database.Beginner, tenantID uuid.UUID) ([]PINUser, error) {
+	return listPINUsers(ctx, db, tenantID, RoleCashier)
+}
+
+// ListSupervisors returns the owners and admins of tenantID who can approve an
+// operation with ApproveByPIN.
+func ListSupervisors(ctx context.Context, db database.Beginner, tenantID uuid.UUID) ([]PINUser, error) {
+	return listPINUsers(ctx, db, tenantID, RoleOwner, RoleAdmin)
+}
+
+func listPINUsers(ctx context.Context, db database.Beginner, tenantID uuid.UUID, roles ...string) ([]PINUser, error) {
 	var users []PINUser
 	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		rows, err := store.New(tx).ListPINUsers(ctx, tenantID)
+		rows, err := store.New(tx).ListPINUsers(ctx, store.ListPINUsersParams{TenantID: tenantID, Roles: roles})
 		if err != nil {
 			return fmt.Errorf("auth: list PIN users: %w", err)
 		}
 		users = make([]PINUser, 0, len(rows))
 		for _, r := range rows {
-			users = append(users, PINUser{UserID: r.UserID, FullName: r.FullName})
+			users = append(users, PINUser(r))
 		}
 		return nil
 	})
@@ -61,20 +78,16 @@ func ListPINUsers(ctx context.Context, db DB, tenantID uuid.UUID) ([]PINUser, er
 }
 
 // SetPIN sets the PIN of the authenticated user after re-checking their
-// password, and clears any lockout. Only cashiers can have a PIN.
-func SetPIN(ctx context.Context, db DB, p Principal, currentPassword, pin string) error {
-	if !pinPattern.MatchString(pin) {
-		return ErrInvalidPINFormat
-	}
-
+// password, and clears any lockout.
+func SetPIN(ctx context.Context, db database.Beginner, p Principal, currentPassword, pin string) error {
 	return database.WithTenant(ctx, db, p.TenantID, func(tx pgx.Tx) error {
-		q := store.New(tx)
-		row, err := q.GetPrincipal(ctx, store.GetPrincipalParams{TenantID: p.TenantID, ID: p.UserID})
+		// The lock keeps the role, which decides the PIN format, from changing.
+		row, err := store.New(tx).GetPINCandidateForUpdate(ctx, store.GetPINCandidateForUpdateParams{TenantID: p.TenantID, ID: p.UserID})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrInvalidCredentials
 			}
-			return fmt.Errorf("auth: get principal: %w", err)
+			return fmt.Errorf("auth: get user: %w", err)
 		}
 
 		match, err := VerifyPassword(currentPassword, row.PasswordHash)
@@ -84,20 +97,30 @@ func SetPIN(ctx context.Context, db DB, p Principal, currentPassword, pin string
 		if !match {
 			return ErrInvalidCredentials
 		}
-		if row.Role != RoleCashier {
-			return ErrPINNotAllowed
-		}
 
-		return AssignPIN(ctx, tx, p.TenantID, p.UserID, pin)
+		return AssignPIN(ctx, tx, p.TenantID, p.UserID, row.Role, pin)
 	})
 }
 
-// AssignPIN sets the PIN of a user and clears any lockout. The caller checks
-// that the user is a cashier. tx must be scoped to tenantID.
-func AssignPIN(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, pin string) error {
-	if !pinPattern.MatchString(pin) {
-		return ErrInvalidPINFormat
+// AssignPIN sets the PIN of a user who has role, and clears any lockout. tx must
+// be scoped to tenantID.
+func AssignPIN(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, role, pin string) error {
+	switch role {
+	case RoleCashier:
+		if !cashierPIN.MatchString(pin) {
+			return ErrInvalidPINFormat
+		}
+	case RoleOwner, RoleAdmin:
+		if !supervisorPIN.MatchString(pin) {
+			return ErrInvalidPINFormat
+		}
+		if isGuessable(pin) {
+			return ErrGuessablePIN
+		}
+	default:
+		return ErrPINNotAllowed
 	}
+
 	hash, err := HashPassword(pin)
 	if err != nil {
 		return fmt.Errorf("auth: hash PIN: %w", err)
@@ -108,12 +131,73 @@ func AssignPIN(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, pin s
 	return nil
 }
 
-// SwitchByPIN verifies the PIN of userID inside tenantID and returns that
-// user's Principal. tenantID must come from the current session, never from
-// the request. Wrong PINs are counted per user; after PINMaxAttempts in a row
-// the PIN is locked for PINLockout, and a correct PIN resets the count.
-func SwitchByPIN(ctx context.Context, db DB, tenantID, userID uuid.UUID, pin string) (Principal, error) {
-	if !pinPattern.MatchString(pin) {
+// isGuessable reports whether pin repeats one digit, or counts up or down one by
+// one, like 000000, 123456, or 987654.
+func isGuessable(pin string) bool {
+	step := int(pin[1]) - int(pin[0])
+	if step < -1 || step > 1 {
+		return false
+	}
+	for i := 2; i < len(pin); i++ {
+		if int(pin[i])-int(pin[i-1]) != step {
+			return false
+		}
+	}
+	return true
+}
+
+// SwitchByPIN verifies the PIN of a cashier of tenantID and returns their
+// Principal. tenantID must come from the current session, never from the
+// request.
+func SwitchByPIN(ctx context.Context, db database.Beginner, tenantID, cashierID uuid.UUID, pin string) (Principal, error) {
+	return checkPIN(ctx, db, tenantID, cashierID, pin, RoleCashier)
+}
+
+// Approval proves that a supervisor entered their PIN. Only ApproveByPIN makes
+// a valid one.
+type Approval struct {
+	tenantID       uuid.UUID
+	supervisorID   uuid.UUID
+	sessionVersion int32
+}
+
+// ApproveByPIN verifies the PIN of an owner or admin of tenantID without
+// changing who is logged in. tenantID must come from the current session, never
+// from the request.
+//
+// Call it before opening the transaction of the approved operation, so a
+// rollback does not undo the count of wrong PINs, and call Approval.Confirm
+// inside that transaction.
+func ApproveByPIN(ctx context.Context, db database.Beginner, tenantID, supervisorID uuid.UUID, pin string) (Approval, error) {
+	p, err := checkPIN(ctx, db, tenantID, supervisorID, pin, RoleOwner, RoleAdmin)
+	if err != nil {
+		return Approval{}, err
+	}
+	return Approval{tenantID: p.TenantID, supervisorID: p.UserID, sessionVersion: p.SessionVersion}, nil
+}
+
+// Confirm returns the supervisor to record as the approver, and keeps them from
+// being demoted or deactivated until tx ends. It returns ErrInvalidPIN when that
+// already happened, or when tx is scoped to another tenant.
+func (a Approval) Confirm(ctx context.Context, tx pgx.Tx) (uuid.UUID, error) {
+	id, err := store.New(tx).LockApprovingSupervisor(ctx, store.LockApprovingSupervisorParams{
+		TenantID: a.tenantID, ID: a.supervisorID, SessionVersion: a.sessionVersion,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrInvalidPIN
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("auth: confirm approval: %w", err)
+	}
+	return id, nil
+}
+
+// checkPIN verifies the PIN of userID, who must have one of roles, and returns
+// their Principal. Wrong PINs are counted per user in a transaction of its own;
+// after PINMaxAttempts in a row the PIN is locked for PINLockout, and a correct
+// PIN resets the count.
+func checkPIN(ctx context.Context, db database.Beginner, tenantID, userID uuid.UUID, pin string, roles ...string) (Principal, error) {
+	if !cashierPIN.MatchString(pin) {
 		return Principal{}, ErrInvalidPIN
 	}
 
@@ -132,7 +216,7 @@ func SwitchByPIN(ctx context.Context, db DB, tenantID, userID uuid.UUID, pin str
 			return fmt.Errorf("auth: get PIN candidate: %w", err)
 		}
 
-		if row.PinHash == nil || !row.IsActive || row.Role != RoleCashier {
+		if row.PinHash == nil || !row.IsActive || !HasRole(row.Role, roles...) {
 			_, _ = VerifyPassword(pin, dummyHash)
 			return ErrInvalidPIN
 		}

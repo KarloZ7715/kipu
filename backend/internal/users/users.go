@@ -129,7 +129,7 @@ func (in *Input) checkAccess(before User) error {
 	}
 
 	if in.PIN != nil {
-		return &ValidationError{Field: "pin", Message: "only a cashier has a PIN"}
+		return &ValidationError{Field: "pin", Message: "only a cashier can be given a PIN"}
 	}
 	if in.Email == nil && before.Email == nil {
 		return &ValidationError{Field: "email", Message: "is required for this role"}
@@ -242,15 +242,16 @@ func save(ctx context.Context, db database.Beginner, id *uuid.UUID, to func(befo
 // giveAccess applies the access that checkAccess accepted.
 func giveAccess(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, before User, in Input) (*auth.PasswordSetup, error) {
 	if in.PIN != nil {
-		err := auth.AssignPIN(ctx, tx, tenantID, userID, *in.PIN)
+		err := auth.AssignPIN(ctx, tx, tenantID, userID, in.Role, *in.PIN)
 		if errors.Is(err, auth.ErrInvalidPINFormat) {
 			return nil, &ValidationError{Field: "pin", Message: "must be 4 to 6 digits"}
 		}
 		return nil, err
 	}
 
-	if in.Role != auth.RoleCashier && before.Role == auth.RoleCashier {
-		// Whoever assigned the PIN knows it, so it must not follow a promotion.
+	if in.Role != before.Role && (before.Role == auth.RoleCashier || in.Role == auth.RoleWarehouse) {
+		// Whoever assigned a cashier's PIN knows it, so it must not follow a
+		// promotion. Warehouse staff have no PIN.
 		if err := store.New(tx).SetUserPIN(ctx, store.SetUserPINParams{TenantID: tenantID, ID: userID}); err != nil {
 			return nil, fmt.Errorf("users: clear PIN: %w", err)
 		}
