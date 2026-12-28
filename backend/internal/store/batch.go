@@ -134,9 +134,9 @@ const batchCreateMovements = `-- name: BatchCreateMovements :batchexec
 INSERT INTO inventory_movements (
     tenant_id, location_id, product_id, batch_id, movement_type,
     quantity_delta, unit_cost, created_by,
-    source_type, source_id, reason, balance_after, avg_cost_after
+    source_type, source_id, reason, balance_after, avg_cost_before, avg_cost_after
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 `
 
 type BatchCreateMovementsBatchResults struct {
@@ -158,6 +158,7 @@ type BatchCreateMovementsParams struct {
 	SourceID      *uuid.UUID
 	Reason        *string
 	BalanceAfter  pgtype.Numeric
+	AvgCostBefore pgtype.Numeric
 	AvgCostAfter  pgtype.Numeric
 }
 
@@ -177,6 +178,7 @@ func (q *Queries) BatchCreateMovements(ctx context.Context, arg []BatchCreateMov
 			a.SourceID,
 			a.Reason,
 			a.BalanceAfter,
+			a.AvgCostBefore,
 			a.AvgCostAfter,
 		}
 		batch.Queue(batchCreateMovements, vals...)

@@ -36,6 +36,8 @@ const (
 	constraintSupplierNIT     = "suppliers_tenant_nit_key"
 	constraintPurchaseInvoice = "purchases_supplier_invoice_key"
 	constraintPurchasePK      = "purchases_pkey"
+	constraintReversalOnce    = "purchase_reversals_purchase_key"
+	constraintReversalOf      = "purchase_reversals_purchase_fkey"
 )
 
 var (
@@ -44,6 +46,7 @@ var (
 	ErrDuplicateNIT        = errors.New("purchasing: duplicate supplier NIT")
 	ErrDuplicateInvoice    = errors.New("purchasing: duplicate supplier invoice number")
 	ErrDuplicatePurchaseID = errors.New("purchasing: duplicate purchase ID")
+	ErrAlreadyReversed     = errors.New("purchasing: purchase is already reversed")
 	ErrCatalogChanged      = errors.New("purchasing: catalog changed concurrently, retry")
 	ErrInvalidInput        = errors.New("purchasing: invalid input")
 )

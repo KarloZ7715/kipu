@@ -25,6 +25,55 @@ func (q *Queries) BusinessToday(ctx context.Context) (pgtype.Date, error) {
 	return today, err
 }
 
+const checkPurchaseReversal = `-- name: CheckPurchaseReversal :one
+SELECT EXISTS (
+           SELECT 1 FROM purchase_reversals AS r
+           WHERE r.tenant_id = $1
+             AND r.id = $2
+             AND r.purchase_id = $3
+       ) AS belongs_to_purchase,
+       EXISTS (
+           SELECT 1
+           FROM (
+               SELECT m.product_id, m.seq
+               FROM purchase_items AS pi
+               JOIN inventory_movements AS m
+                   ON m.tenant_id = pi.tenant_id AND m.id = pi.movement_id
+               WHERE pi.tenant_id = $1 AND pi.purchase_id = $3
+               ORDER BY pi.line_number
+               LIMIT 1
+           ) AS first_line
+           JOIN inventory_movements AS undo
+               ON undo.tenant_id = $1
+              AND undo.product_id = first_line.product_id
+              AND undo.seq > first_line.seq
+           WHERE undo.movement_type = 'purchase_reversal'
+             AND undo.source_id = $2::uuid
+       ) AS already_applied
+`
+
+type CheckPurchaseReversalParams struct {
+	TenantID   uuid.UUID
+	ReversalID uuid.UUID
+	PurchaseID uuid.UUID
+}
+
+type CheckPurchaseReversalRow struct {
+	BelongsToPurchase bool
+	AlreadyApplied    bool
+}
+
+// CheckPurchaseReversal reports whether a purchase_reversals row belongs to the
+// purchase, and whether its stock already left. A reversal moves every line in
+// one transaction, so looking for the first line's product is enough. Run it in a
+// statement after LockPurchaseBalances.
+func (q *Queries) CheckPurchaseReversal(ctx context.Context, arg CheckPurchaseReversalParams) (CheckPurchaseReversalRow, error) {
+	row := q.db.QueryRow(ctx, checkPurchaseReversal, arg.TenantID, arg.ReversalID, arg.PurchaseID)
+	var i CheckPurchaseReversalRow
+	err := row.Scan(&i.BelongsToPurchase, &i.AlreadyApplied)
+	return i, err
+}
+
 const countExpiringBatches = `-- name: CountExpiringBatches :one
 SELECT count(*)
 FROM inventory_batches AS b
@@ -62,15 +111,16 @@ const createMovement = `-- name: CreateMovement :one
 INSERT INTO inventory_movements (
     tenant_id, id, location_id, product_id, batch_id, movement_type,
     quantity_delta, unit_cost, created_by, authorized_by,
-    source_type, source_id, reason, balance_after, avg_cost_after
+    source_type, source_id, reason, balance_after, avg_cost_before, avg_cost_after
 )
 VALUES (
     $1, COALESCE($2::uuid, gen_random_uuid()),
     $3, $4, $5, $6,
     $7, $8, $9, $10,
-    $11, $12, $13, $14, $15
+    $11, $12, $13, $14,
+    $15, $16
 )
-RETURNING tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at, seq, source_type, source_id, reason, balance_after, avg_cost_after, authorized_by
+RETURNING tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at, seq, source_type, source_id, reason, balance_after, avg_cost_after, authorized_by, avg_cost_before
 `
 
 type CreateMovementParams struct {
@@ -88,6 +138,7 @@ type CreateMovementParams struct {
 	SourceID      *uuid.UUID
 	Reason        *string
 	BalanceAfter  pgtype.Numeric
+	AvgCostBefore pgtype.Numeric
 	AvgCostAfter  pgtype.Numeric
 }
 
@@ -111,6 +162,7 @@ func (q *Queries) CreateMovement(ctx context.Context, arg CreateMovementParams) 
 		arg.SourceID,
 		arg.Reason,
 		arg.BalanceAfter,
+		arg.AvgCostBefore,
 		arg.AvgCostAfter,
 	)
 	var i InventoryMovement
@@ -132,6 +184,7 @@ func (q *Queries) CreateMovement(ctx context.Context, arg CreateMovementParams) 
 		&i.BalanceAfter,
 		&i.AvgCostAfter,
 		&i.AuthorizedBy,
+		&i.AvgCostBefore,
 	)
 	return i, err
 }
@@ -484,6 +537,7 @@ SELECT m.id,
        m.quantity_delta,
        m.unit_cost,
        m.balance_after,
+       m.avg_cost_before,
        m.avg_cost_after,
        m.source_type,
        m.source_id,
@@ -504,8 +558,11 @@ LEFT JOIN users AS a
     ON a.tenant_id = m.tenant_id AND a.id = m.authorized_by
 LEFT JOIN inventory_batches AS b
     ON b.tenant_id = m.tenant_id AND b.id = m.batch_id
+LEFT JOIN purchase_reversals AS pr
+    ON m.source_type = 'purchase_reversal' AND pr.tenant_id = m.tenant_id AND pr.id = m.source_id
 LEFT JOIN purchases AS p
-    ON m.source_type = 'purchase' AND p.tenant_id = m.tenant_id AND p.id = m.source_id
+    ON p.tenant_id = m.tenant_id
+   AND p.id = CASE m.source_type WHEN 'purchase' THEN m.source_id ELSE pr.purchase_id END
 LEFT JOIN suppliers AS s
     ON s.tenant_id = p.tenant_id AND s.id = p.supplier_id
 WHERE m.tenant_id = $1
@@ -545,6 +602,7 @@ type ListProductMovementsRow struct {
 	QuantityDelta         pgtype.Numeric
 	UnitCost              pgtype.Numeric
 	BalanceAfter          pgtype.Numeric
+	AvgCostBefore         pgtype.Numeric
 	AvgCostAfter          pgtype.Numeric
 	SourceType            *string
 	SourceID              *uuid.UUID
@@ -592,6 +650,7 @@ func (q *Queries) ListProductMovements(ctx context.Context, arg ListProductMovem
 			&i.QuantityDelta,
 			&i.UnitCost,
 			&i.BalanceAfter,
+			&i.AvgCostBefore,
 			&i.AvgCostAfter,
 			&i.SourceType,
 			&i.SourceID,
@@ -702,6 +761,229 @@ func (q *Queries) ListProductStockBalancesWithLocation(ctx context.Context, arg 
 			&i.BatchID,
 			&i.Quantity,
 			&i.AvgCost,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPurchaseProductIDs = `-- name: ListPurchaseProductIDs :many
+
+SELECT DISTINCT product_id FROM purchase_items
+WHERE tenant_id = $1 AND purchase_id = $2
+`
+
+type ListPurchaseProductIDsParams struct {
+	TenantID   uuid.UUID
+	PurchaseID uuid.UUID
+}
+
+// Purchase reversals ----------------------------------------------------------
+func (q *Queries) ListPurchaseProductIDs(ctx context.Context, arg ListPurchaseProductIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listPurchaseProductIDs, arg.TenantID, arg.PurchaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var product_id uuid.UUID
+		if err := rows.Scan(&product_id); err != nil {
+			return nil, err
+		}
+		items = append(items, product_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPurchaseReversalLines = `-- name: ListPurchaseReversalLines :many
+WITH lines AS MATERIALIZED (
+    SELECT m.tenant_id,
+           m.location_id,
+           m.product_id,
+           m.batch_id,
+           m.seq,
+           m.quantity_delta,
+           m.unit_cost,
+           (m.balance_after - m.quantity_delta)::numeric(14, 3) AS balance_before,
+           sb.id AS balance_id,
+           sb.quantity AS balance_quantity,
+           sb.avg_cost AS balance_avg_cost
+    FROM purchase_items AS pi
+    JOIN inventory_movements AS m
+        ON m.tenant_id = pi.tenant_id AND m.id = pi.movement_id
+    JOIN stock_balances AS sb
+        ON sb.tenant_id = m.tenant_id
+       AND sb.location_id = m.location_id
+       AND sb.product_id = m.product_id
+       AND sb.batch_id IS NOT DISTINCT FROM m.batch_id
+    WHERE pi.tenant_id = $1 AND pi.purchase_id = $2
+),
+balances AS MATERIALIZED (
+    SELECT tenant_id, location_id, product_id, batch_id, balance_id, balance_quantity,
+           min(seq) AS first_seq,
+           max(seq) AS last_seq
+    FROM lines
+    GROUP BY tenant_id, location_id, product_id, batch_id, balance_id, balance_quantity
+),
+history AS MATERIALIZED (
+    SELECT k.balance_id,
+           since.has_later_depletion,
+           since.has_later_cost_adjustment,
+           since.has_later_active_movements,
+           GREATEST(k.balance_quantity, since.max_balance) AS peak_balance,
+           origin.balance_after - origin.quantity_delta AS restore_quantity,
+           COALESCE(origin.avg_cost_before, (
+               SELECT prev.avg_cost_after FROM inventory_movements AS prev
+               WHERE prev.tenant_id = k.tenant_id
+                 AND prev.product_id = k.product_id
+                 AND prev.location_id = k.location_id
+                 AND prev.batch_id IS NOT DISTINCT FROM k.batch_id
+                 AND prev.seq < origin.seq
+               ORDER BY prev.seq DESC
+               LIMIT 1
+           ), 0) AS restore_avg_cost
+    FROM balances AS k
+    CROSS JOIN LATERAL (
+        SELECT bool_or(later.seq > k.first_seq AND later.balance_after <= 0) AS has_later_depletion,
+               bool_or(later.seq > k.first_seq AND later.movement_type = 'cost_adjustment') AS has_later_cost_adjustment,
+               bool_or(
+                   later.seq > k.last_seq
+                   AND later.movement_type <> 'purchase_reversal'
+                   AND NOT (later.movement_type = 'purchase_in' AND r.id IS NOT NULL)
+               ) AS has_later_active_movements,
+               max(later.balance_after) AS max_balance
+        FROM inventory_movements AS later
+        LEFT JOIN purchase_reversals AS r
+            ON later.source_type = 'purchase' AND r.tenant_id = later.tenant_id AND r.purchase_id = later.source_id
+        WHERE later.tenant_id = k.tenant_id
+          AND later.product_id = k.product_id
+          AND later.location_id = k.location_id
+          AND later.batch_id IS NOT DISTINCT FROM k.batch_id
+          AND later.seq >= k.first_seq
+    ) AS since
+    -- The newest earlier movement that is not undone.
+    LEFT JOIN LATERAL (
+        SELECT earlier.seq
+        FROM inventory_movements AS earlier
+        LEFT JOIN purchase_reversals AS r
+            ON earlier.source_type = 'purchase' AND r.tenant_id = earlier.tenant_id AND r.purchase_id = earlier.source_id
+        WHERE earlier.tenant_id = k.tenant_id
+          AND earlier.product_id = k.product_id
+          AND earlier.location_id = k.location_id
+          AND earlier.batch_id IS NOT DISTINCT FROM k.batch_id
+          AND earlier.seq < k.first_seq
+          AND earlier.movement_type <> 'purchase_reversal'
+          AND NOT (earlier.movement_type = 'purchase_in' AND r.id IS NOT NULL)
+        ORDER BY earlier.seq DESC
+        LIMIT 1
+    ) AS active ON true
+    -- The oldest undone purchase after it, or this purchase when there is none.
+    CROSS JOIN LATERAL (
+        SELECT m.seq, m.balance_after, m.quantity_delta, m.avg_cost_before
+        FROM inventory_movements AS m
+        WHERE m.tenant_id = k.tenant_id
+          AND m.product_id = k.product_id
+          AND m.location_id = k.location_id
+          AND m.batch_id IS NOT DISTINCT FROM k.batch_id
+          AND m.seq > COALESCE(active.seq, 0)
+          AND m.seq <= k.first_seq
+          AND m.movement_type = 'purchase_in'
+        ORDER BY m.seq
+        LIMIT 1
+    ) AS origin
+)
+SELECT l.location_id,
+       l.product_id,
+       l.batch_id,
+       l.quantity_delta,
+       l.unit_cost,
+       l.balance_before,
+       l.balance_id,
+       l.balance_quantity,
+       l.balance_avg_cost,
+       COALESCE(b.expires_on < business_date(now()), false)::boolean AS is_expired,
+       h.has_later_depletion::boolean AS has_later_depletion,
+       h.has_later_cost_adjustment::boolean AS has_later_cost_adjustment,
+       h.has_later_active_movements::boolean AS has_later_active_movements,
+       h.peak_balance::numeric(14, 3) AS peak_balance,
+       h.restore_quantity::numeric(14, 3) AS restore_quantity,
+       h.restore_avg_cost::numeric(18, 6) AS restore_avg_cost
+FROM lines AS l
+JOIN history AS h ON h.balance_id = l.balance_id
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = l.tenant_id AND b.id = l.batch_id
+ORDER BY l.seq
+`
+
+type ListPurchaseReversalLinesParams struct {
+	TenantID   uuid.UUID
+	PurchaseID uuid.UUID
+}
+
+type ListPurchaseReversalLinesRow struct {
+	LocationID              uuid.UUID
+	ProductID               uuid.UUID
+	BatchID                 *uuid.UUID
+	QuantityDelta           pgtype.Numeric
+	UnitCost                pgtype.Numeric
+	BalanceBefore           pgtype.Numeric
+	BalanceID               uuid.UUID
+	BalanceQuantity         pgtype.Numeric
+	BalanceAvgCost          pgtype.Numeric
+	IsExpired               bool
+	HasLaterDepletion       bool
+	HasLaterCostAdjustment  bool
+	HasLaterActiveMovements bool
+	PeakBalance             pgtype.Numeric
+	RestoreQuantity         pgtype.Numeric
+	RestoreAvgCost          pgtype.Numeric
+}
+
+// ListPurchaseReversalLines returns the movements of a purchase, oldest first,
+// each with its current balance and that balance's history. To act on it, run it
+// in a statement after LockPurchaseBalances.
+//
+// The history is read once per balance, not per line, because the stock is locked
+// meanwhile. A movement is undone when it is a purchase_reversal or belongs to a
+// reversed purchase. The cost to restore is the one before the undone purchases
+// that directly precede this one, or before this one when there are none, and
+// restore_quantity is the stock at that point. Rows older than avg_cost_before
+// take it from the movement before them.
+func (q *Queries) ListPurchaseReversalLines(ctx context.Context, arg ListPurchaseReversalLinesParams) ([]ListPurchaseReversalLinesRow, error) {
+	rows, err := q.db.Query(ctx, listPurchaseReversalLines, arg.TenantID, arg.PurchaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPurchaseReversalLinesRow{}
+	for rows.Next() {
+		var i ListPurchaseReversalLinesRow
+		if err := rows.Scan(
+			&i.LocationID,
+			&i.ProductID,
+			&i.BatchID,
+			&i.QuantityDelta,
+			&i.UnitCost,
+			&i.BalanceBefore,
+			&i.BalanceID,
+			&i.BalanceQuantity,
+			&i.BalanceAvgCost,
+			&i.IsExpired,
+			&i.HasLaterDepletion,
+			&i.HasLaterCostAdjustment,
+			&i.HasLaterActiveMovements,
+			&i.PeakBalance,
+			&i.RestoreQuantity,
+			&i.RestoreAvgCost,
 		); err != nil {
 			return nil, err
 		}
@@ -846,6 +1128,36 @@ func (q *Queries) LockProductLocationBatches(ctx context.Context, arg LockProduc
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockPurchaseBalances = `-- name: LockPurchaseBalances :exec
+SELECT sb.id FROM stock_balances AS sb
+WHERE sb.tenant_id = $1
+  AND EXISTS (
+      SELECT 1
+      FROM purchase_items AS pi
+      JOIN inventory_movements AS m
+          ON m.tenant_id = pi.tenant_id AND m.id = pi.movement_id
+      WHERE pi.tenant_id = sb.tenant_id
+        AND pi.purchase_id = $2
+        AND m.location_id = sb.location_id
+        AND m.product_id = sb.product_id
+        AND m.batch_id IS NOT DISTINCT FROM sb.batch_id
+  )
+ORDER BY sb.product_id ASC, sb.batch_id ASC NULLS FIRST, sb.location_id ASC
+FOR UPDATE OF sb
+`
+
+type LockPurchaseBalancesParams struct {
+	TenantID   uuid.UUID
+	PurchaseID uuid.UUID
+}
+
+// LockPurchaseBalances locks every balance that a purchase added stock to. Lock
+// its products first.
+func (q *Queries) LockPurchaseBalances(ctx context.Context, arg LockPurchaseBalancesParams) error {
+	_, err := q.db.Exec(ctx, lockPurchaseBalances, arg.TenantID, arg.PurchaseID)
+	return err
 }
 
 const lockStockBalance = `-- name: LockStockBalance :one

@@ -428,8 +428,8 @@ func TestDatabaseBlocksExpiredAndUntrackedStock(t *testing.T) {
 		return f.do(t, tx, func(ctx context.Context, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `
 INSERT INTO inventory_movements (tenant_id, location_id, product_id, batch_id, movement_type, quantity_delta,
-    unit_cost, created_by, authorized_by, source_type, source_id, reason, balance_after, avg_cost_after)
-VALUES ($1, $2, $3, $4, $5, -1, 1, $6, $7, $8, $9, $10, 0, 1)`,
+    unit_cost, created_by, authorized_by, source_type, source_id, reason, balance_after, avg_cost_before, avg_cost_after)
+VALUES ($1, $2, $3, $4, $5, -1, 1, $6, $7, $8, $9, $10, 0, 1, 1)`,
 				f.tenantID, f.locationID, f.products[0], batch, typ, f.userID, authorizedBy, source, sourceID, reason)
 			return err
 		})

@@ -130,7 +130,7 @@ func DisposeBatch(ctx context.Context, db database.Beginner, approval auth.Appro
 		}
 
 		movement, err := l.record(ctx, b, entry{
-			id: &in.ID, typ: movementType, qtyMilli: -in.QtyMilli, unitCostMicros: b.avgMicros,
+			id: &in.ID, typ: movementType, qtyMilli: -in.QtyMilli,
 			reason: &reason, authorizedBy: &authorizedBy,
 		})
 		if violates(err, "inventory_movements_pkey") {

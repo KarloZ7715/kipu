@@ -54,10 +54,12 @@ type KardexSource struct {
 	PartyName *string
 }
 
-// KardexCost holds unit and resulting average costs for roles allowed to see them.
+// KardexCost holds a movement's unit cost and the average cost around it, for
+// roles allowed to see them. The averages are nil on legacy rows without them.
 type KardexCost struct {
-	UnitCost     string
-	AvgCostAfter *string
+	UnitCost      string
+	AvgCostBefore *string
+	AvgCostAfter  *string
 }
 
 // KardexMovement is one movement row returned by ListProductMovements.
@@ -149,6 +151,18 @@ func formatNumeric(n pgtype.Numeric, exp int32) (string, error) {
 	return formatScaledInt(v, exp), nil
 }
 
+// formatOptionalCost formats a unit cost, or returns nil when it is NULL.
+func formatOptionalCost(n pgtype.Numeric) (*string, error) {
+	if !n.Valid {
+		return nil, nil
+	}
+	s, err := formatNumeric(n, costExp)
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
 func formatScaledInt(v int64, exp int32) string {
 	neg := v < 0
 	u := new(big.Int).SetInt64(v)
@@ -190,7 +204,7 @@ func ListProductMovements(
 	}
 	var movType *string
 	if filter.MovementType != nil {
-		if _, ok := inbound[*filter.MovementType]; !ok {
+		if !validMovementType(*filter.MovementType) {
 			return KardexPage{}, &ValidationError{Field: "type", Message: "unknown movement type"}
 		}
 		s := string(*filter.MovementType)
@@ -338,17 +352,18 @@ func ListProductMovements(
 				if err != nil {
 					return fmt.Errorf("inventory: format unit_cost %s: %w", r.ID, err)
 				}
-				var avgAfter *string
-				if r.AvgCostAfter.Valid {
-					s, err := formatNumeric(r.AvgCostAfter, costExp)
-					if err != nil {
-						return fmt.Errorf("inventory: format avg_cost_after %s: %w", r.ID, err)
-					}
-					avgAfter = &s
+				avgBefore, err := formatOptionalCost(r.AvgCostBefore)
+				if err != nil {
+					return fmt.Errorf("inventory: format avg_cost_before %s: %w", r.ID, err)
+				}
+				avgAfter, err := formatOptionalCost(r.AvgCostAfter)
+				if err != nil {
+					return fmt.Errorf("inventory: format avg_cost_after %s: %w", r.ID, err)
 				}
 				item.Cost = &KardexCost{
-					UnitCost:     unitCost,
-					AvgCostAfter: avgAfter,
+					UnitCost:      unitCost,
+					AvgCostBefore: avgBefore,
+					AvgCostAfter:  avgAfter,
 				}
 			}
 			items[i] = item

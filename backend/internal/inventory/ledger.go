@@ -37,10 +37,12 @@ type balance struct {
 // entry is one movement to record on a balance.
 type entry struct {
 	// id is generated when nil.
-	id             *uuid.UUID
-	typ            MovementType
-	qtyMilli       int64
-	unitCostMicros int64
+	id       *uuid.UUID
+	typ      MovementType
+	qtyMilli int64
+	// unitCostMicros is averaged into the balance. When nil, the movement takes
+	// the balance's average cost and leaves it unchanged.
+	unitCostMicros *int64
 	reason         *string
 	authorizedBy   *uuid.UUID
 }
@@ -78,6 +80,7 @@ func (b *balance) setAmounts(quantity, avgCost pgtype.Numeric) error {
 	return nil
 }
 
+// record checks e against b, works out its costs, and writes it.
 func (l ledger) record(ctx context.Context, b *balance, e entry) (store.InventoryMovement, error) {
 	next := b.qtyMilli + e.qtyMilli
 	if next > maxQtyMilli || next < -maxQtyMilli {
@@ -93,14 +96,20 @@ func (l ledger) record(ctx context.Context, b *balance, e entry) (store.Inventor
 		}
 	}
 
-	avg := b.avgMicros
-	if e.typ == MovementPurchaseIn || (e.typ == MovementAdjustmentIn && l.source.Type == SourceLotAssignment) {
+	unitCost, avg := b.avgMicros, b.avgMicros
+	if e.unitCostMicros != nil {
 		var err error
-		if avg, err = movingAverageCost(b.qtyMilli, avg, e.qtyMilli, e.unitCostMicros); err != nil {
+		unitCost = *e.unitCostMicros
+		if avg, err = movingAverageCost(b.qtyMilli, b.avgMicros, e.qtyMilli, unitCost); err != nil {
 			return store.InventoryMovement{}, fmt.Errorf("inventory: moving average cost: %w", err)
 		}
 	}
+	return l.write(ctx, b, e, unitCost, avg)
+}
 
+// write records e at unitCost, leaving b at avg. It ignores e.unitCostMicros.
+func (l ledger) write(ctx context.Context, b *balance, e entry, unitCost, avg int64) (store.InventoryMovement, error) {
+	next := b.qtyMilli + e.qtyMilli
 	sourceType := string(l.source.Type)
 	row, err := l.q.CreateMovement(ctx, store.CreateMovementParams{
 		TenantID:      l.principal.TenantID,
@@ -110,13 +119,14 @@ func (l ledger) record(ctx context.Context, b *balance, e entry) (store.Inventor
 		BatchID:       b.batchID,
 		MovementType:  string(e.typ),
 		QuantityDelta: toNumeric(e.qtyMilli, qtyExp),
-		UnitCost:      toNumeric(e.unitCostMicros, costExp),
+		UnitCost:      toNumeric(unitCost, costExp),
 		CreatedBy:     l.principal.UserID,
 		AuthorizedBy:  e.authorizedBy,
 		SourceType:    &sourceType,
 		SourceID:      l.source.ID,
 		Reason:        e.reason,
 		BalanceAfter:  toNumeric(next, qtyExp),
+		AvgCostBefore: toNumeric(b.avgMicros, costExp),
 		AvgCostAfter:  toNumeric(avg, costExp),
 	})
 	if err != nil {

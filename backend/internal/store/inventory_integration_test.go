@@ -31,7 +31,13 @@ func movementParams(owner seededUser, movementType, delta string) store.CreateMo
 		sourceType = "sale"
 		id := uuid.New()
 		sourceID = &id
-	case "adjustment_in", "adjustment_out", "writeoff":
+	case "purchase_reversal":
+		sourceType = "purchase_reversal"
+		id := uuid.New()
+		sourceID = &id
+		r := "test reversal"
+		reason = &r
+	case "adjustment_in", "adjustment_out", "writeoff", "cost_adjustment":
 		r := "test adjustment"
 		reason = &r
 	}
@@ -47,6 +53,7 @@ func movementParams(owner seededUser, movementType, delta string) store.CreateMo
 		SourceID:      sourceID,
 		Reason:        reason,
 		BalanceAfter:  numeric(delta),
+		AvgCostBefore: numeric("1250.5"),
 		AvgCostAfter:  numeric("1250.5"),
 	}
 }
@@ -154,6 +161,8 @@ func TestMovementDeltaMustMatchType(t *testing.T) {
 		{"sale_out", "-1"},
 		{"adjustment_out", "-0.001"},
 		{"writeoff", "-3"},
+		{"purchase_reversal", "-3"},
+		{"cost_adjustment", "0"},
 	}
 	for _, tt := range valid {
 		t.Run("valid "+tt.movementType, func(t *testing.T) {
@@ -175,6 +184,8 @@ func TestMovementDeltaMustMatchType(t *testing.T) {
 		{"outbound with positive delta", "sale_out", "1"},
 		{"zero inbound", "initial_stock", "0"},
 		{"zero outbound", "writeoff", "0"},
+		{"purchase reversal with positive delta", "purchase_reversal", "1"},
+		{"cost adjustment with quantity", "cost_adjustment", "1"},
 		{"unknown type", "transfer", "1"},
 	}
 	for _, tt := range invalid {
@@ -522,6 +533,46 @@ func TestMovementOriginAndReasonConstraints(t *testing.T) {
 		{
 			name:   "missing avg_cost_after",
 			mutate: func(p *store.CreateMovementParams) { p.AvgCostAfter = pgtype.Numeric{} },
+		},
+		{
+			name:   "missing avg_cost_before",
+			mutate: func(p *store.CreateMovementParams) { p.AvgCostBefore = pgtype.Numeric{} },
+		},
+		{
+			name:   "negative avg_cost_before",
+			mutate: func(p *store.CreateMovementParams) { p.AvgCostBefore = numeric("-1") },
+		},
+		{
+			name: "purchase_reversal without source_id",
+			mutate: func(p *store.CreateMovementParams) {
+				s := "purchase_reversal"
+				p.SourceType = &s
+				p.SourceID = nil
+			},
+		},
+		{
+			name: "purchase_reversal without reason",
+			mutate: func(p *store.CreateMovementParams) {
+				p.MovementType = "purchase_reversal"
+				p.QuantityDelta = numeric("-1")
+			},
+		},
+		{
+			name: "cost_adjustment without reason",
+			mutate: func(p *store.CreateMovementParams) {
+				p.MovementType = "cost_adjustment"
+				p.QuantityDelta = numeric("0")
+			},
+		},
+		{
+			name: "cost_adjustment with another unit cost",
+			mutate: func(p *store.CreateMovementParams) {
+				r := "typo"
+				p.MovementType = "cost_adjustment"
+				p.QuantityDelta = numeric("0")
+				p.Reason = &r
+				p.UnitCost = numeric("1")
+			},
 		},
 		{
 			name: "purchase without source_id",

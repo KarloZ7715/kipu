@@ -381,7 +381,7 @@ func (l ledger) sellLots(ctx context.Context, rules productRules, lines []SaleLi
 
 func (l ledger) sell(ctx context.Context, b *balance, line int, qtyMilli int64) (SaleAllocation, error) {
 	cost := b.avgMicros
-	row, err := l.record(ctx, b, entry{typ: MovementSaleOut, qtyMilli: -qtyMilli, unitCostMicros: cost})
+	row, err := l.record(ctx, b, entry{typ: MovementSaleOut, qtyMilli: -qtyMilli})
 	if err != nil {
 		return SaleAllocation{}, fmt.Errorf("line %d: %w", line, err)
 	}

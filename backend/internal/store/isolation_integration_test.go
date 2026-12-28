@@ -244,6 +244,19 @@ var tenantTables = []tenantTable{
 		},
 	},
 	{
+		name:     "purchase_reversals",
+		countAll: "SELECT count(*) FROM purchase_reversals",
+		countOf:  "SELECT count(*) FROM purchase_reversals WHERE tenant_id = $1",
+		// Reversals are append-only, like purchases.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE purchase_reversals SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreatePurchaseReversal(ctx, reversalParams(victim))
+			return err
+		},
+	},
+	{
 		name:     "sales",
 		countAll: "SELECT count(*) FROM sales",
 		countOf:  "SELECT count(*) FROM sales WHERE tenant_id = $1",
@@ -381,7 +394,7 @@ func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, vic
 	seed := func(prefix string) seededUser {
 		owner := seedStock(ctx, t, tx, seedInventoryOwner(ctx, t, tx, prefix))
 		// A sale needs an open cash session.
-		owner = seedCash(ctx, t, tx, seedPurchase(ctx, t, tx, owner))
+		owner = seedCash(ctx, t, tx, seedPurchaseReversal(ctx, t, tx, seedPurchase(ctx, t, tx, owner)))
 		return seedCustomer(ctx, t, tx, seedSale(ctx, t, tx, owner))
 	}
 	victim = seed("victim")

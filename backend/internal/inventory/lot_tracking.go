@@ -265,7 +265,7 @@ func assignLots(ctx context.Context, tx pgx.Tx, tenantID, productID uuid.UUID, b
 	for _, stock := range unbatched {
 		movements = append(movements, Movement{
 			LocationID: stock.LocationID, ProductID: productID, Type: MovementAdjustmentOut,
-			QtyMilli: -stock.QtyMilli, UnitCostMicros: costs[stock.LocationID], Reason: &reason,
+			QtyMilli: -stock.QtyMilli, Reason: &reason,
 		})
 	}
 	for _, a := range assignments {
@@ -273,9 +273,10 @@ func assignLots(ctx context.Context, tx pgx.Tx, tenantID, productID uuid.UUID, b
 		if err != nil {
 			return err
 		}
+		cost := costs[a.LocationID]
 		movements = append(movements, Movement{
 			LocationID: a.LocationID, ProductID: productID, BatchID: &batch.ID, Type: MovementAdjustmentIn,
-			QtyMilli: a.QtyMilli, UnitCostMicros: costs[a.LocationID], Reason: &reason,
+			QtyMilli: a.QtyMilli, UnitCostMicros: &cost, Reason: &reason,
 		})
 	}
 	_, err := ApplyMovements(ctx, tx, Source{Type: SourceLotAssignment}, movements)

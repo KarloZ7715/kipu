@@ -112,6 +112,7 @@ type InventoryMovement struct {
 	BalanceAfter  pgtype.Numeric
 	AvgCostAfter  pgtype.Numeric
 	AuthorizedBy  *uuid.UUID
+	AvgCostBefore pgtype.Numeric
 }
 
 type Location struct {
@@ -165,6 +166,7 @@ type Purchase struct {
 	TotalCents            int64
 	CreatedBy             uuid.UUID
 	CreatedAt             time.Time
+	InvoiceAttempt        int32
 }
 
 type PurchaseItem struct {
@@ -182,6 +184,15 @@ type PurchaseItem struct {
 	BaseUnitCost     pgtype.Numeric
 	LineTotalCents   int64
 	CreatedAt        time.Time
+}
+
+type PurchaseReversal struct {
+	TenantID   uuid.UUID
+	ID         uuid.UUID
+	PurchaseID uuid.UUID
+	Reason     string
+	CreatedBy  uuid.UUID
+	CreatedAt  time.Time
 }
 
 type Sale struct {

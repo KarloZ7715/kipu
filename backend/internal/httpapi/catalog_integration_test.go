@@ -968,6 +968,7 @@ func TestCatalogBatchPresentationsAtomicCreateCountsSearchAndBaseUnitLock(t *tes
 			CreatedBy:     env.ownerAID,
 			SourceType:    &sourceType,
 			BalanceAfter:  qty,
+			AvgCostBefore: cost,
 			AvgCostAfter:  cost,
 		})
 		return err

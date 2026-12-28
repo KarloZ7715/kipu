@@ -55,12 +55,14 @@ const (
 	SourceLotAssignment SourceType = "lot_assignment"
 	// SourceSupplierReturn sends a lot back to its supplier. See DisposeBatch.
 	SourceSupplierReturn SourceType = "supplier_return"
+	// SourcePurchaseReversal undoes a purchase. See ReversePurchase.
+	SourcePurchaseReversal SourceType = "purchase_reversal"
 )
 
 // Source identifies the document or operation that caused a batch of
-// movements. ID is required for SourcePurchase and SourceSale, must be nil
-// for SourceCatalogImport, SourceLotAssignment, and SourceSupplierReturn, and is
-// optional for SourceAdjustment.
+// movements. ID is required for SourcePurchase, SourcePurchaseReversal, and
+// SourceSale, must be nil for SourceCatalogImport, SourceLotAssignment, and
+// SourceSupplierReturn, and is optional for SourceAdjustment.
 type Source struct {
 	Type SourceType
 	ID   *uuid.UUID
@@ -71,7 +73,7 @@ func (s Source) validate() error {
 		return fmt.Errorf("%w: source_id must be nil or non-zero", ErrInvalidMovement)
 	}
 	switch s.Type {
-	case SourcePurchase, SourceSale:
+	case SourcePurchase, SourcePurchaseReversal, SourceSale:
 		if s.ID == nil {
 			return fmt.Errorf("%w: %s requires source_id", ErrInvalidMovement, s.Type)
 		}
@@ -87,8 +89,9 @@ func (s Source) validate() error {
 	return nil
 }
 
-// MovementType is the kind of a kardex movement. Inbound types add stock and
-// outbound types remove it; the migration enforces the same sign rule.
+// MovementType is the kind of a kardex movement. Inbound types add stock,
+// outbound types remove it, and MovementCostAdjustment only changes its cost; the
+// migration enforces the same sign rule.
 type MovementType string
 
 const (
@@ -99,9 +102,13 @@ const (
 	MovementSaleOut       MovementType = "sale_out"
 	MovementAdjustmentOut MovementType = "adjustment_out"
 	MovementWriteoff      MovementType = "writeoff"
+	// MovementCostAdjustment corrects an average cost. See AdjustCost.
+	MovementCostAdjustment MovementType = "cost_adjustment"
+	// MovementPurchaseReversal takes a purchase's stock out. See ReversePurchase.
+	MovementPurchaseReversal MovementType = "purchase_reversal"
 )
 
-// inbound reports, for each known type, whether it adds stock.
+// inbound reports, for each type ApplyMovements accepts, whether it adds stock.
 var inbound = map[MovementType]bool{
 	MovementInitialStock:  true,
 	MovementPurchaseIn:    true,
@@ -112,10 +119,17 @@ var inbound = map[MovementType]bool{
 	MovementWriteoff:      false,
 }
 
+func validMovementType(t MovementType) bool {
+	_, ok := inbound[t]
+	return ok || t == MovementCostAdjustment || t == MovementPurchaseReversal
+}
+
 var (
 	// ErrNoPrincipal is returned when the context has no authenticated user to
 	// record as the movements' author.
 	ErrNoPrincipal = errors.New("inventory: no authenticated user in context")
+	// ErrForbidden is returned when the user's role cannot correct costs.
+	ErrForbidden = errors.New("inventory: only an owner or admin can correct costs")
 	// ErrInvalidMovement is returned for a movement with an unknown type, a
 	// quantity whose sign does not match its type, or a value out of range.
 	ErrInvalidMovement = errors.New("inventory: invalid movement")
@@ -168,8 +182,11 @@ type Movement struct {
 	// QtyMilli is the signed change in the product's base unit, in
 	// thousandths: positive for inbound types, negative for outbound ones.
 	QtyMilli int64
-	// UnitCostMicros is the cost of one base unit, in millionths.
-	UnitCostMicros int64
+	// UnitCostMicros is the cost of one base unit, in millionths. Inbound types
+	// require it and average it in. It must be nil for outbound types, which
+	// leave at the balance's average cost. For adjustment_in it is optional: nil
+	// enters at the average cost and does not change it.
+	UnitCostMicros *int64
 	// Reason explains adjustments and writeoffs (required for adjustment_in,
 	// adjustment_out, and writeoff).
 	Reason *string
@@ -180,6 +197,19 @@ func requirePrincipal(ctx context.Context) (auth.Principal, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil {
 		return auth.Principal{}, ErrNoPrincipal
+	}
+	return principal, nil
+}
+
+// RequireCostManager returns the tenant and author of a cost correction, or
+// ErrForbidden unless they are an owner or admin.
+func RequireCostManager(ctx context.Context) (auth.Principal, error) {
+	principal, err := requirePrincipal(ctx)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	if !auth.HasRole(principal.Role, auth.RoleOwner, auth.RoleAdmin) {
+		return auth.Principal{}, ErrForbidden
 	}
 	return principal, nil
 }
@@ -216,6 +246,8 @@ func cleanReason(raw string) (reason, problem string) {
 	return reason, ""
 }
 
+func validCost(micros int64) bool { return micros >= 0 && micros <= maxCostMicros }
+
 func (m Movement) validate() (*string, error) {
 	in, ok := inbound[m.Type]
 	switch {
@@ -231,7 +263,11 @@ func (m Movement) validate() (*string, error) {
 		return nil, fmt.Errorf("%w: %s quantity must be negative", ErrInvalidMovement, m.Type)
 	case m.QtyMilli > maxQtyMilli || m.QtyMilli < -maxQtyMilli:
 		return nil, fmt.Errorf("%w: quantity out of range", ErrInvalidMovement)
-	case m.UnitCostMicros < 0 || m.UnitCostMicros > maxCostMicros:
+	case !in && m.UnitCostMicros != nil:
+		return nil, fmt.Errorf("%w: %s leaves at the average cost and takes no unit cost", ErrInvalidMovement, m.Type)
+	case in && m.UnitCostMicros == nil && m.Type != MovementAdjustmentIn:
+		return nil, fmt.Errorf("%w: %s requires a unit cost", ErrInvalidMovement, m.Type)
+	case m.UnitCostMicros != nil && !validCost(*m.UnitCostMicros):
 		return nil, fmt.Errorf("%w: unit cost out of range", ErrInvalidMovement)
 	}
 	return normalizeReason(m.Type, m.Reason)
@@ -255,10 +291,11 @@ func (m Movement) validate() (*string, error) {
 // must not have one (ErrBatchNotAllowed), except to receive a lot assignment.
 // Stock of an expired lot cannot leave here (ErrBatchExpired); see DisposeBatch.
 //
-// Each MovementPurchaseIn, and each lot assignment into a lot, recalculates stock_balances.avg_cost using moving
-// weighted average cost (adopting UnitCostMicros when prior stock is <= 0).
-// Other movement types leave avg_cost unchanged; opening stock should use
-// ApplyInitialStock.
+// A movement with a UnitCostMicros recalculates stock_balances.avg_cost using
+// moving weighted average cost (adopting UnitCostMicros when prior stock is <= 0).
+// One without it is recorded at the average cost read under the balance's lock,
+// which it leaves unchanged. Opening stock should use ApplyInitialStock, and cost
+// corrections AdjustCost or ReversePurchase.
 //
 // The returned rows are in the same order as movements.
 func ApplyMovements(ctx context.Context, tx pgx.Tx, source Source, movements []Movement) ([]store.InventoryMovement, error) {
@@ -269,8 +306,11 @@ func ApplyMovements(ctx context.Context, tx pgx.Tx, source Source, movements []M
 	if err := source.validate(); err != nil {
 		return nil, err
 	}
-	if source.Type == SourceSupplierReturn {
+	switch source.Type {
+	case SourceSupplierReturn:
 		return nil, fmt.Errorf("%w: a supplier return needs an approval", ErrInvalidMovement)
+	case SourcePurchaseReversal:
+		return nil, fmt.Errorf("%w: a purchase is reversed as a whole", ErrInvalidMovement)
 	}
 	reasons := make([]*string, len(movements))
 	for i, m := range movements {

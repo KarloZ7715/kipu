@@ -27,13 +27,14 @@ func TestApplyMovementsRequiresPrincipal(t *testing.T) {
 	}
 }
 
+func ptr(v int64) *int64 { return &v }
+
 func validMovement() Movement {
 	return Movement{
-		LocationID:     uuid.New(),
-		ProductID:      uuid.New(),
-		Type:           MovementSaleOut,
-		QtyMilli:       -1500,
-		UnitCostMicros: 1_250_500_000,
+		LocationID: uuid.New(),
+		ProductID:  uuid.New(),
+		Type:       MovementSaleOut,
+		QtyMilli:   -1500,
 	}
 }
 
@@ -41,16 +42,26 @@ func TestApplyMovementsRejectsInvalidMovementsBeforeTouchingTheDatabase(t *testi
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{TenantID: uuid.New(), UserID: uuid.New()})
 
 	tests := map[string]func(m *Movement){
-		"unknown type":              func(m *Movement) { m.Type = "transfer" },
-		"missing location":          func(m *Movement) { m.LocationID = uuid.Nil },
-		"missing product":           func(m *Movement) { m.ProductID = uuid.Nil },
-		"zero batch pointer":        func(m *Movement) { z := uuid.Nil; m.BatchID = &z },
-		"outbound with positive":    func(m *Movement) { m.QtyMilli = 1500 },
-		"outbound with zero":        func(m *Movement) { m.QtyMilli = 0 },
-		"inbound with negative":     func(m *Movement) { m.Type = MovementPurchaseIn },
-		"quantity out of range":     func(m *Movement) { m.QtyMilli = -maxQtyMilli - 1 },
-		"negative unit cost":        func(m *Movement) { m.UnitCostMicros = -1 },
-		"unit cost out of range":    func(m *Movement) { m.UnitCostMicros = maxCostMicros + 1 },
+		"unknown type":            func(m *Movement) { m.Type = "transfer" },
+		"missing location":        func(m *Movement) { m.LocationID = uuid.Nil },
+		"missing product":         func(m *Movement) { m.ProductID = uuid.Nil },
+		"zero batch pointer":      func(m *Movement) { z := uuid.Nil; m.BatchID = &z },
+		"outbound with positive":  func(m *Movement) { m.QtyMilli = 1500 },
+		"outbound with zero":      func(m *Movement) { m.QtyMilli = 0 },
+		"inbound with negative":   func(m *Movement) { m.Type = MovementPurchaseIn },
+		"quantity out of range":   func(m *Movement) { m.QtyMilli = -maxQtyMilli - 1 },
+		"outbound with unit cost": func(m *Movement) { m.UnitCostMicros = ptr(1) },
+		"purchase without cost":   func(m *Movement) { m.Type = MovementPurchaseIn; m.QtyMilli = 1000 },
+		"return without cost":     func(m *Movement) { m.Type = MovementReturnIn; m.QtyMilli = 1000 },
+		"initial without cost":    func(m *Movement) { m.Type = MovementInitialStock; m.QtyMilli = 1000 },
+		"negative unit cost":      func(m *Movement) { m.Type = MovementReturnIn; m.QtyMilli = 1000; m.UnitCostMicros = ptr(-1) },
+		"unit cost out of range": func(m *Movement) {
+			m.Type = MovementReturnIn
+			m.QtyMilli = 1000
+			m.UnitCostMicros = ptr(maxCostMicros + 1)
+		},
+		"cost adjustment":           func(m *Movement) { r := "typo"; m.Type = MovementCostAdjustment; m.QtyMilli = 0; m.Reason = &r },
+		"purchase reversal":         func(m *Movement) { r := "typo"; m.Type = MovementPurchaseReversal; m.Reason = &r },
 		"inbound quantity too big":  func(m *Movement) { m.Type = MovementPurchaseIn; m.QtyMilli = maxQtyMilli + 1 },
 		"adjustment without reason": func(m *Movement) { m.Type = MovementAdjustmentIn; m.QtyMilli = 1000; m.Reason = nil },
 		"writeoff without reason":   func(m *Movement) { m.Type = MovementWriteoff; m.QtyMilli = -1000; m.Reason = nil },
@@ -84,6 +95,7 @@ func TestSourceValidation(t *testing.T) {
 		"import with id":      {Type: SourceCatalogImport, ID: &id},
 		"adjustment zero id":  {Type: SourceAdjustment, ID: &zero},
 		"purchase zero id":    {Type: SourcePurchase, ID: &zero},
+		"reversal without id": {Type: SourcePurchaseReversal},
 	}
 	for name, src := range invalidSources {
 		t.Run(name, func(t *testing.T) {
@@ -114,6 +126,7 @@ func TestEveryMovementTypeHasADirection(t *testing.T) {
 		}
 		if in {
 			m.QtyMilli = 1
+			m.UnitCostMicros = ptr(0)
 		} else {
 			m.QtyMilli = -1
 		}

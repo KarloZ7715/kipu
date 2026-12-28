@@ -22,6 +22,12 @@ const dateLayout = "2006-01-02"
 // colombiaTZ avoids depending on OS tzdata when validating purchased_on dates.
 var colombiaTZ = time.FixedZone("COT", -5*3600)
 
+// Values of Purchase.Status.
+const (
+	StatusReceived = "received"
+	StatusReversed = "reversed"
+)
+
 // Purchase is a posted purchase reception header with joined display names.
 type Purchase struct {
 	ID                    uuid.UUID
@@ -36,6 +42,8 @@ type Purchase struct {
 	CreatedBy             uuid.UUID
 	CreatedByName         string
 	CreatedAt             time.Time
+	// Reversal is set when Status is StatusReversed.
+	Reversal *PurchaseReversal
 }
 
 // PurchaseItem is one posted reception line linked 1:1 to its kardex movement.
@@ -152,7 +160,7 @@ func ListPurchases(ctx context.Context, db database.Beginner, tenantID uuid.UUID
 		}
 		items := make([]Purchase, len(rows))
 		for i, r := range rows {
-			items[i] = purchaseFromListRow(r)
+			items[i] = purchaseFromStore(store.GetPurchaseRow(r))
 		}
 		page = PurchasePage{Items: items, Total: total}
 		return nil
@@ -345,7 +353,7 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 				ProductID:      pr.ProductID,
 				Type:           inventory.MovementPurchaseIn,
 				QtyMilli:       amts.baseQtyMilli,
-				UnitCostMicros: amts.baseUnitCostMicros,
+				UnitCostMicros: &amts.baseUnitCostMicros,
 			}
 		}
 
@@ -455,7 +463,7 @@ func loadPurchaseDetail(ctx context.Context, q *store.Queries, tenantID, id uuid
 		items[i] = it
 	}
 	return PurchaseDetail{
-		Purchase: purchaseFromGetRow(header),
+		Purchase: purchaseFromStore(header),
 		Items:    items,
 	}, nil
 }
@@ -505,8 +513,8 @@ func formatDate(d pgtype.Date) string {
 	return d.Time.Format(dateLayout)
 }
 
-func purchaseFromGetRow(r store.GetPurchaseRow) Purchase {
-	return Purchase{
+func purchaseFromStore(r store.GetPurchaseRow) Purchase {
+	p := Purchase{
 		ID:                    r.ID,
 		SupplierID:            r.SupplierID,
 		SupplierName:          r.SupplierName,
@@ -520,23 +528,17 @@ func purchaseFromGetRow(r store.GetPurchaseRow) Purchase {
 		CreatedByName:         r.CreatedByName,
 		CreatedAt:             r.CreatedAt,
 	}
-}
-
-func purchaseFromListRow(r store.ListPurchasesFilteredRow) Purchase {
-	return Purchase{
-		ID:                    r.ID,
-		SupplierID:            r.SupplierID,
-		SupplierName:          r.SupplierName,
-		LocationID:            r.LocationID,
-		LocationName:          r.LocationName,
-		SupplierInvoiceNumber: r.SupplierInvoiceNumber,
-		PurchasedOn:           formatDate(r.PurchasedOn),
-		Status:                r.Status,
-		TotalCents:            r.TotalCents,
-		CreatedBy:             r.CreatedBy,
-		CreatedByName:         r.CreatedByName,
-		CreatedAt:             r.CreatedAt,
+	if r.ReversalID != nil {
+		p.Status = StatusReversed
+		p.Reversal = &PurchaseReversal{
+			ID:            *r.ReversalID,
+			Reason:        *r.ReversalReason,
+			CreatedBy:     *r.ReversedBy,
+			CreatedByName: *r.ReversedByName,
+			CreatedAt:     *r.ReversedAt,
+		}
 	}
+	return p
 }
 
 func purchaseItemFromStore(r store.ListPurchaseItemsRow) (PurchaseItem, error) {
