@@ -156,8 +156,8 @@ func (q *Queries) CreatePresentation(ctx context.Context, arg CreatePresentation
 
 const createProduct = `-- name: CreateProduct :one
 
-INSERT INTO products (tenant_id, category_id, name, base_unit, min_stock, allow_negative_stock)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO products (tenant_id, category_id, name, base_unit, min_stock, allow_negative_stock, requires_lot, is_medicine)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, is_active, created_at, updated_at, requires_lot, is_medicine
 `
 
@@ -168,6 +168,8 @@ type CreateProductParams struct {
 	BaseUnit           string
 	MinStock           pgtype.Numeric
 	AllowNegativeStock *bool
+	RequiresLot        bool
+	IsMedicine         bool
 }
 
 // Products ------------------------------------------------------------------
@@ -179,6 +181,8 @@ func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (P
 		arg.BaseUnit,
 		arg.MinStock,
 		arg.AllowNegativeStock,
+		arg.RequiresLot,
+		arg.IsMedicine,
 	)
 	var i Product
 	err := row.Scan(
@@ -328,6 +332,8 @@ SELECT
     p.name AS product_name,
     p.base_unit,
     p.is_active AS product_is_active,
+    p.requires_lot,
+    p.is_medicine,
     pp.name AS presentation_name,
     pp.conversion_factor,
     pp.barcode,
@@ -352,6 +358,8 @@ type GetPresentationByBarcodeRow struct {
 	ProductName          string
 	BaseUnit             string
 	ProductIsActive      bool
+	RequiresLot          bool
+	IsMedicine           bool
 	PresentationName     string
 	ConversionFactor     pgtype.Numeric
 	Barcode              *string
@@ -372,6 +380,8 @@ func (q *Queries) GetPresentationByBarcode(ctx context.Context, arg GetPresentat
 		&i.ProductName,
 		&i.BaseUnit,
 		&i.ProductIsActive,
+		&i.RequiresLot,
+		&i.IsMedicine,
 		&i.PresentationName,
 		&i.ConversionFactor,
 		&i.Barcode,
@@ -820,6 +830,8 @@ SELECT
     p.name AS product_name,
     p.base_unit,
     p.is_active AS product_is_active,
+    p.requires_lot,
+    p.is_medicine,
     pp.name AS presentation_name,
     pp.conversion_factor,
     pp.barcode,
@@ -858,6 +870,8 @@ type SearchSellablePresentationsRow struct {
 	ProductName          string
 	BaseUnit             string
 	ProductIsActive      bool
+	RequiresLot          bool
+	IsMedicine           bool
 	PresentationName     string
 	ConversionFactor     pgtype.Numeric
 	Barcode              *string
@@ -889,6 +903,8 @@ func (q *Queries) SearchSellablePresentations(ctx context.Context, arg SearchSel
 			&i.ProductName,
 			&i.BaseUnit,
 			&i.ProductIsActive,
+			&i.RequiresLot,
+			&i.IsMedicine,
 			&i.PresentationName,
 			&i.ConversionFactor,
 			&i.Barcode,
@@ -1032,6 +1048,8 @@ type UpdateProductParams struct {
 	ID                 uuid.UUID
 }
 
+// UpdateProduct leaves out requires_lot and is_medicine, which only change
+// through UpdateProductLotFlags.
 func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) (Product, error) {
 	row := q.db.QueryRow(ctx, updateProduct,
 		arg.CategoryID,

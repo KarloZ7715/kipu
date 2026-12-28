@@ -70,6 +70,66 @@ func (b *BatchCreateCategoriesBatchResults) Close() error {
 	return b.br.Close()
 }
 
+const batchCreateInventoryBatches = `-- name: BatchCreateInventoryBatches :batchexec
+INSERT INTO inventory_batches (tenant_id, id, product_id, lot_code, expires_on, created_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type BatchCreateInventoryBatchesBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type BatchCreateInventoryBatchesParams struct {
+	TenantID  uuid.UUID
+	ID        uuid.UUID
+	ProductID uuid.UUID
+	LotCode   string
+	ExpiresOn pgtype.Date
+	CreatedBy uuid.UUID
+}
+
+// BatchCreateInventoryBatches fails on a lot that already exists, so it is only
+// for products created in the same transaction.
+func (q *Queries) BatchCreateInventoryBatches(ctx context.Context, arg []BatchCreateInventoryBatchesParams) *BatchCreateInventoryBatchesBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.TenantID,
+			a.ID,
+			a.ProductID,
+			a.LotCode,
+			a.ExpiresOn,
+			a.CreatedBy,
+		}
+		batch.Queue(batchCreateInventoryBatches, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &BatchCreateInventoryBatchesBatchResults{br, len(arg), false}
+}
+
+func (b *BatchCreateInventoryBatchesBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *BatchCreateInventoryBatchesBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
 const batchCreateMovements = `-- name: BatchCreateMovements :batchexec
 INSERT INTO inventory_movements (
     tenant_id, location_id, product_id, batch_id, movement_type,
@@ -216,8 +276,8 @@ func (b *BatchCreatePresentationsBatchResults) Close() error {
 }
 
 const batchCreateProducts = `-- name: BatchCreateProducts :batchexec
-INSERT INTO products (tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO products (tenant_id, id, category_id, name, base_unit, min_stock, allow_negative_stock, requires_lot, is_medicine)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type BatchCreateProductsBatchResults struct {
@@ -234,6 +294,8 @@ type BatchCreateProductsParams struct {
 	BaseUnit           string
 	MinStock           pgtype.Numeric
 	AllowNegativeStock *bool
+	RequiresLot        bool
+	IsMedicine         bool
 }
 
 func (q *Queries) BatchCreateProducts(ctx context.Context, arg []BatchCreateProductsParams) *BatchCreateProductsBatchResults {
@@ -247,6 +309,8 @@ func (q *Queries) BatchCreateProducts(ctx context.Context, arg []BatchCreateProd
 			a.BaseUnit,
 			a.MinStock,
 			a.AllowNegativeStock,
+			a.RequiresLot,
+			a.IsMedicine,
 		}
 		batch.Queue(batchCreateProducts, vals...)
 	}

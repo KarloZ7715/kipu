@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	// moduleLots is the tenants.enabled_modules entry for lots and expiry dates.
-	moduleLots = "lots"
+	// ModuleLots is the tenants.enabled_modules entry for lots and expiry dates.
+	ModuleLots = "lots"
 
 	// lotAssignmentReason is shown to users in the kardex.
 	lotAssignmentReason = "Activación del control por lotes"
@@ -201,6 +201,19 @@ func ConfigureLotTracking(ctx context.Context, db database.Beginner, productID u
 	return result, err
 }
 
+// RequireLotsModule returns ErrLotsModuleDisabled unless the tenant has the lots
+// module. tx must be scoped to tenantID.
+func RequireLotsModule(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+	enabled, err := store.New(tx).TenantHasModule(ctx, store.TenantHasModuleParams{TenantID: tenantID, Module: ModuleLots})
+	if err != nil {
+		return fmt.Errorf("inventory: check lots module: %w", err)
+	}
+	if !enabled {
+		return ErrLotsModuleDisabled
+	}
+	return nil
+}
+
 // timedOut reports whether err is lock_timeout (lock_not_available) or
 // statement_timeout (query_canceled) ending a statement.
 func timedOut(err error) bool {
@@ -211,12 +224,8 @@ func timedOut(err error) bool {
 // assignLots moves all stock without a lot into lots. balances are all of the
 // product's, locked, and assignments are in lot code order.
 func assignLots(ctx context.Context, tx pgx.Tx, tenantID, productID uuid.UUID, balances []*balance, assignments []LotAssignment) error {
-	enabled, err := store.New(tx).TenantHasModule(ctx, store.TenantHasModuleParams{TenantID: tenantID, Module: moduleLots})
-	if err != nil {
-		return fmt.Errorf("inventory: check lots module: %w", err)
-	}
-	if !enabled {
-		return ErrLotsModuleDisabled
+	if err := RequireLotsModule(ctx, tx, tenantID); err != nil {
+		return err
 	}
 
 	var negative, unbatched []LocationStock
@@ -269,6 +278,6 @@ func assignLots(ctx context.Context, tx pgx.Tx, tenantID, productID uuid.UUID, b
 			QtyMilli: a.QtyMilli, UnitCostMicros: costs[a.LocationID], Reason: &reason,
 		})
 	}
-	_, err = ApplyMovements(ctx, tx, Source{Type: SourceLotAssignment}, movements)
+	_, err := ApplyMovements(ctx, tx, Source{Type: SourceLotAssignment}, movements)
 	return err
 }

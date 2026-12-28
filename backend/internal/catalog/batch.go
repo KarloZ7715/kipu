@@ -47,7 +47,8 @@ func (e *BatchConflictError) Unwrap() error { return e.Err }
 
 // BatchCreate validates and inserts categories, products, and presentations
 // inside tx using pipelined pgx batches. tx must come from database.WithTenant
-// for tenantID, and the caller must roll tx back on any error.
+// for tenantID, and the caller must roll tx back on any error. The caller also
+// checks the lots module (inventory.RequireLotsModule) before tracking lots.
 func BatchCreate(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -93,6 +94,8 @@ func BatchCreate(
 			BaseUnit:           p.Input.BaseUnit,
 			MinStock:           minStock,
 			AllowNegativeStock: p.Input.AllowNegativeStock,
+			RequiresLot:        p.Input.RequiresLot,
+			IsMedicine:         p.Input.IsMedicine,
 		})
 	}
 

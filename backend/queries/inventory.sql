@@ -210,6 +210,12 @@ INSERT INTO inventory_batches (tenant_id, product_id, lot_code, expires_on, crea
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT ON CONSTRAINT inventory_batches_lot_key DO NOTHING;
 
+-- BatchCreateInventoryBatches fails on a lot that already exists, so it is only
+-- for products created in the same transaction.
+-- name: BatchCreateInventoryBatches :batchexec
+INSERT INTO inventory_batches (tenant_id, id, product_id, lot_code, expires_on, created_by)
+VALUES ($1, $2, $3, $4, $5, $6);
+
 -- name: GetInventoryBatchByLot :one
 SELECT * FROM inventory_batches
 WHERE tenant_id = $1 AND product_id = $2 AND lot_code = $3;
@@ -244,8 +250,8 @@ WHERE sb.tenant_id = sqlc.arg(tenant_id)
   AND (sb.batch_id IS NOT NULL OR NOT p.requires_lot)
 ORDER BY b.expires_on ASC NULLS FIRST, b.created_at, b.id, l.name, sb.location_id;
 
--- ListExpiringBatches returns lots with stock that already expired or expire
--- within some days.
+-- ListExpiringBatches returns lots with stock that expire within some days or,
+-- when include_expired is set, already expired.
 -- name: ListExpiringBatches :many
 SELECT b.id AS batch_id,
        b.lot_code,
@@ -266,9 +272,27 @@ JOIN locations AS l
     ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
 WHERE b.tenant_id = sqlc.arg(tenant_id)
   AND b.expires_on <= business_date(now()) + sqlc.arg(within_days)::integer
+  AND (sqlc.arg(include_expired)::boolean OR b.expires_on >= business_date(now()))
   AND sb.quantity > 0
   AND (sqlc.narg(location_id)::uuid IS NULL OR sb.location_id = sqlc.narg(location_id)::uuid)
-ORDER BY b.expires_on ASC, b.lot_code ASC, b.id, l.name, sb.location_id;
+ORDER BY b.expires_on ASC, b.lot_code ASC, b.id, l.name, sb.location_id
+LIMIT sqlc.arg(row_limit)
+OFFSET sqlc.arg(row_offset);
+
+-- name: CountExpiringBatches :one
+SELECT count(*)
+FROM inventory_batches AS b
+JOIN stock_balances AS sb
+    ON sb.tenant_id = b.tenant_id AND sb.product_id = b.product_id AND sb.batch_id = b.id
+WHERE b.tenant_id = sqlc.arg(tenant_id)
+  AND b.expires_on <= business_date(now()) + sqlc.arg(within_days)::integer
+  AND (sqlc.arg(include_expired)::boolean OR b.expires_on >= business_date(now()))
+  AND sb.quantity > 0
+  AND (sqlc.narg(location_id)::uuid IS NULL OR sb.location_id = sqlc.narg(location_id)::uuid);
+
+-- BusinessToday is the day that decides whether a lot expired.
+-- name: BusinessToday :one
+SELECT business_date(now())::date AS today;
 
 -- Product rules ---------------------------------------------------------------
 

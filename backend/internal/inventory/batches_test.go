@@ -138,3 +138,17 @@ func TestSaleLineRejectsBadPicks(t *testing.T) {
 		}
 	}
 }
+
+func TestParseQuantity(t *testing.T) {
+	for raw, want := range map[string]int64{"1": 1_000, "0.001": 1, "12.5": 12_500, "99999999999.999": maxQtyMilli} {
+		if got, err := ParseQuantity(raw); err != nil || got != want {
+			t.Errorf("ParseQuantity(%q) = %d, %v; want %d", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"", "0", "0.000", "-1", "+1", ".5", "1.", "1.0001", "1,5", "1.2.3", "1e3", "100000000000"} {
+		var invalid *ValidationError
+		if got, err := ParseQuantity(raw); !errors.As(err, &invalid) || invalid.Field != "quantity" {
+			t.Errorf("ParseQuantity(%q) = %d, %v; want a quantity error", raw, got, err)
+		}
+	}
+}

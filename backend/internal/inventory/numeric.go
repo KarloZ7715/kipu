@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -80,3 +82,22 @@ func movingAverageCost(qtyMilli, avgMicros, inQtyMilli, inCostMicros int64) (int
 	value.Add(value, new(big.Int).Mul(big.NewInt(inQtyMilli), big.NewInt(inCostMicros)))
 	return roundHalfUpDiv(value, big.NewInt(qtyMilli+inQtyMilli))
 }
+
+// ParseQuantity returns a positive quantity, such as "12.5", in thousandths. It
+// returns a *ValidationError for more than 11 integer digits or 3 decimals.
+func ParseQuantity(raw string) (int64, error) {
+	whole, frac, hasDot := strings.Cut(raw, ".")
+	digits := whole + frac + strings.Repeat("0", max(0, qtyExp-len(frac)))
+	if len(whole) < 1 || len(whole) > qtyIntDigits || len(frac) > qtyExp || (hasDot && frac == "") ||
+		strings.Trim(digits, "0123456789") != "" {
+		return 0, &ValidationError{Field: "quantity", Message: "must be a number with up to 11 digits and 3 decimals"}
+	}
+	milli, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || milli == 0 {
+		return 0, &ValidationError{Field: "quantity", Message: "must be greater than zero"}
+	}
+	return milli, nil
+}
+
+// FormatQuantity formats thousandths with exactly 3 decimals.
+func FormatQuantity(milli int64) string { return formatScaledInt(milli, qtyExp) }

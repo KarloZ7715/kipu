@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/KarloZ7715/kipu/backend/internal/database"
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
 	"github.com/KarloZ7715/kipu/backend/internal/pos"
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
@@ -109,6 +110,8 @@ type Product struct {
 	BaseUnit           string
 	MinStock           string
 	AllowNegativeStock *bool
+	RequiresLot        bool
+	IsMedicine         bool
 	IsActive           bool
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
@@ -143,6 +146,8 @@ type LookupResult struct {
 	ProductName          string
 	BaseUnit             string
 	ProductIsActive      bool
+	RequiresLot          bool
+	IsMedicine           bool
 	PresentationName     string
 	ConversionFactor     string
 	Barcode              *string
@@ -177,7 +182,11 @@ type ProductInput struct {
 	BaseUnit           string
 	MinStock           string
 	AllowNegativeStock *bool
-	IsActive           bool
+	// RequiresLot and IsMedicine only apply when creating a product. Existing
+	// ones change through inventory.ConfigureLotTracking, which moves their stock.
+	RequiresLot bool
+	IsMedicine  bool
+	IsActive    bool
 }
 
 // PresentationInput holds validated fields for creating or updating a presentation.
@@ -463,7 +472,8 @@ func GetProduct(ctx context.Context, db database.Beginner, tenantID, id uuid.UUI
 }
 
 // CreateProduct validates and inserts a new product together with any optional
-// initial presentations inside a single transaction within tenantID.
+// initial presentations inside a single transaction within tenantID. Tracking it
+// by lot needs the lots module (inventory.ErrLotsModuleDisabled).
 func CreateProduct(ctx context.Context, db database.Beginner, tenantID uuid.UUID, in ProductInput, initialPresentations []PresentationInput) (ProductDetail, error) {
 	cleanName, minStock, err := validateProductInput(in)
 	if err != nil {
@@ -500,6 +510,11 @@ func CreateProduct(ctx context.Context, db database.Beginner, tenantID uuid.UUID
 
 	var out ProductDetail
 	err = database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
+		if in.RequiresLot {
+			if err := inventory.RequireLotsModule(ctx, tx, tenantID); err != nil {
+				return err
+			}
+		}
 		q := store.New(tx)
 		row, err := q.CreateProduct(ctx, store.CreateProductParams{
 			TenantID:           tenantID,
@@ -508,6 +523,8 @@ func CreateProduct(ctx context.Context, db database.Beginner, tenantID uuid.UUID
 			BaseUnit:           in.BaseUnit,
 			MinStock:           minStock,
 			AllowNegativeStock: in.AllowNegativeStock,
+			RequiresLot:        in.RequiresLot,
+			IsMedicine:         in.IsMedicine,
 		})
 		if err != nil {
 			return mapWriteError("create product", err)
@@ -567,7 +584,8 @@ func CreateProduct(ctx context.Context, db database.Beginner, tenantID uuid.UUID
 	return out, err
 }
 
-// UpdateProduct validates and replaces a product within tenantID. Changing
+// UpdateProduct validates and replaces a product within tenantID, except for how
+// its lots are tracked (in.RequiresLot and in.IsMedicine are ignored). Changing
 // base_unit is rejected with ErrBaseUnitLocked while any presentation,
 // inventory movement, or stock balance references the product.
 func UpdateProduct(ctx context.Context, db database.Beginner, tenantID, id uuid.UUID, in ProductInput) (Product, error) {
@@ -848,6 +866,9 @@ func validateProductInput(in ProductInput) (string, pgtype.Numeric, error) {
 	if !IsValidBaseUnit(in.BaseUnit) {
 		return "", pgtype.Numeric{}, invalid("base_unit", "must be one of: unit, kg, g, l, ml, m")
 	}
+	if in.IsMedicine && !in.RequiresLot {
+		return "", pgtype.Numeric{}, invalid("requires_lot", "a medicine must be tracked by lot")
+	}
 	minStockStr := in.MinStock
 	if minStockStr == "" {
 		minStockStr = "0"
@@ -1045,6 +1066,8 @@ func productFromStore(r store.Product) (Product, error) {
 		BaseUnit:           r.BaseUnit,
 		MinStock:           minStock,
 		AllowNegativeStock: r.AllowNegativeStock,
+		RequiresLot:        r.RequiresLot,
+		IsMedicine:         r.IsMedicine,
 		IsActive:           r.IsActive,
 		CreatedAt:          r.CreatedAt,
 		UpdatedAt:          r.UpdatedAt,
@@ -1078,7 +1101,7 @@ func presentationFromStore(r store.ProductPresentation) (Presentation, error) {
 
 func lookupFromBarcodeRow(r store.GetPresentationByBarcodeRow) (LookupResult, error) {
 	return buildLookupResult(
-		r.PresentationID, r.ProductID, r.ProductName, r.BaseUnit, r.ProductIsActive,
+		r.PresentationID, r.ProductID, r.ProductName, r.BaseUnit, r.ProductIsActive, r.RequiresLot, r.IsMedicine,
 		r.PresentationName, r.ConversionFactor, r.Barcode, r.SalePriceCents,
 		r.PriceIncludesTax, r.TaxType, r.TaxRate, r.PresentationIsActive,
 	)
@@ -1086,7 +1109,7 @@ func lookupFromBarcodeRow(r store.GetPresentationByBarcodeRow) (LookupResult, er
 
 func lookupFromSearchRow(r store.SearchSellablePresentationsRow) (LookupResult, error) {
 	return buildLookupResult(
-		r.PresentationID, r.ProductID, r.ProductName, r.BaseUnit, r.ProductIsActive,
+		r.PresentationID, r.ProductID, r.ProductName, r.BaseUnit, r.ProductIsActive, r.RequiresLot, r.IsMedicine,
 		r.PresentationName, r.ConversionFactor, r.Barcode, r.SalePriceCents,
 		r.PriceIncludesTax, r.TaxType, r.TaxRate, r.PresentationIsActive,
 	)
@@ -1095,7 +1118,7 @@ func lookupFromSearchRow(r store.SearchSellablePresentationsRow) (LookupResult, 
 func buildLookupResult(
 	presentationID, productID uuid.UUID,
 	productName, baseUnit string,
-	productIsActive bool,
+	productIsActive, requiresLot, isMedicine bool,
 	presentationName string,
 	conversionFactor pgtype.Numeric,
 	barcode *string,
@@ -1119,6 +1142,8 @@ func buildLookupResult(
 		ProductName:          productName,
 		BaseUnit:             baseUnit,
 		ProductIsActive:      productIsActive,
+		RequiresLot:          requiresLot,
+		IsMedicine:           isMedicine,
 		PresentationName:     presentationName,
 		ConversionFactor:     factor,
 		Barcode:              barcode,

@@ -206,7 +206,11 @@ func TestSellStockSplitsAcrossLotsByExpiry(t *testing.T) {
 
 	suggestion, err := inventory.SuggestFEFO(f.ctx(t), tx, f.tenantID, f.products[0], f.locationID, 15_000)
 	wantPicks := []inventory.BatchPick{{BatchID: a, QtyMilli: 10_000}, {BatchID: b, QtyMilli: 5_000}}
-	if err != nil || suggestion.MissingMilli != 0 || !slices.Equal(suggestion.Picks, wantPicks) {
+	gotPicks := make([]inventory.BatchPick, len(suggestion.Picks))
+	for i, p := range suggestion.Picks {
+		gotPicks[i] = p.BatchPick
+	}
+	if err != nil || suggestion.MissingMilli != 0 || !slices.Equal(gotPicks, wantPicks) || suggestion.Picks[0].LotCode != "A" {
 		t.Fatalf("SuggestFEFO() = %+v, %v; want %+v", suggestion, err, wantPicks)
 	}
 
@@ -607,12 +611,13 @@ func TestConfigureLotTracking(t *testing.T) {
 	}
 	for within, want := range map[int32]int{0: 2, 89: 2, 90: 3} {
 		expiring, err := inventory.ListExpiringBatches(f.ctx(t), tx, f.tenantID, inventory.ExpiringFilter{WithinDays: within})
-		if err != nil || len(expiring) != want || expiring[0].LotCode != "A" || expiring[0].DaysLeft != -5 {
+		if err != nil || expiring.Total != int64(want) || len(expiring.Items) != want ||
+			expiring.Items[0].LotCode != "A" || expiring.Items[0].DaysLeft != -5 {
 			t.Errorf("expiring within %d days = %+v, %v; want %d", within, expiring, err, want)
 		}
 	}
 	expiring, err := inventory.ListExpiringBatches(f.ctx(t), tx, f.tenantID, inventory.ExpiringFilter{WithinDays: 90, LocationID: &other.locationID})
-	if err != nil || len(expiring) != 1 || expiring[0].Quantity != "3.000" {
+	if err != nil || len(expiring.Items) != 1 || expiring.Items[0].Quantity != "3.000" {
 		t.Errorf("expiring at one location = %+v, %v", expiring, err)
 	}
 

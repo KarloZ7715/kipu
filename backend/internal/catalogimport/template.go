@@ -37,7 +37,7 @@ func GenerateCSV() ([]byte, error) {
 }
 
 // GenerateXLSX builds an XLSX template with:
-//   - SheetDataName: headers only, text format on Barcode, dropdowns on Base Unit and Tax.
+//   - SheetDataName: headers only, with the text format and dropdowns of Columns.
 //   - SheetInstructionsName: column guide and example rows so examples are never imported by mistake.
 func GenerateXLSX() ([]byte, error) {
 	f := excelize.NewFile()
@@ -58,7 +58,7 @@ func GenerateXLSX() ([]byte, error) {
 	}
 
 	textStyle, err := f.NewStyle(&excelize.Style{
-		NumFmt: 49, // "@" text format so barcodes never turn into scientific notation
+		NumFmt: 49, // "@" text format so Excel keeps what the user types
 	})
 	if err != nil {
 		return nil, fmt.Errorf("catalogimport: create text style: %w", err)
@@ -76,9 +76,20 @@ func GenerateXLSX() ([]byte, error) {
 		if err := f.SetColWidth(SheetDataName, colName, colName, col.Width); err != nil {
 			return nil, fmt.Errorf("catalogimport: set col width %s: %w", colName, err)
 		}
-		if col.Key == ColBarcode {
-			if err := f.SetCellStyle(SheetDataName, colName+"2", fmt.Sprintf("%s%d", colName, MaxRows+1), textStyle); err != nil {
-				return nil, fmt.Errorf("catalogimport: set barcode text style: %w", err)
+		first, last := colName+"2", fmt.Sprintf("%s%d", colName, MaxRows+1)
+		if col.Text {
+			if err := f.SetCellStyle(SheetDataName, first, last, textStyle); err != nil {
+				return nil, fmt.Errorf("catalogimport: set text style of %s: %w", col.Key, err)
+			}
+		}
+		if len(col.Options) > 0 {
+			dropdown := excelize.NewDataValidation(true)
+			dropdown.Sqref = first + ":" + last
+			if err := dropdown.SetDropList(col.Options); err != nil {
+				return nil, fmt.Errorf("catalogimport: set dropdown of %s: %w", col.Key, err)
+			}
+			if err := f.AddDataValidation(SheetDataName, dropdown); err != nil {
+				return nil, fmt.Errorf("catalogimport: add dropdown of %s: %w", col.Key, err)
 			}
 		}
 	}
@@ -100,25 +111,6 @@ func GenerateXLSX() ([]byte, error) {
 		ActivePane:  "bottomLeft",
 	}); err != nil {
 		return nil, fmt.Errorf("catalogimport: freeze header row: %w", err)
-	}
-
-	// Add Excel dropdown validations for Base Unit (col C) and Tax (col H).
-	unitDV := excelize.NewDataValidation(true)
-	unitDV.Sqref = fmt.Sprintf("C2:C%d", MaxRows+1)
-	if err := unitDV.SetDropList([]string{"unit", "kg", "g", "l", "ml", "m"}); err != nil {
-		return nil, fmt.Errorf("catalogimport: set unit dropdown: %w", err)
-	}
-	if err := f.AddDataValidation(SheetDataName, unitDV); err != nil {
-		return nil, fmt.Errorf("catalogimport: add unit validation: %w", err)
-	}
-
-	taxDV := excelize.NewDataValidation(true)
-	taxDV.Sqref = fmt.Sprintf("H2:H%d", MaxRows+1)
-	if err := taxDV.SetDropList([]string{"Excluido", "Exento", "5%", "19%", "INC 8%"}); err != nil {
-		return nil, fmt.Errorf("catalogimport: set tax dropdown: %w", err)
-	}
-	if err := f.AddDataValidation(SheetDataName, taxDV); err != nil {
-		return nil, fmt.Errorf("catalogimport: add tax validation: %w", err)
 	}
 
 	// Build Instructions sheet with column reference and examples.
@@ -155,6 +147,8 @@ func GenerateXLSX() ([]byte, error) {
 		[]string{"Agua Mineral 600 ml", "Bebidas", "unit", "Unidad", "1", "7701234567890", "2500", "Excluido", "1400", "24"},
 		[]string{"Agua Mineral 600 ml", "Bebidas", "unit", "Paca x24", "24", "7701234567891", "54000", "Excluido", "31200", "3"},
 		[]string{"Café Molido Artesanal", "Despensa", "kg", "Libra 500 g", "0,5", "", "18500", "5%", "12000", "10"},
+		[]string{"Acetaminofén 500 mg", "Medicamentos", "unit", "Caja x100", "100", "7701234567892", "25000", "Excluido", "15000", "5", "L2401", "31/12/2027", "Sí", "Sí"},
+		[]string{"Acetaminofén 500 mg", "Medicamentos", "unit", "Caja x100", "100", "7701234567892", "25000", "Excluido", "15000", "8", "L2402", "30/06/2028", "Sí", "Sí"},
 	)
 
 	for rowIdx, row := range guideRows {

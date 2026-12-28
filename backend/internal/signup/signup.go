@@ -1,9 +1,10 @@
-// Package signup creates new businesses. The operator command uses it today,
-// and public registration will reuse it.
+// Package signup creates new businesses and chooses their optional modules. The
+// operator command uses it today, and public registration will reuse it.
 package signup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 	"github.com/KarloZ7715/kipu/backend/internal/cash"
 	"github.com/KarloZ7715/kipu/backend/internal/database"
 	"github.com/KarloZ7715/kipu/backend/internal/fiscal"
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
 
@@ -91,4 +93,35 @@ func createBusiness(ctx context.Context, db database.Beginner, tenantID uuid.UUI
 		return Business{}, err
 	}
 	return business, nil
+}
+
+var (
+	// ErrBusinessNotFound is returned for an unknown tenant.
+	ErrBusinessNotFound = errors.New("signup: business not found")
+	// ErrUnknownModule is returned for a module that Kipu does not have.
+	ErrUnknownModule = errors.New("signup: unknown module")
+)
+
+// SetModule turns an optional module of a business on or off, and returns the
+// ones left on. Turning off inventory.ModuleLots only keeps more products from
+// being tracked by lot; the ones that already are stay that way.
+func SetModule(ctx context.Context, db database.Beginner, tenantID uuid.UUID, module string, enabled bool) ([]string, error) {
+	if module != inventory.ModuleLots {
+		return nil, fmt.Errorf("%w %q; use %s", ErrUnknownModule, module, inventory.ModuleLots)
+	}
+	var modules []string
+	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
+		var err error
+		modules, err = store.New(tx).SetTenantModule(ctx, store.SetTenantModuleParams{
+			TenantID: tenantID, Module: module, Enabled: enabled,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBusinessNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("signup: set module: %w", err)
+		}
+		return nil
+	})
+	return modules, err
 }

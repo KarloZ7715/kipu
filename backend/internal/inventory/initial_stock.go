@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
@@ -59,6 +61,50 @@ type initialBalanceAcc struct {
 	totalQtyMilli  int64
 	totalValueNano *big.Int // sum(QtyMilli * UnitCostMicros), scale 10^-9 currency
 	zeroQtyCost    int64
+}
+
+// NewBatch is a lot of a product created in the same transaction.
+type NewBatch struct {
+	ProductID uuid.UUID
+	LotCode   string
+	ExpiresOn time.Time
+}
+
+// CreateInitialBatches creates lots of products that the same transaction
+// created, in one round trip, and returns their IDs in order. Lots must not
+// repeat. Use GetOrCreateBatch for products that may already have lots.
+func CreateInitialBatches(ctx context.Context, tx pgx.Tx, batches []NewBatch) ([]uuid.UUID, error) {
+	principal, err := requirePrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(batches) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, len(batches))
+	params := make([]store.BatchCreateInventoryBatchesParams, len(batches))
+	for i, b := range batches {
+		code, err := NormalizeLotCode(b.LotCode)
+		if err != nil {
+			return nil, err
+		}
+		if err := ValidateExpiresOn(b.ExpiresOn); err != nil {
+			return nil, err
+		}
+		ids[i] = uuid.New()
+		params[i] = store.BatchCreateInventoryBatchesParams{
+			TenantID:  principal.TenantID,
+			ID:        ids[i],
+			ProductID: b.ProductID,
+			LotCode:   code,
+			ExpiresOn: pgtype.Date{Time: calendarDay(b.ExpiresOn), Valid: true},
+			CreatedBy: principal.UserID,
+		}
+	}
+	if err := execBatch("lot", store.New(tx).BatchCreateInventoryBatches(ctx, params)); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // ApplyInitialStock records opening initial_stock kardex movements and creates

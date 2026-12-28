@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -196,7 +197,7 @@ func TestAuthLoginMeAndLogoutFlow(t *testing.T) {
 			t.Fatalf("GET /auth/me = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 		}
 		me := decodePrincipal(t, rec)
-		if me != got {
+		if !reflect.DeepEqual(me, got) {
 			t.Fatalf("GET /auth/me = %+v, want %+v", me, got)
 		}
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
 	"github.com/KarloZ7715/kipu/backend/internal/catalog"
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
 )
 
 // CategoryBody is the JSON representation of a catalog category.
@@ -43,6 +44,8 @@ type ProductBody struct {
 	BaseUnit           string     `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Base inventory unit."`
 	MinStock           string     `json:"min_stock" doc:"Minimum stock threshold as a 3-decimal string."`
 	AllowNegativeStock *bool      `json:"allow_negative_stock" doc:"Optional override of the tenant's negative stock policy."`
+	RequiresLot        bool       `json:"requires_lot" doc:"Whether its stock is tracked by lot and expiry date."`
+	IsMedicine         bool       `json:"is_medicine" doc:"Whether it is a medicine, which is always tracked by lot."`
 	IsActive           bool       `json:"is_active" doc:"Whether the product is active."`
 	CreatedAt          time.Time  `json:"created_at" doc:"Creation timestamp."`
 	UpdatedAt          time.Time  `json:"updated_at" doc:"Last update timestamp."`
@@ -108,6 +111,8 @@ type LookupResultBody struct {
 	ProductName          string    `json:"product_name" doc:"Product name."`
 	BaseUnit             string    `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Product base unit."`
 	ProductIsActive      bool      `json:"product_is_active" doc:"Whether the product is active."`
+	RequiresLot          bool      `json:"requires_lot" doc:"Whether the product's stock is tracked by lot and expiry date."`
+	IsMedicine           bool      `json:"is_medicine" doc:"Whether the product is a medicine."`
 	PresentationName     string    `json:"presentation_name" doc:"Presentation name."`
 	ConversionFactor     string    `json:"conversion_factor" doc:"Base units per presentation as a 3-decimal string."`
 	Barcode              *string   `json:"barcode" doc:"Presentation barcode."`
@@ -179,6 +184,8 @@ type createProductInput struct {
 		BaseUnit           string                     `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Base inventory unit."`
 		MinStock           string                     `json:"min_stock,omitempty" required:"false" default:"0" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Minimum stock threshold as a decimal string."`
 		AllowNegativeStock *bool                      `json:"allow_negative_stock,omitempty" doc:"Optional override of the tenant's negative stock policy."`
+		RequiresLot        bool                       `json:"requires_lot,omitempty" required:"false" default:"false" doc:"Track stock by lot and expiry date. Needs the lots module. Change it later with PUT /products/{id}/lot-tracking."`
+		IsMedicine         bool                       `json:"is_medicine,omitempty" required:"false" default:"false" doc:"Whether it is a medicine. Needs requires_lot."`
 		Presentations      []presentationCreateFields `json:"presentations,omitempty" maxItems:"50" doc:"Optional initial presentations created atomically with the product."`
 	}
 }
@@ -416,6 +423,8 @@ func registerProductOps(api huma.API, db auth.DB, tags []string, readRoles, writ
 			BaseUnit:           in.Body.BaseUnit,
 			MinStock:           in.Body.MinStock,
 			AllowNegativeStock: in.Body.AllowNegativeStock,
+			RequiresLot:        in.Body.RequiresLot,
+			IsMedicine:         in.Body.IsMedicine,
 			IsActive:           true,
 		}, initialPresentations)
 		if err != nil {
@@ -448,6 +457,7 @@ func registerProductOps(api huma.API, db auth.DB, tags []string, readRoles, writ
 		Method:      http.MethodPut,
 		Path:        "/products/{id}",
 		Summary:     "Update a product",
+		Description: "Replaces a product, except for requires_lot and is_medicine, which only change with PUT /products/{id}/lot-tracking.",
 		Tags:        tags,
 		Security:    writeRoles,
 	}, func(ctx context.Context, in *updateProductInput) (*ProductOutput, error) {
@@ -693,6 +703,8 @@ func mapCatalogError(err error) error {
 	}
 
 	switch {
+	case errors.Is(err, inventory.ErrLotsModuleDisabled):
+		return errLotsModuleDisabled()
 	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrProductNotFound):
 		return huma.Error404NotFound("Resource not found.")
 	case errors.Is(err, catalog.ErrCategoryNotFound):
@@ -768,6 +780,8 @@ func productBody(p catalog.Product) ProductBody {
 		BaseUnit:           p.BaseUnit,
 		MinStock:           p.MinStock,
 		AllowNegativeStock: p.AllowNegativeStock,
+		RequiresLot:        p.RequiresLot,
+		IsMedicine:         p.IsMedicine,
 		IsActive:           p.IsActive,
 		CreatedAt:          p.CreatedAt,
 		UpdatedAt:          p.UpdatedAt,
@@ -798,6 +812,8 @@ func lookupBody(r catalog.LookupResult) LookupResultBody {
 		ProductName:          r.ProductName,
 		BaseUnit:             r.BaseUnit,
 		ProductIsActive:      r.ProductIsActive,
+		RequiresLot:          r.RequiresLot,
+		IsMedicine:           r.IsMedicine,
 		PresentationName:     r.PresentationName,
 		ConversionFactor:     r.ConversionFactor,
 		Barcode:              r.Barcode,

@@ -13,6 +13,49 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const businessToday = `-- name: BusinessToday :one
+SELECT business_date(now())::date AS today
+`
+
+// BusinessToday is the day that decides whether a lot expired.
+func (q *Queries) BusinessToday(ctx context.Context) (pgtype.Date, error) {
+	row := q.db.QueryRow(ctx, businessToday)
+	var today pgtype.Date
+	err := row.Scan(&today)
+	return today, err
+}
+
+const countExpiringBatches = `-- name: CountExpiringBatches :one
+SELECT count(*)
+FROM inventory_batches AS b
+JOIN stock_balances AS sb
+    ON sb.tenant_id = b.tenant_id AND sb.product_id = b.product_id AND sb.batch_id = b.id
+WHERE b.tenant_id = $1
+  AND b.expires_on <= business_date(now()) + $2::integer
+  AND ($3::boolean OR b.expires_on >= business_date(now()))
+  AND sb.quantity > 0
+  AND ($4::uuid IS NULL OR sb.location_id = $4::uuid)
+`
+
+type CountExpiringBatchesParams struct {
+	TenantID       uuid.UUID
+	WithinDays     int32
+	IncludeExpired bool
+	LocationID     *uuid.UUID
+}
+
+func (q *Queries) CountExpiringBatches(ctx context.Context, arg CountExpiringBatchesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiringBatches,
+		arg.TenantID,
+		arg.WithinDays,
+		arg.IncludeExpired,
+		arg.LocationID,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createMovement = `-- name: CreateMovement :one
 
 
@@ -229,15 +272,21 @@ JOIN locations AS l
     ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
 WHERE b.tenant_id = $1
   AND b.expires_on <= business_date(now()) + $2::integer
+  AND ($3::boolean OR b.expires_on >= business_date(now()))
   AND sb.quantity > 0
-  AND ($3::uuid IS NULL OR sb.location_id = $3::uuid)
+  AND ($4::uuid IS NULL OR sb.location_id = $4::uuid)
 ORDER BY b.expires_on ASC, b.lot_code ASC, b.id, l.name, sb.location_id
+LIMIT $6
+OFFSET $5
 `
 
 type ListExpiringBatchesParams struct {
-	TenantID   uuid.UUID
-	WithinDays int32
-	LocationID *uuid.UUID
+	TenantID       uuid.UUID
+	WithinDays     int32
+	IncludeExpired bool
+	LocationID     *uuid.UUID
+	RowOffset      int32
+	RowLimit       int32
 }
 
 type ListExpiringBatchesRow struct {
@@ -253,10 +302,17 @@ type ListExpiringBatchesRow struct {
 	Quantity     pgtype.Numeric
 }
 
-// ListExpiringBatches returns lots with stock that already expired or expire
-// within some days.
+// ListExpiringBatches returns lots with stock that expire within some days or,
+// when include_expired is set, already expired.
 func (q *Queries) ListExpiringBatches(ctx context.Context, arg ListExpiringBatchesParams) ([]ListExpiringBatchesRow, error) {
-	rows, err := q.db.Query(ctx, listExpiringBatches, arg.TenantID, arg.WithinDays, arg.LocationID)
+	rows, err := q.db.Query(ctx, listExpiringBatches,
+		arg.TenantID,
+		arg.WithinDays,
+		arg.IncludeExpired,
+		arg.LocationID,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

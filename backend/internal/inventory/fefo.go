@@ -76,6 +76,7 @@ type SaleAllocation struct {
 // lot is the stock of one lot at one location while it is being allocated.
 type lot struct {
 	batchID   uuid.UUID
+	code      string // only set by SuggestFEFO
 	expiresOn time.Time
 	createdAt time.Time
 	expired   bool
@@ -113,9 +114,16 @@ func allocateFEFO(lots []*lot, qtyMilli int64) (picks []BatchPick, missingMilli 
 	return picks, qtyMilli
 }
 
+// SuggestedPick is a pick with what identifies its lot to a person.
+type SuggestedPick struct {
+	BatchPick
+	LotCode   string
+	ExpiresOn time.Time
+}
+
 // FEFOSuggestion is how a quantity would be taken from lots right now.
 type FEFOSuggestion struct {
-	Picks []BatchPick
+	Picks []SuggestedPick
 	// MissingMilli is the part that unexpired lots cannot cover.
 	MissingMilli int64
 }
@@ -148,7 +156,16 @@ func SuggestFEFO(ctx context.Context, db database.Beginner, tenantID, productID,
 		if err != nil {
 			return err
 		}
-		suggestion.Picks, suggestion.MissingMilli = allocateFEFO(lots, qtyMilli)
+		picks, missing := allocateFEFO(lots, qtyMilli)
+		byID := make(map[uuid.UUID]*lot, len(lots))
+		for _, l := range lots {
+			byID[l.batchID] = l
+		}
+		suggestion = FEFOSuggestion{Picks: make([]SuggestedPick, len(picks)), MissingMilli: missing}
+		for i, p := range picks {
+			l := byID[p.BatchID]
+			suggestion.Picks[i] = SuggestedPick{BatchPick: p, LotCode: l.code, ExpiresOn: l.expiresOn}
+		}
 		return nil
 	})
 	return suggestion, err
@@ -167,8 +184,12 @@ func lotsFromRows(rows []store.ListProductBatchesRow) ([]*lot, error) {
 		if err != nil {
 			return nil, fmt.Errorf("inventory: read stock of lot %s: %w", r.BatchID, err)
 		}
+		code := ""
+		if r.LotCode != nil {
+			code = *r.LotCode
+		}
 		lots = append(lots, &lot{
-			batchID: *r.BatchID, expiresOn: r.ExpiresOn.Time, createdAt: *r.BatchCreatedAt,
+			batchID: *r.BatchID, code: code, expiresOn: r.ExpiresOn.Time, createdAt: *r.BatchCreatedAt,
 			expired: r.IsExpired, availableMilli: available,
 		})
 	}

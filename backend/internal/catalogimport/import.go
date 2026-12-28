@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -55,6 +56,10 @@ type SampleRow struct {
 	TaxRate           string `json:"tax_rate"`
 	InitialCostMicros *int64 `json:"initial_cost_micros,omitempty"`
 	InitialStockMilli *int64 `json:"initial_stock_milli,omitempty"`
+	LotCode           string `json:"lot_code,omitempty"`
+	ExpiresOn         string `json:"expires_on,omitempty"`
+	RequiresLot       bool   `json:"requires_lot"`
+	IsMedicine        bool   `json:"is_medicine"`
 }
 
 // Summary aggregates counts for a validation report.
@@ -81,6 +86,7 @@ type CommitResult struct {
 	CategoriesCreated    int `json:"categories_created"`
 	ProductsCreated      int `json:"products_created"`
 	PresentationsCreated int `json:"presentations_created"`
+	BatchesCreated       int `json:"batches_created"`
 	MovementsCreated     int `json:"movements_created"`
 	BalancesCreated      int `json:"balances_created"`
 }
@@ -113,11 +119,16 @@ type parsedRow struct {
 	costMicros   int64
 	hasStock     bool
 	stockMilli   int64
-	hasFieldErr  bool
-}
-
-func (r *parsedRow) opensBalance() bool {
-	return r.stockMilli > 0 || r.costMicros > 0
+	// lotCode and expiresOn are zero when their cell is blank or invalid.
+	hasLotCell    bool
+	lotCode       string
+	hasExpiryCell bool
+	expiresOn     time.Time
+	// requiresLot and isMedicine are nil when blank or invalid.
+	requiresLot *bool
+	isMedicine  *bool
+	// failed holds the columns with an invalid value.
+	failed map[ColumnKey]bool
 }
 
 type importPlan struct {
@@ -127,9 +138,12 @@ type importPlan struct {
 	productRows      []int
 	presentations    []catalog.BatchPresentationInput
 	presentationRows []int
+	lots             []plannedLot
 	stockItems       []inventory.InitialStockItem
-	movementsCount   int
-	balancesCount    int
+	// stockLots holds the lot of each of stockItems.
+	stockLots      []lotKey
+	movementsCount int
+	balancesCount  int
 }
 
 // Validate parses and validates data against the tenant's current catalog and
@@ -150,7 +164,7 @@ func Validate(ctx context.Context, db database.Beginner, tenantID uuid.UUID, dat
 }
 
 // Commit parses, re-validates under a per-tenant transaction advisory lock,
-// and atomically inserts categories, products, presentations, and initial
+// and atomically inserts categories, products, presentations, lots, and initial
 // stock inside a single database.WithTenant transaction.
 func Commit(ctx context.Context, db database.Beginner, tenantID uuid.UUID, data []byte) (CommitResult, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
@@ -188,6 +202,9 @@ func Commit(ctx context.Context, db database.Beginner, tenantID uuid.UUID, data 
 			return err
 		}
 
+		if err := plan.createLots(ctx, tx); err != nil {
+			return err
+		}
 		if err := inventory.ApplyInitialStock(ctx, tx, inventory.Source{
 			Type: inventory.SourceCatalogImport,
 		}, plan.stockItems); err != nil {
@@ -198,6 +215,7 @@ func Commit(ctx context.Context, db database.Beginner, tenantID uuid.UUID, data 
 			CategoriesCreated:    len(plan.categories),
 			ProductsCreated:      len(plan.products),
 			PresentationsCreated: len(plan.presentations),
+			BatchesCreated:       len(plan.lots),
 			MovementsCreated:     plan.movementsCount,
 			BalancesCreated:      plan.balancesCount,
 		}
@@ -288,6 +306,16 @@ type productGroup struct {
 	categoryVal string
 	categoryRow int
 	rows        []*parsedRow
+	// presentations holds the first row of each presentation.
+	presentations []*parsedRow
+	requiresLot   bool
+	isMedicine    bool
+}
+
+// opensBalance reports whether r creates a stock balance. Without stock, a cost
+// has no lot to belong to.
+func (g *productGroup) opensBalance(r *parsedRow) bool {
+	return r.stockMilli > 0 || (r.costMicros > 0 && !g.requiresLot)
 }
 
 func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []rawRow) (ValidationReport, importPlan, error) {
@@ -327,23 +355,26 @@ func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []raw
 	}
 
 	parsed := make([]*parsedRow, 0, len(rawRows))
-	firstBarcodeRow := make(map[string]int, len(rawRows))
+	firstBarcodeRow := make(map[string]*parsedRow, len(rawRows))
 
 	for _, rr := range rawRows {
 		pr := parseSingleRow(rr, ec)
 		parsed = append(parsed, pr)
 		if pr.barcode != nil {
 			code := *pr.barcode
-			if prevRow, dup := firstBarcodeRow[code]; dup {
+			prev, repeated := firstBarcodeRow[code]
+			switch {
+			case !repeated:
+				firstBarcodeRow[code] = pr
+			case pr.nameKey == "" || pr.nameKey != prev.nameKey || pr.presentation != prev.presentation:
+				// The rows of one presentation share its barcode.
 				ec.addError(RowError{
 					Row:        pr.rowNum,
 					Column:     string(ColBarcode),
 					Code:       "duplicate_barcode_in_file",
 					Value:      code,
-					RelatedRow: prevRow,
+					RelatedRow: prev.rowNum,
 				})
-			} else {
-				firstBarcodeRow[code] = pr.rowNum
 			}
 		}
 	}
@@ -373,6 +404,25 @@ func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []raw
 				})
 			}
 		}
+	}
+
+	var today time.Time
+	if slices.ContainsFunc(parsed, (*parsedRow).usesLots) {
+		err := inventory.RequireLotsModule(ctx, tx, tenantID)
+		if errors.Is(err, inventory.ErrLotsModuleDisabled) {
+			return ValidationReport{}, importPlan{}, &FileError{
+				Code:    CodeLotsModuleDisabled,
+				Message: "the lots module is not enabled for this business",
+			}
+		}
+		if err != nil {
+			return ValidationReport{}, importPlan{}, err
+		}
+		day, err := q.BusinessToday(ctx)
+		if err != nil {
+			return ValidationReport{}, importPlan{}, fmt.Errorf("catalogimport: get business day: %w", err)
+		}
+		today = day.Time
 	}
 
 	// Group rows by normalized product name (preserving accents).
@@ -443,6 +493,7 @@ func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []raw
 
 	needsLocation := false
 	productsWithStock := 0
+	presentationCount := 0
 
 	for _, g := range groupOrder {
 		if g.baseUnit == "" {
@@ -453,33 +504,14 @@ func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []raw
 			})
 		}
 
-		seenPresNames := make(map[string]int, len(g.rows))
-		productHasStock := false
+		g.resolveLots(today, ec)
+		g.resolvePresentations(ec)
+		presentationCount += len(g.presentations)
 
-		for i, pr := range g.rows {
-			if i >= catalog.MaxInitialPresentations {
-				ec.addError(RowError{
-					Row:    pr.rowNum,
-					Column: string(ColPresentation),
-					Code:   "too_many_presentations",
-					Value:  pr.presentation,
-				})
-			}
-			if pr.presentation != "" {
-				if prevRow, dup := seenPresNames[pr.presentation]; dup {
-					ec.addError(RowError{
-						Row:        pr.rowNum,
-						Column:     string(ColPresentation),
-						Code:       "duplicate_presentation_in_product",
-						Value:      pr.presentation,
-						RelatedRow: prevRow,
-					})
-				} else {
-					seenPresNames[pr.presentation] = pr.rowNum
-				}
-			}
+		productHasStock := false
+		for _, pr := range g.rows {
 			productHasStock = productHasStock || pr.stockMilli > 0
-			needsLocation = needsLocation || pr.opensBalance()
+			needsLocation = needsLocation || g.opensBalance(pr)
 		}
 
 		if productHasStock {
@@ -529,7 +561,7 @@ func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []raw
 		if len(sample) >= MaxSampleRows {
 			break
 		}
-		if pr.hasFieldErr || pr.nameKey == "" {
+		if len(pr.failed) > 0 || pr.nameKey == "" {
 			continue
 		}
 		g := groupsByKey[pr.nameKey]
@@ -543,6 +575,12 @@ func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []raw
 			SalePriceCents:   pr.salePrice,
 			TaxType:          pr.taxType,
 			TaxRate:          pr.taxRate,
+			LotCode:          pr.lotCode,
+			RequiresLot:      g.requiresLot,
+			IsMedicine:       g.isMedicine,
+		}
+		if !pr.expiresOn.IsZero() {
+			sr.ExpiresOn = pr.expiresOn.Format(time.DateOnly)
 		}
 		if pr.barcode != nil {
 			sr.Barcode = *pr.barcode
@@ -561,7 +599,7 @@ func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []raw
 		Summary: Summary{
 			Rows:              len(rawRows),
 			Products:          len(groupOrder),
-			Presentations:     len(rawRows),
+			Presentations:     presentationCount,
 			NewCategories:     newCatNames,
 			ProductsWithStock: productsWithStock,
 		},
@@ -581,27 +619,31 @@ func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []raw
 		categoryRows:     newCatRows,
 		products:         make([]catalog.BatchProductInput, 0, len(groupOrder)),
 		productRows:      make([]int, 0, len(groupOrder)),
-		presentations:    make([]catalog.BatchPresentationInput, 0, len(parsed)),
-		presentationRows: make([]int, 0, len(parsed)),
+		presentations:    make([]catalog.BatchPresentationInput, 0, presentationCount),
+		presentationRows: make([]int, 0, presentationCount),
 		stockItems:       make([]inventory.InitialStockItem, 0, len(parsed)),
+		stockLots:        make([]lotKey, 0, len(parsed)),
 	}
 
-	balancedProducts := make(map[uuid.UUID]struct{})
+	balances := make(map[lotKey]struct{})
+	lots := make(map[lotKey]struct{})
 
 	for _, g := range groupOrder {
 		plan.products = append(plan.products, catalog.BatchProductInput{
 			ID: g.id,
 			Input: catalog.ProductInput{
-				CategoryID: g.categoryID,
-				Name:       g.name,
-				BaseUnit:   g.baseUnit,
-				MinStock:   "0",
-				IsActive:   true,
+				CategoryID:  g.categoryID,
+				Name:        g.name,
+				BaseUnit:    g.baseUnit,
+				MinStock:    "0",
+				RequiresLot: g.requiresLot,
+				IsMedicine:  g.isMedicine,
+				IsActive:    true,
 			},
 		})
 		plan.productRows = append(plan.productRows, g.rows[0].rowNum)
 
-		for _, pr := range g.rows {
+		for _, pr := range g.presentations {
 			plan.presentations = append(plan.presentations, catalog.BatchPresentationInput{
 				ID:        uuid.New(),
 				ProductID: g.id,
@@ -617,22 +659,30 @@ func buildPlan(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rawRows []raw
 				},
 			})
 			plan.presentationRows = append(plan.presentationRows, pr.rowNum)
+		}
 
-			if pr.opensBalance() {
+		for _, pr := range g.rows {
+			lot := lotKey{productID: g.id, code: pr.lotCode}
+			if _, planned := lots[lot]; !planned && lot.code != "" {
+				lots[lot] = struct{}{}
+				plan.lots = append(plan.lots, plannedLot{lotKey: lot, expiresOn: pr.expiresOn})
+			}
+			if g.opensBalance(pr) {
 				plan.stockItems = append(plan.stockItems, inventory.InitialStockItem{
 					LocationID:     defaultLocationID,
 					ProductID:      g.id,
 					QtyMilli:       pr.stockMilli,
 					UnitCostMicros: pr.costMicros,
 				})
+				plan.stockLots = append(plan.stockLots, lot)
 				if pr.stockMilli > 0 {
 					plan.movementsCount++
 				}
-				balancedProducts[g.id] = struct{}{}
+				balances[lot] = struct{}{}
 			}
 		}
 	}
-	plan.balancesCount = len(balancedProducts)
+	plan.balancesCount = len(balances)
 
 	return report, plan, nil
 }
@@ -642,9 +692,9 @@ func hasInvalidText(s string) bool {
 }
 
 func parseSingleRow(rr rawRow, ec *errorCollector) *parsedRow {
-	pr := &parsedRow{rowNum: rr.RowNumber}
+	pr := &parsedRow{rowNum: rr.RowNumber, failed: make(map[ColumnKey]bool)}
 	fail := func(col ColumnKey, code, value string) {
-		pr.hasFieldErr = true
+		pr.failed[col] = true
 		ec.addError(RowError{Row: rr.RowNumber, Column: string(col), Code: code, Value: value})
 	}
 
@@ -829,6 +879,46 @@ func parseSingleRow(rr rawRow, ec *errorCollector) *parsedRow {
 			}
 		}
 	}
+
+	// Lot and expiry date. What the product requires is checked by resolveLots.
+	if lotCell, ok := rr.Cells[ColLotCode]; ok {
+		pr.hasLotCell = true
+		if lotCell.ErrCode != "" {
+			fail(ColLotCode, lotCell.ErrCode, lotCell.Value)
+		} else if code, lErr := parseLotCodeCell(lotCell.Value, lotCell.IsNumeric); lErr != "" {
+			fail(ColLotCode, lErr, cleanDisplayText(lotCell.Value))
+		} else {
+			pr.lotCode = code
+		}
+	}
+	if expiryCell, ok := rr.Cells[ColExpiresOn]; ok {
+		pr.hasExpiryCell = true
+		if expiryCell.ErrCode != "" {
+			fail(ColExpiresOn, expiryCell.ErrCode, expiryCell.Value)
+		} else if day, eErr := parseExpiryCell(expiryCell.Value, expiryCell.IsNumeric); eErr != "" {
+			fail(ColExpiresOn, eErr, cleanDisplayText(expiryCell.Value))
+		} else {
+			pr.expiresOn = day
+		}
+	}
+	parseFlag := func(col ColumnKey) *bool {
+		cell, ok := rr.Cells[col]
+		if !ok {
+			return nil
+		}
+		if cell.ErrCode != "" {
+			fail(col, cell.ErrCode, cell.Value)
+			return nil
+		}
+		value, ok := parseBoolCell(cell.Value)
+		if !ok {
+			fail(col, "invalid_boolean", cleanDisplayText(cell.Value))
+			return nil
+		}
+		return &value
+	}
+	pr.requiresLot = parseFlag(ColRequiresLot)
+	pr.isMedicine = parseFlag(ColIsMedicine)
 
 	return pr
 }
