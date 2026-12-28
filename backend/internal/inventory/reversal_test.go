@@ -1,7 +1,6 @@
 package inventory
 
 import (
-	"errors"
 	"math/big"
 	"slices"
 	"testing"
@@ -26,7 +25,7 @@ func TestReversalTargetPlan(t *testing.T) {
 			wantAvg: []int64{225 * peso, 50 * peso},
 		},
 		"only purchase restores the cost before it": {
-			target:  reversalTarget{balance: &balance{qtyMilli: 3 * unit, avgMicros: 333_333}, lines: []reversalLine{{unit, peso}, {2 * unit, 0}}, avgBefore: 7},
+			target:  reversalTarget{balance: &balance{qtyMilli: 3 * unit, avgMicros: 333_333}, lines: []reversalLine{{unit, peso}, {2 * unit, 0}}, restoreAvg: 7},
 			wantAvg: []int64{0, 7},
 		},
 		"negative dust becomes zero": {
@@ -42,7 +41,7 @@ func TestReversalTargetPlan(t *testing.T) {
 			wantCode: []ReversalBlockerCode{BlockerNegativeValue},
 		},
 		"largest positive dust without stock": {
-			target:  reversalTarget{balance: &balance{qtyMilli: unit, avgMicros: peso + 10}, lines: []reversalLine{{unit, peso}}, avgBefore: 5},
+			target:  reversalTarget{balance: &balance{qtyMilli: unit, avgMicros: peso + 10}, lines: []reversalLine{{unit, peso}}, restoreAvg: 5},
 			wantAvg: []int64{5},
 		},
 		"past the positive dust without stock": {
@@ -66,6 +65,39 @@ func TestReversalTargetPlan(t *testing.T) {
 			target:   reversalTarget{balance: &balance{qtyMilli: 15 * unit, avgMicros: 700 * peso}, lines: []reversalLine{{10 * unit, 100 * peso}}, qtyBefore: -5 * unit},
 			wantCode: []ReversalBlockerCode{BlockerStockDepletedSince},
 		},
+		"dust scales with the peak balance": {
+			target:  reversalTarget{balance: &balance{qtyMilli: 2 * unit, avgMicros: peso}, lines: []reversalLine{{unit, 2*peso + 1_000}}, peakQty: 100 * unit},
+			wantAvg: []int64{0},
+		},
+		"past the dust of the peak balance": {
+			target:   reversalTarget{balance: &balance{qtyMilli: 2 * unit, avgMicros: peso}, lines: []reversalLine{{unit, 2*peso + 1_001}}, peakQty: 100 * unit},
+			wantCode: []ReversalBlockerCode{BlockerNegativeValue},
+		},
+		"undisturbed restores the exact cost": {
+			target: reversalTarget{
+				balance: &balance{qtyMilli: 3_000_001 * unit, avgMicros: 33_333_322}, lines: []reversalLine{{3_000_000 * unit, 33_333_333}},
+				undisturbed: true, restoreQty: unit, restoreAvg: peso,
+			},
+			wantAvg: []int64{peso},
+		},
+		"undisturbed at another quantity is computed": {
+			target: reversalTarget{
+				balance: &balance{qtyMilli: 15 * unit, avgMicros: 150 * peso}, lines: []reversalLine{{10 * unit, 200 * peso}},
+				undisturbed: true, restoreQty: 15 * unit, restoreAvg: 75 * peso,
+			},
+			wantAvg: []int64{50 * peso},
+		},
+		"average out of range": {
+			target:   reversalTarget{balance: &balance{qtyMilli: 2 * unit, avgMicros: maxCostMicros}, lines: []reversalLine{{unit, 0}}},
+			wantCode: []ReversalBlockerCode{BlockerCostOutOfRange},
+		},
+		"only an intermediate average out of range": {
+			target: reversalTarget{
+				balance: &balance{qtyMilli: 3 * unit, avgMicros: maxCostMicros/3 + 1},
+				lines:   []reversalLine{{2 * unit, 0}, {unit, maxCostMicros}}, restoreAvg: 5,
+			},
+			wantAvg: []int64{maxCostMicros, 5},
+		},
 		"values far beyond int64": {
 			target:  reversalTarget{balance: &balance{qtyMilli: maxQtyMilli, avgMicros: maxCostMicros}, lines: []reversalLine{{maxQtyMilli - unit, maxCostMicros}}},
 			wantAvg: []int64{maxCostMicros},
@@ -73,16 +105,11 @@ func TestReversalTargetPlan(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			avg, codes, err := tt.target.plan()
-			if err != nil || !slices.Equal(avg, tt.wantAvg) || !slices.Equal(codes, tt.wantCode) {
-				t.Fatalf("plan() = %v, %v, %v; want %v, %v", avg, codes, err, tt.wantAvg, tt.wantCode)
+			avg, codes := tt.target.plan()
+			if !slices.Equal(avg, tt.wantAvg) || !slices.Equal(codes, tt.wantCode) {
+				t.Fatalf("plan() = %v, %v; want %v, %v", avg, codes, tt.wantAvg, tt.wantCode)
 			}
 		})
-	}
-
-	tooHigh := reversalTarget{balance: &balance{qtyMilli: 2 * unit, avgMicros: maxCostMicros}, lines: []reversalLine{{unit, 0}}}
-	if _, _, err := tooHigh.plan(); !errors.Is(err, ErrInvalidMovement) {
-		t.Fatalf("average out of range: error = %v, want ErrInvalidMovement", err)
 	}
 }
 
@@ -90,6 +117,7 @@ func TestEveryReversalBlockerHasARemedy(t *testing.T) {
 	for _, code := range []ReversalBlockerCode{
 		BlockerInsufficientQuantity, BlockerNegativeValue, BlockerValueWithoutStock,
 		BlockerStockDepletedSince, BlockerCostCorrectedSince, BlockerBatchExpired,
+		BlockerCostOutOfRange,
 	} {
 		if info := reversalBlockers[code]; info.remedy == "" || info.message == "" {
 			t.Errorf("%s has no remedy or message", code)

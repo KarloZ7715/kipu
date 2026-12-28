@@ -14,7 +14,8 @@ import (
 
 // dustMicros is how far the average cost of a balance may have drifted from
 // rounding. Each movement rounds it by up to half a millionth, so this covers at
-// least 20 of them.
+// least 20 of them. The drift in value scales with the most stock that was
+// averaged, not with what is left, so it is multiplied by the peak balance.
 const dustMicros = 10
 
 // ErrReversalBlocked matches *ReversalBlockedError with errors.Is.
@@ -40,6 +41,9 @@ const (
 	BlockerCostCorrectedSince ReversalBlockerCode = "cost_corrected_since"
 	// BlockerBatchExpired: expired stock only leaves through DisposeBatch.
 	BlockerBatchExpired ReversalBlockerCode = "batch_expired"
+	// BlockerCostOutOfRange: the value left is too high for the stock left to
+	// carry as an average cost.
+	BlockerCostOutOfRange ReversalBlockerCode = "cost_out_of_range"
 )
 
 // ReversalRemedy is what to do instead of a blocked reversal.
@@ -62,6 +66,7 @@ var reversalBlockers = map[ReversalBlockerCode]struct {
 	BlockerValueWithoutStock:    {RemedyCostAdjustment, "reversing would leave value without stock"},
 	BlockerStockDepletedSince:   {RemedyCostAdjustment, "the stock ran out around or after the purchase, so its average cost no longer carries it"},
 	BlockerCostCorrectedSince:   {RemedyCostAdjustment, "the average cost was corrected after the purchase"},
+	BlockerCostOutOfRange:       {RemedyCostAdjustment, "the average cost of the remaining stock would be out of range"},
 	BlockerBatchExpired:         {RemedyDisposeBatch, "the lot is expired and needs a supervisor's approval to leave"},
 }
 
@@ -117,9 +122,18 @@ type reversalLine struct {
 type reversalTarget struct {
 	balance *balance
 	lines   []reversalLine
-	// qtyBefore and avgBefore are the balance just before the first line.
+	// qtyBefore is the stock just before the first line.
 	qtyBefore int64
-	avgBefore int64
+	// restoreAvg is the cost to go back to, and restoreQty the stock it applied to:
+	// just before the first line, or before the already reversed purchases that
+	// directly precede it.
+	restoreQty int64
+	restoreAvg int64
+	// peakQty is the most stock there was since the first line.
+	peakQty int64
+	// undisturbed means that only already reversed purchases moved the stock after
+	// the last line.
+	undisturbed bool
 	// The rest is what happened after the first line.
 	depletedSince      bool
 	costCorrectedSince bool
@@ -128,7 +142,7 @@ type reversalTarget struct {
 
 // plan returns the average cost after undoing each line, or what blocks it. The
 // arithmetic is exact, in billionths of a currency unit.
-func (r *reversalTarget) plan() (avgAfter []int64, blockers []ReversalBlockerCode, err error) {
+func (r *reversalTarget) plan() (avgAfter []int64, blockers []ReversalBlockerCode) {
 	if r.expired && r.balance.qtyMilli > 0 {
 		blockers = append(blockers, BlockerBatchExpired)
 	}
@@ -142,38 +156,56 @@ func (r *reversalTarget) plan() (avgAfter []int64, blockers []ReversalBlockerCod
 	}
 
 	qty, value := r.balance.qtyMilli, stockValue(r.balance.qtyMilli, r.balance.avgMicros)
-	dust := stockValue(qty, dustMicros)
+	dust := stockValue(max(qty, r.peakQty), dustMicros)
 	qtyLeft, valueLeft := qty, new(big.Int).Set(value)
 	for _, line := range r.lines {
 		qtyLeft -= line.qtyMilli
 		valueLeft.Sub(valueLeft, stockValue(line.qtyMilli, line.costMicros))
 	}
+	// The balance returns to a known earlier state, so its cost is restored instead
+	// of computed from a rounded average. The quantities differ when a purchase from
+	// before a sale was reversed after this one was received: restoreAvg still
+	// includes that purchase.
+	intact := r.undisturbed && qtyLeft == r.restoreQty
+
+	var avgLeft int64
 	switch {
 	case qtyLeft < 0:
 		blockers = append(blockers, BlockerInsufficientQuantity)
+	case intact:
+		avgLeft = r.restoreAvg
 	case valueLeft.Cmp(new(big.Int).Neg(dust)) < 0:
 		blockers = append(blockers, BlockerNegativeValue)
 	case qtyLeft == 0 && valueLeft.Cmp(dust) > 0:
 		blockers = append(blockers, BlockerValueWithoutStock)
+	case qtyLeft == 0:
+		avgLeft = r.restoreAvg
+	case valueLeft.Sign() > 0:
+		var err error
+		if avgLeft, err = roundHalfUpDiv(valueLeft, big.NewInt(qtyLeft)); err != nil {
+			blockers = append(blockers, BlockerCostOutOfRange)
+		}
 	}
 	if len(blockers) > 0 {
-		return nil, blockers, nil
+		return nil, blockers
 	}
 
 	avgAfter = make([]int64, len(r.lines))
-	for i, line := range r.lines {
+	last := len(r.lines) - 1
+	for i, line := range r.lines[:last] {
 		qty -= line.qtyMilli
 		value.Sub(value, stockValue(line.qtyMilli, line.costMicros))
-		switch {
-		case qty == 0:
-			avgAfter[i] = r.avgBefore
-		case value.Sign() > 0:
-			if avgAfter[i], err = roundHalfUpDiv(value, big.NewInt(qty)); err != nil {
-				return nil, nil, err
-			}
+		if value.Sign() <= 0 {
+			continue
+		}
+		var err error
+		if avgAfter[i], err = roundHalfUpDiv(value, big.NewInt(qty)); err != nil {
+			// Only the kardex shows this step: the last line sets the final cost.
+			avgAfter[i] = maxCostMicros
 		}
 	}
-	return avgAfter, nil, nil
+	avgAfter[last] = avgLeft
+	return avgAfter, nil
 }
 
 // loadReversalTargets reads the lines of a purchase, grouped by balance in
@@ -196,12 +228,12 @@ func loadReversalTargets(ctx context.Context, q *store.Queries, tenantID, purcha
 
 		target, ok := byBalance[row.BalanceID]
 		if !ok {
-			// Rows are oldest first, so this one covers everything since the first
-			// line.
+			// Rows are oldest first, so BalanceBefore is from before the first line.
 			target = &reversalTarget{
 				balance:            &balance{id: row.BalanceID, locationID: row.LocationID, productID: row.ProductID, batchID: row.BatchID},
-				depletedSince:      row.DepletedSince,
-				costCorrectedSince: row.CostCorrectedSince,
+				undisturbed:        !row.HasLaterActiveMovements,
+				depletedSince:      row.HasLaterDepletion,
+				costCorrectedSince: row.HasLaterCostAdjustment,
 				expired:            row.IsExpired,
 			}
 			if err := target.balance.setAmounts(row.BalanceQuantity, row.BalanceAvgCost); err != nil {
@@ -210,8 +242,14 @@ func loadReversalTargets(ctx context.Context, q *store.Queries, tenantID, purcha
 			if target.qtyBefore, err = fromNumeric(row.BalanceBefore, qtyExp); err != nil {
 				return nil, fmt.Errorf("inventory: read balance before purchase: %w", err)
 			}
-			if target.avgBefore, err = fromNumeric(row.AvgCostBefore, costExp); err != nil {
-				return nil, fmt.Errorf("inventory: read average cost before purchase: %w", err)
+			if target.restoreQty, err = fromNumeric(row.RestoreQuantity, qtyExp); err != nil {
+				return nil, fmt.Errorf("inventory: read balance to restore: %w", err)
+			}
+			if target.restoreAvg, err = fromNumeric(row.RestoreAvgCost, costExp); err != nil {
+				return nil, fmt.Errorf("inventory: read average cost to restore: %w", err)
+			}
+			if target.peakQty, err = fromNumeric(row.PeakBalance, qtyExp); err != nil {
+				return nil, fmt.Errorf("inventory: read peak balance: %w", err)
 			}
 			byBalance[row.BalanceID] = target
 			targets = append(targets, target)
@@ -223,14 +261,12 @@ func loadReversalTargets(ctx context.Context, q *store.Queries, tenantID, purcha
 
 // planReversal plans every target, so all blockers are found at once. avgAfter is
 // indexed like targets.
-func planReversal(targets []*reversalTarget) (plan ReversalPlan, avgAfter [][]int64, err error) {
+func planReversal(targets []*reversalTarget) (plan ReversalPlan, avgAfter [][]int64) {
 	avgAfter = make([][]int64, len(targets))
 	for i, target := range targets {
 		b := target.balance
 		var codes []ReversalBlockerCode
-		if avgAfter[i], codes, err = target.plan(); err != nil {
-			return ReversalPlan{}, nil, fmt.Errorf("inventory: average cost for product %s: %w", b.productID, err)
-		}
+		avgAfter[i], codes = target.plan()
 		for _, code := range codes {
 			info := reversalBlockers[code]
 			plan.Blockers = append(plan.Blockers, ReversalBlocker{
@@ -250,7 +286,7 @@ func planReversal(targets []*reversalTarget) (plan ReversalPlan, avgAfter [][]in
 		}
 		plan.Balances = append(plan.Balances, after)
 	}
-	return plan, avgAfter, nil
+	return plan, avgAfter
 }
 
 // PlanPurchaseReversal returns what ReversePurchase would do right now, for an
@@ -265,18 +301,23 @@ func PlanPurchaseReversal(ctx context.Context, tx pgx.Tx, purchaseID uuid.UUID) 
 	if err != nil {
 		return ReversalPlan{}, err
 	}
-	plan, _, err := planReversal(targets)
-	return plan, err
+	plan, _ := planReversal(targets)
+	return plan, nil
 }
 
-// ReversePurchase takes the stock and value that a purchase added back out, for
-// an owner or admin (ErrForbidden), and leaves each average cost as if the
-// purchase had never happened. It returns *ReversalBlockedError when that is not
-// possible for some balance, even if the product allows negative stock.
+// ReversePurchase takes the units of a purchase back out at their original cost,
+// for an owner or admin (ErrForbidden). Sales in between keep the cost they were
+// recorded with, so the value of the stock left plus the recorded cost of sales
+// stays equal to what the other movements put in, up to rounding. The average cost
+// is therefore not always what it would have been without the purchase, but
+// when nothing else moved the stock since, the previous one is restored exactly.
+// It returns *ReversalBlockedError when some balance cannot give the purchase
+// back, even if the product allows negative stock.
 //
 // reversalID is the purchase_reversals row, which the caller must insert in tx
 // before this call: its unique key makes a concurrent second reversal wait
-// without holding stock locks. tx must come from database.WithTenant for the
+// without holding stock locks. ErrInvalidMovement means that the row is not of
+// this purchase or that its stock was already taken out. tx must come from database.WithTenant for the
 // principal's tenant, and must be rolled back on any error.
 func ReversePurchase(ctx context.Context, tx pgx.Tx, purchaseID, reversalID uuid.UUID, reason string) error {
 	principal, err := RequireCostManager(ctx)
@@ -303,15 +344,23 @@ func ReversePurchase(ctx context.Context, tx pgx.Tx, purchaseID, reversalID uuid
 	if err := l.q.LockPurchaseBalances(ctx, store.LockPurchaseBalancesParams{TenantID: principal.TenantID, PurchaseID: purchaseID}); err != nil {
 		return fmt.Errorf("inventory: lock purchased stock: %w", err)
 	}
-	// A new statement, so it sees every movement committed before the locks.
+	// New statements, so they see every movement committed before the locks.
+	check, err := l.q.CheckPurchaseReversal(ctx, store.CheckPurchaseReversalParams{
+		TenantID: principal.TenantID, ReversalID: reversalID, PurchaseID: purchaseID,
+	})
+	switch {
+	case err != nil:
+		return fmt.Errorf("inventory: check purchase reversal: %w", err)
+	case !check.BelongsToPurchase:
+		return fmt.Errorf("%w: reversal %s is not of purchase %s", ErrInvalidMovement, reversalID, purchaseID)
+	case check.AlreadyApplied:
+		return fmt.Errorf("%w: reversal %s was already applied", ErrInvalidMovement, reversalID)
+	}
 	targets, err := loadReversalTargets(ctx, l.q, principal.TenantID, purchaseID)
 	if err != nil {
 		return err
 	}
-	plan, avgAfter, err := planReversal(targets)
-	if err != nil {
-		return err
-	}
+	plan, avgAfter := planReversal(targets)
 	if len(plan.Blockers) > 0 {
 		return &ReversalBlockedError{Blockers: plan.Blockers}
 	}

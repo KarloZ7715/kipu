@@ -458,6 +458,12 @@ func TestReversePurchaseBlockers(t *testing.T) {
 			}
 			return id
 		}, []inventory.ReversalBlockerCode{inventory.BlockerCostCorrectedSince}},
+		"average would be out of range": {func(s *shop) uuid.UUID {
+			id := s.mustReceive(line{0, 100, 0})
+			s.mustReceive(line{0, 80, 90_000_000_000})
+			s.sell(0, 79)
+			return id
+		}, []inventory.ReversalBlockerCode{inventory.BlockerCostOutOfRange}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -508,6 +514,185 @@ func TestReversePurchaseToleratesRounding(t *testing.T) {
 	s.mustReverse(id)
 	s.requireStock(1, nil, 0, 50*peso)
 	s.requireCostChain()
+}
+
+// receiveMicros posts a one-line purchase with a cost finer than one cent, which
+// a purchase only gets from a presentation of several units.
+func (s *shop) receiveMicros(product int, units, micros int64) uuid.UUID {
+	s.t.Helper()
+	purchaseID := uuid.New()
+	s.must(func(ctx context.Context, tx pgx.Tx) error {
+		q := store.New(tx)
+		if _, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
+			TenantID: s.tenantID, ID: purchaseID, SupplierID: s.supplierID, LocationID: s.locationID,
+			PurchasedOn: pgtype.Date{Time: time.Now(), Valid: true}, TotalCents: 1, CreatedBy: s.userID,
+		}); err != nil {
+			return err
+		}
+		movements, err := inventory.ApplyMovements(ctx, tx, inventory.Source{Type: inventory.SourcePurchase, ID: &purchaseID}, []inventory.Movement{{
+			LocationID: s.locationID, ProductID: s.products[product],
+			Type: inventory.MovementPurchaseIn, QtyMilli: units * inventory.QtyScale, UnitCostMicros: &micros,
+		}})
+		if err != nil {
+			return err
+		}
+		_, err = q.CreatePurchaseItem(ctx, store.CreatePurchaseItemParams{
+			TenantID: s.tenantID, PurchaseID: purchaseID, LineNumber: 1, ProductID: s.products[product],
+			PresentationID: s.presentations[product], MovementID: movements[0].ID, Quantity: number(units),
+			ConversionFactor: number(1), BaseQuantity: number(units), UnitCostCents: 1,
+			BaseUnitCost: pgtype.Numeric{Int: big.NewInt(micros), Exp: -6, Valid: true}, LineTotalCents: units,
+		})
+		return err
+	})
+	return purchaseID
+}
+
+func TestReversePurchaseRestoresTheExactCost(t *testing.T) {
+	const third = 33_333_333 // 33.333333 pesos
+	s := newShop(t, rolledBack(t), 4)
+
+	// Both purchases, newest first.
+	a := s.mustReceive(line{0, 10, 100})
+	b := s.receiveMicros(0, 300, third)
+	s.mustReverse(b)
+	s.requireStock(0, nil, 10, 100*peso)
+	s.mustReverse(a)
+	s.requireStock(0, nil, 0, 0)
+
+	// The rounded average of 3,000,001 units is off by more than a peso in total.
+	s.mustReceive(line{1, 1, 1})
+	b = s.receiveMicros(1, 3_000_000, third)
+	s.mustReverse(b)
+	s.requireStock(1, nil, 1, peso)
+
+	// A reversed purchase in between counts as no movement, whichever its position.
+	s.mustReceive(line{2, 10, 70})
+	a = s.receiveMicros(2, 300, third)
+	b = s.receiveMicros(2, 700, third)
+	s.mustReverse(b)
+	s.mustReverse(a)
+	s.requireStock(2, nil, 10, 70*peso)
+	a = s.receiveMicros(2, 300, third)
+	b = s.receiveMicros(2, 700, third)
+	s.mustReverse(a)
+	s.mustReverse(b)
+	s.requireStock(2, nil, 10, 70*peso)
+
+	// Two lines of one product.
+	s.mustReceive(line{3, 1, 7})
+	s.mustReverse(s.mustReceive(line{3, 999_999, 3}, line{3, 1_000_000, 11}))
+	s.requireStock(3, nil, 1, 7*peso)
+	s.requireCostChain()
+}
+
+func TestReversePurchaseDoesNotRestoreTheCostOfAReversedOne(t *testing.T) {
+	s := newShop(t, rolledBack(t), 2)
+	a := s.mustReceive(line{0, 10, 10_000})
+	b := s.mustReceive(line{0, 10, 100})
+	s.mustReverse(a)
+	s.requireStock(0, nil, 10, 100*peso)
+	s.mustReverse(b)
+	s.requireStock(0, nil, 0, 0)
+
+	// The same with a cost from before both.
+	s.mustReceive(line{1, 10, 70})
+	s.sell(1, 10)
+	a = s.mustReceive(line{1, 10, 10_000})
+	b = s.mustReceive(line{1, 10, 100})
+	c := s.mustReceive(line{1, 10, 200})
+	s.mustReverse(b)
+	s.mustReverse(a)
+	s.mustReverse(c)
+	s.requireStock(1, nil, 0, 70*peso)
+	s.requireCostChain()
+}
+
+// TestReversePurchaseKeepsTheValueOfAnEarlierReversal reverses a purchase from
+// before a sale, then the last one. Going back to the cost before the last one
+// (75) would put back value that the first reversal took out.
+func TestReversePurchaseKeepsTheValueOfAnEarlierReversal(t *testing.T) {
+	s := newShop(t, rolledBack(t), 1)
+	s.mustReceive(line{0, 10, 50})
+	early := s.mustReceive(line{0, 10, 100})
+	s.sell(0, 5)
+	s.requireStock(0, nil, 15, 75*peso)
+	last := s.mustReceive(line{0, 10, 200})
+	s.mustReverse(early)
+	s.mustReverse(last)
+	// 1500 bought - 375 sold - 1000 reversed = 125 for 5 units, plus rounding.
+	s.requireStock(0, nil, 5, 25*peso+1)
+	s.requireCostChain()
+}
+
+// TestReversePurchaseToleratesAmplifiedRounding reverses a large purchase after
+// another one, so its rounding, 0.07 pesos in total, lands on 12 units. The next
+// reversal leaves less than nothing by that much, which is not a real loss.
+func TestReversePurchaseToleratesAmplifiedRounding(t *testing.T) {
+	s := newShop(t, rolledBack(t), 1)
+	s.mustReceive(line{0, 1, 0})
+	paid := s.mustReceive(line{0, 10, 100})
+	large := s.receiveMicros(0, 105_982, 33_333_333)
+	s.mustReceive(line{0, 1, 0})
+	s.mustReverse(large)
+	s.requireStock(0, nil, 12, 83_327_170) // 83.333333 without rounding.
+	s.mustReverse(paid)
+	s.requireStock(0, nil, 2, 0)
+	s.requireCostChain()
+}
+
+func TestInventoryReversePurchaseChecksTheReversal(t *testing.T) {
+	s := newShop(t, rolledBack(t), 1)
+	a := s.mustReceive(line{0, 10, 100})
+	b := s.mustReceive(line{0, 10, 100})
+	done := s.mustReceive(line{0, 10, 100})
+	s.mustReceive(line{0, 10, 100})
+	reversed, err := s.reverse(done)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.requireStock(0, nil, 30, 100*peso)
+
+	var ofB uuid.UUID
+	apply := func(purchaseID, reversalID uuid.UUID) error {
+		return s.do(s.db, func(ctx context.Context, tx pgx.Tx) error {
+			return inventory.ReversePurchase(ctx, tx, purchaseID, reversalID, "x")
+		})
+	}
+	s.must(func(ctx context.Context, tx pgx.Tx) error {
+		row, err := store.New(tx).CreatePurchaseReversal(ctx, store.CreatePurchaseReversalParams{
+			TenantID: s.tenantID, PurchaseID: b, Reason: "x", CreatedBy: s.userID,
+		})
+		ofB = row.ID
+		return err
+	})
+	for name, ids := range map[string][2]uuid.UUID{
+		"unknown reversal":             {a, uuid.New()},
+		"reversal of another purchase": {a, ofB},
+		"unknown purchase":             {uuid.New(), ofB},
+		"applied before":               {done, reversed.Reversal.ID},
+	} {
+		if err := apply(ids[0], ids[1]); !errors.Is(err, inventory.ErrInvalidMovement) {
+			t.Errorf("%s: error = %v, want ErrInvalidMovement", name, err)
+		}
+	}
+	s.requireStock(0, nil, 30, 100*peso)
+
+	if err := apply(b, ofB); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	if err := apply(b, ofB); !errors.Is(err, inventory.ErrInvalidMovement) {
+		t.Fatalf("second call: error = %v, want ErrInvalidMovement", err)
+	}
+	s.requireStock(0, nil, 20, 100*peso)
+}
+
+func TestReversePurchaseLeavesTheHighestAverageInRange(t *testing.T) {
+	s := newShop(t, rolledBack(t), 1)
+	id := s.mustReceive(line{0, 100, 0})
+	s.mustReceive(line{0, 80, 9_000_000_000})
+	s.sell(0, 79)
+	s.mustReverse(id)
+	s.requireStock(0, nil, 1, 404_000_000_000*peso)
 }
 
 func TestReversePurchaseWithTwoLinesOfOneProduct(t *testing.T) {
