@@ -15,6 +15,7 @@ import (
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
 	"github.com/KarloZ7715/kipu/backend/internal/database"
 	"github.com/KarloZ7715/kipu/backend/internal/fiscal"
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
 	"github.com/KarloZ7715/kipu/backend/internal/pos"
 	"github.com/KarloZ7715/kipu/backend/internal/purchasing"
 	"github.com/KarloZ7715/kipu/backend/internal/signup"
@@ -431,14 +432,35 @@ func TestProfileChangesDoNotAlterPastSalesOrPurchases(t *testing.T) {
 		}
 
 		q := store.New(inner)
+		registers, err := q.ListCashRegisters(ctx, store.ListCashRegistersParams{TenantID: biz.TenantID})
+		if err != nil || len(registers) == 0 {
+			return errors.Join(errors.New("missing main register"), err)
+		}
+		session, err := q.CreateCashSession(ctx, store.CreateCashSessionParams{
+			TenantID: biz.TenantID, RegisterID: registers[0].ID, OpenedBy: biz.OwnerID,
+		})
+		if err != nil {
+			return err
+		}
+		number, err := q.NextSaleNumber(ctx, biz.TenantID)
+		if err != nil {
+			return err
+		}
 		sale, err := q.CreateSale(ctx, store.CreateSaleParams{
 			TenantID:        biz.TenantID,
+			ID:              uuid.New(),
 			ClientSaleID:    uuid.New(),
+			RequestHash:     make([]byte, 32),
+			SaleNumber:      number,
 			LocationID:      locationID,
+			RegisterID:      session.RegisterID,
+			SessionID:       session.ID,
 			FiscalProfileID: initialProfile.ID,
 			SubtotalCents:   totals.SubtotalCents,
 			TaxTotalCents:   totals.TaxTotalCents,
 			TotalCents:      totals.TotalCents,
+			LineCount:       1,
+			OccurredAt:      time.Now(),
 			CreatedBy:       biz.OwnerID,
 		})
 		if err != nil {
@@ -446,12 +468,16 @@ func TestProfileChangesDoNotAlterPastSalesOrPurchases(t *testing.T) {
 		}
 		saleID = sale.ID
 
-		var one, zero, unitCost pgtype.Numeric
+		sold, err := inventory.SellStock(ctx, inner, sale.ID, []inventory.SaleLine{
+			{LocationID: locationID, ProductID: productID, QtyMilli: pos.QtyScale},
+		})
+		if err != nil {
+			return err
+		}
+		var one pgtype.Numeric
 		_ = one.Scan("1")
-		_ = zero.Scan("0")
-		_ = unitCost.Scan("1200.000000")
 		lt := totals.Lines[0]
-		if _, err := q.CreateSaleItem(ctx, store.CreateSaleItemParams{
+		item, err := q.CreateSaleItem(ctx, store.CreateSaleItemParams{
 			TenantID:         biz.TenantID,
 			SaleID:           sale.ID,
 			LineNumber:       1,
@@ -461,27 +487,40 @@ func TestProfileChangesDoNotAlterPastSalesOrPurchases(t *testing.T) {
 			PresentationName: "Caja x10",
 			ConversionFactor: one,
 			Quantity:         one,
-			UnitPriceCents:   250_000,
+			BaseQuantity:     one,
+			ListPriceCents:   250_000,
 			PriceIncludesTax: true,
-			UnitCost:         unitCost,
 			TaxType:          string(lt.TaxType),
-			TaxRate:          zero,
 			TaxBaseCents:     lt.TaxBaseCents,
 			TaxAmountCents:   lt.TaxAmountCents,
 			LineTotalCents:   lt.LineTotalCents,
+			CogsCents:        120_000,
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := q.CreateSaleItemAllocation(ctx, store.CreateSaleItemAllocationParams{
+			TenantID: biz.TenantID, SaleItemID: item.ID, ProductID: productID,
+			MovementID: sold[0].MovementID, BaseQuantity: one, CogsCents: 120_000,
 		}); err != nil {
 			return err
 		}
-		_, err = q.CreateSalePayment(ctx, store.CreateSalePaymentParams{
-			TenantID: biz.TenantID, SaleID: sale.ID, Method: "cash", AmountCents: totals.TotalCents,
-		})
+		var noChange int64
+		if _, err := q.CreateSalePayment(ctx, store.CreateSalePaymentParams{
+			TenantID: biz.TenantID, SaleID: sale.ID, Method: "cash",
+			AmountCents: totals.TotalCents, TenderedCents: &totals.TotalCents, ChangeCents: &noChange,
+		}); err != nil {
+			return err
+		}
+		// The test never commits, so check the whole sale here.
+		_, err = inner.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE")
 		return err
 	}); err != nil {
 		t.Fatalf("create initial sale: %v", err)
 	}
 
 	// Snapshot full rows of every historical sale, purchase, and movement table.
-	tables := []string{"sales", "sale_items", "sale_payments", "purchases", "purchase_items", "inventory_movements"}
+	tables := []string{"sales", "sale_items", "sale_item_allocations", "sale_payments", "purchases", "purchase_items", "inventory_movements"}
 	snapshot := func() map[string][]string {
 		out := make(map[string][]string, len(tables))
 		if err := database.WithTenant(ctx, tx, biz.TenantID, func(inner pgx.Tx) error {

@@ -118,6 +118,8 @@ func (f fixture) writeOffAll(t *testing.T, db database.Beginner, product int, ba
 	f.requireBalance(t, db, product, &batch, 0)
 }
 
+// sell only takes the stock, so its transaction must be rolled back. Use
+// checkout.sell to commit.
 func (f fixture) sell(t *testing.T, db database.Beginner, lines ...inventory.SaleLine) ([]inventory.SaleAllocation, error) {
 	t.Helper()
 	var sold []inventory.SaleAllocation
@@ -705,6 +707,7 @@ func TestConcurrentSalesNeverOversellLots(t *testing.T) {
 	const workers, rounds = 16, 5
 	pool := appPool(t, workers+2)
 	f := seed(t, pool, true, nil, nil, nil)
+	shop := f.openCheckout(t, pool)
 	lots := make(map[int][]uuid.UUID)
 	for p := range 2 {
 		f.trackLots(t, pool, p)
@@ -722,7 +725,7 @@ func TestConcurrentSalesNeverOversellLots(t *testing.T) {
 		for range rounds {
 			cart := []inventory.SaleLine{f.line(0, 1_000), f.line(1, 1_000), f.line(2, 1_000)}
 			rng.Shuffle(len(cart), func(i, j int) { cart[i], cart[j] = cart[j], cart[i] })
-			_, err := f.sell(t, pool, cart...)
+			err := shop.sell(t, pool, cart...)
 			if errors.Is(err, inventory.ErrInsufficientStock) {
 				continue
 			}
@@ -757,6 +760,7 @@ func TestConcurrentSalesWhileTurningLotTrackingOn(t *testing.T) {
 	const sellers, rounds, stock = 8, 15, 1_000_000
 	pool := appPool(t, sellers+3)
 	f := seed(t, pool, true, nil, nil)
+	shop := f.openCheckout(t, pool)
 	f.enableLotsModule(t, pool)
 	if _, err := f.apply(t, pool, f.purchase(0, nil, stock, 100*cost)); err != nil {
 		t.Fatal(err)
@@ -766,7 +770,7 @@ func TestConcurrentSalesWhileTurningLotTrackingOn(t *testing.T) {
 	for i, err := range race(sellers+1, func(w int) error {
 		if w < sellers {
 			for range rounds {
-				if _, err := f.sell(t, pool, f.line(1, 1_000), f.line(0, 1_000)); err != nil {
+				if err := shop.sell(t, pool, f.line(1, 1_000), f.line(0, 1_000)); err != nil {
 					return err
 				}
 			}

@@ -62,6 +62,10 @@ const (
 	PaymentBankTransfer PaymentMethod = "bank_transfer"
 	PaymentDebitCard    PaymentMethod = "debit_card"
 	PaymentCreditCard   PaymentMethod = "credit_card"
+	// PaymentStoreCredit spends the customer's balance with the store.
+	PaymentStoreCredit PaymentMethod = "store_credit"
+	// PaymentOnAccount leaves the amount as a debt of the customer.
+	PaymentOnAccount PaymentMethod = "on_account"
 )
 
 // LineInput is a single item being priced in a POS sale.
@@ -332,7 +336,8 @@ func ValidateTax(t TaxType, rateBps int64) error {
 func isValidPaymentMethod(m PaymentMethod) bool {
 	switch m {
 	case PaymentCash, PaymentNequi, PaymentDaviplata, PaymentBreB,
-		PaymentBankTransfer, PaymentDebitCard, PaymentCreditCard:
+		PaymentBankTransfer, PaymentDebitCard, PaymentCreditCard,
+		PaymentStoreCredit, PaymentOnAccount:
 		return true
 	default:
 		return false

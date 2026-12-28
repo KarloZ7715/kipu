@@ -64,6 +64,26 @@ type Category struct {
 	UpdatedAt time.Time
 }
 
+type Customer struct {
+	TenantID             uuid.UUID
+	ID                   uuid.UUID
+	DocumentType         *string
+	DocumentNumber       *string
+	Name                 *string
+	Email                *string
+	Phone                *string
+	Address              *string
+	DataBasis            string
+	DataPurpose          string
+	ConsentAt            *time.Time
+	ConsentPolicyVersion *string
+	ConsentRecordedBy    *uuid.UUID
+	SuppressedAt         *time.Time
+	CreatedBy            uuid.UUID
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
 type InventoryBatch struct {
 	TenantID  uuid.UUID
 	ID        uuid.UUID
@@ -177,35 +197,69 @@ type Sale struct {
 	TaxTotalCents     int64
 	TotalCents        int64
 	CashRoundingCents int64
-	FiscalStatus      string
-	Cude              *string
-	QrUrl             *string
 	CreatedBy         uuid.UUID
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	ReceivedAt        time.Time
 	FiscalProfileID   uuid.UUID
+	RequestHash       []byte
+	RegisterID        uuid.UUID
+	SessionID         uuid.UUID
+	SaleNumber        int64
+	LineCount         int32
+	CustomerID        *uuid.UUID
+	DiscountCents     int64
+	OccurredAt        time.Time
+	AuthorizedBy      *uuid.UUID
+}
+
+type SaleCounter struct {
+	TenantID   uuid.UUID
+	LastNumber int64
 }
 
 type SaleItem struct {
+	TenantID          uuid.UUID
+	ID                uuid.UUID
+	SaleID            uuid.UUID
+	LineNumber        int32
+	ProductID         uuid.UUID
+	PresentationID    uuid.UUID
+	ProductName       string
+	PresentationName  string
+	ConversionFactor  pgtype.Numeric
+	Quantity          pgtype.Numeric
+	ListPriceCents    int64
+	PriceIncludesTax  bool
+	TaxType           string
+	TaxBaseCents      int64
+	TaxAmountCents    int64
+	LineTotalCents    int64
+	CreatedAt         time.Time
+	BaseQuantity      pgtype.Numeric
+	DiscountCents     int64
+	SaleDiscountCents int64
+	CogsCents         int64
+}
+
+type SaleItemAllocation struct {
+	TenantID     uuid.UUID
+	ID           uuid.UUID
+	SaleItemID   uuid.UUID
+	ProductID    uuid.UUID
+	BatchID      *uuid.UUID
+	MovementID   uuid.UUID
+	BaseQuantity pgtype.Numeric
+	CogsCents    int64
+}
+
+type SaleItemTax struct {
 	TenantID         uuid.UUID
 	ID               uuid.UUID
-	SaleID           uuid.UUID
-	LineNumber       int32
-	ProductID        uuid.UUID
-	PresentationID   uuid.UUID
-	ProductName      string
-	PresentationName string
-	ConversionFactor pgtype.Numeric
-	Quantity         pgtype.Numeric
-	UnitPriceCents   int64
-	PriceIncludesTax bool
-	UnitCost         pgtype.Numeric
-	TaxType          string
-	TaxRate          pgtype.Numeric
-	TaxBaseCents     int64
-	TaxAmountCents   int64
-	LineTotalCents   int64
-	CreatedAt        time.Time
+	SaleItemID       uuid.UUID
+	TaxCode          string
+	BaseCents        *int64
+	Rate             pgtype.Numeric
+	FixedAmountCents *int64
+	AmountCents      int64
 }
 
 type SalePayment struct {
@@ -216,6 +270,8 @@ type SalePayment struct {
 	AmountCents   int64
 	ReferenceCode *string
 	CreatedAt     time.Time
+	TenderedCents *int64
+	ChangeCents   *int64
 }
 
 type Session struct {
