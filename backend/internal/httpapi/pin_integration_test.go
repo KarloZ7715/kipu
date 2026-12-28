@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,10 +301,52 @@ func TestSetMyPIN(t *testing.T) {
 			t.Fatalf("PUT /auth/me/pin = %d, want 204 (body=%s)", rec.Code, rec.Body.String())
 		}
 
-		// Higher roles cannot have a PIN.
+		// A supervisor PIN needs 6 digits that are not easy to guess.
 		ownerSession := login(t, h, owner.email, owner.password)
-		if rec := setPIN(ownerSession, owner.password, "4821"); rec.Code != http.StatusForbidden {
-			t.Fatalf("owner PUT /auth/me/pin = %d, want 403", rec.Code)
+		admin := seedUserInTenant(ctx, t, tx, owner.tenantID, auth.RoleAdmin, "Berta Admin", "")
+		adminSession := login(t, h, admin.email, cashierPassword)
+		for _, pin := range []string{"4821", "48215", "000000", "123456", "987654"} {
+			if rec := setPIN(ownerSession, owner.password, pin); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "body.pin") {
+				t.Errorf("owner PUT /auth/me/pin with PIN %q = %d %s, want 422 at body.pin", pin, rec.Code, rec.Body.String())
+			}
+		}
+		if rec := setPIN(ownerSession, "wrong-password", "482159"); rec.Code != http.StatusForbidden {
+			t.Errorf("owner PUT /auth/me/pin with wrong password = %d, want 403", rec.Code)
+		}
+		if rec := setPIN(ownerSession, owner.password, "482159"); rec.Code != http.StatusNoContent {
+			t.Fatalf("owner PUT /auth/me/pin = %d, want 204 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if rec := setPIN(adminSession, cashierPassword, "482159"); rec.Code != http.StatusNoContent {
+			t.Fatalf("admin PUT /auth/me/pin = %d, want 204 (body=%s)", rec.Code, rec.Body.String())
+		}
+
+		// It never switches the session, and those tries are not counted.
+		if rec := pinSwitch(t, h, cashierSession, owner.userID, "482159"); rec.Code != http.StatusForbidden {
+			t.Errorf("POST /auth/pin-switch to the owner = %d, want 403", rec.Code)
+		}
+		if state := readPINState(ctx, t, tx, owner.tenantID, owner.userID); state.attempts != 0 {
+			t.Errorf("owner attempts after a PIN switch = %d, want 0", state.attempts)
+		}
+
+		// Each picker lists its own roles.
+		for path, want := range map[string]string{
+			"/auth/supervisors": owner.fullName + ", " + admin.fullName,
+			"/auth/pin-users":   cashier.fullName,
+		} {
+			rec := doJSON(t, h, http.MethodGet, path, nil, []*http.Cookie{cashierSession}, nil)
+			var list struct {
+				Users []httpapi.PINUserBody `json:"users"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&list); err != nil {
+				t.Fatalf("decode %s: %v", path, err)
+			}
+			names := make([]string, len(list.Users))
+			for i, u := range list.Users {
+				names[i] = u.FullName
+			}
+			if got := strings.Join(names, ", "); rec.Code != http.StatusOK || got != want {
+				t.Errorf("GET %s = %d %q, want 200 %q", path, rec.Code, got, want)
+			}
 		}
 
 		// The new PIN works from the owner's terminal session.
@@ -311,11 +354,18 @@ func TestSetMyPIN(t *testing.T) {
 			t.Fatalf("POST /auth/pin-switch with the new PIN = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 		}
 
-		// Warehouse users cannot list PIN cashiers or switch into a cashier session.
+		// Warehouse users cannot list PIN users, switch into a cashier session, or
+		// have a PIN.
 		warehouse := seedUserInTenant(ctx, t, tx, owner.tenantID, auth.RoleWarehouse, "Diego Bodega", "")
 		warehouseSession := login(t, h, warehouse.email, cashierPassword)
 		if rec := doJSON(t, h, http.MethodGet, "/auth/pin-users", nil, []*http.Cookie{warehouseSession}, nil); rec.Code != http.StatusForbidden {
 			t.Errorf("warehouse GET /auth/pin-users = %d, want 403", rec.Code)
+		}
+		if rec := doJSON(t, h, http.MethodGet, "/auth/supervisors", nil, []*http.Cookie{warehouseSession}, nil); rec.Code != http.StatusForbidden {
+			t.Errorf("warehouse GET /auth/supervisors = %d, want 403", rec.Code)
+		}
+		if rec := setPIN(warehouseSession, cashierPassword, "482159"); rec.Code != http.StatusForbidden {
+			t.Errorf("warehouse PUT /auth/me/pin = %d, want 403", rec.Code)
 		}
 		if rec := pinSwitch(t, h, warehouseSession, cashier.userID, "4821"); rec.Code != http.StatusForbidden {
 			t.Errorf("warehouse POST /auth/pin-switch = %d, want 403", rec.Code)
@@ -334,6 +384,7 @@ func TestPINEndpointsRequireSession(t *testing.T) {
 			body         any
 		}{
 			{http.MethodGet, "/auth/pin-users", nil},
+			{http.MethodGet, "/auth/supervisors", nil},
 			{http.MethodPost, "/auth/pin-switch", map[string]any{"user_id": uuid.New(), "pin": "4821"}},
 			{http.MethodPut, "/auth/me/pin", map[string]string{"current_password": "x", "pin": "4821"}},
 		}

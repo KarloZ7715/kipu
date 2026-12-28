@@ -13,10 +13,11 @@ import (
 )
 
 const getPINCandidateForUpdate = `-- name: GetPINCandidateForUpdate :one
-SELECT id AS user_id, full_name, role, is_active, session_version, pin_hash, pin_failed_attempts, pin_locked_until
+SELECT id AS user_id, full_name, role, is_active, session_version, password_hash,
+       pin_hash, pin_failed_attempts, pin_locked_until
 FROM users
 WHERE tenant_id = $1 AND id = $2
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
 type GetPINCandidateForUpdateParams struct {
@@ -30,13 +31,15 @@ type GetPINCandidateForUpdateRow struct {
 	Role              string
 	IsActive          bool
 	SessionVersion    int32
+	PasswordHash      string
 	PinHash           *string
 	PinFailedAttempts int32
 	PinLockedUntil    *time.Time
 }
 
 // Locks the row so concurrent attempts on the same user are counted one at a
-// time and cannot overshoot the lockout threshold.
+// time and cannot overshoot the lockout threshold. NO KEY UPDATE does not block
+// rows that reference the user, such as sales, while the PIN is hashed.
 func (q *Queries) GetPINCandidateForUpdate(ctx context.Context, arg GetPINCandidateForUpdateParams) (GetPINCandidateForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getPINCandidateForUpdate, arg.TenantID, arg.ID)
 	var i GetPINCandidateForUpdateRow
@@ -46,6 +49,7 @@ func (q *Queries) GetPINCandidateForUpdate(ctx context.Context, arg GetPINCandid
 		&i.Role,
 		&i.IsActive,
 		&i.SessionVersion,
+		&i.PasswordHash,
 		&i.PinHash,
 		&i.PinFailedAttempts,
 		&i.PinLockedUntil,
@@ -57,9 +61,14 @@ const listPINUsers = `-- name: ListPINUsers :many
 
 SELECT id AS user_id, full_name
 FROM users
-WHERE tenant_id = $1 AND role = 'cashier' AND is_active AND pin_hash IS NOT NULL
+WHERE tenant_id = $1 AND role = ANY($2::text[]) AND is_active AND pin_hash IS NOT NULL
 ORDER BY full_name, id
 `
+
+type ListPINUsersParams struct {
+	TenantID uuid.UUID
+	Roles    []string
+}
 
 type ListPINUsersRow struct {
 	UserID   uuid.UUID
@@ -67,9 +76,9 @@ type ListPINUsersRow struct {
 }
 
 // All PIN queries must run inside WithTenant.
-// Cashiers the POS can switch to: active and with a PIN set.
-func (q *Queries) ListPINUsers(ctx context.Context, tenantID uuid.UUID) ([]ListPINUsersRow, error) {
-	rows, err := q.db.Query(ctx, listPINUsers, tenantID)
+// Active users with a PIN in any of the given roles.
+func (q *Queries) ListPINUsers(ctx context.Context, arg ListPINUsersParams) ([]ListPINUsersRow, error) {
+	rows, err := q.db.Query(ctx, listPINUsers, arg.TenantID, arg.Roles)
 	if err != nil {
 		return nil, err
 	}
@@ -86,6 +95,28 @@ func (q *Queries) ListPINUsers(ctx context.Context, tenantID uuid.UUID) ([]ListP
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockApprovingSupervisor = `-- name: LockApprovingSupervisor :one
+SELECT id FROM users
+WHERE tenant_id = $1 AND id = $2 AND session_version = $3
+  AND role IN ('owner', 'admin') AND is_active
+FOR SHARE
+`
+
+type LockApprovingSupervisorParams struct {
+	TenantID       uuid.UUID
+	ID             uuid.UUID
+	SessionVersion int32
+}
+
+// Returns no row when the supervisor can no longer approve. The lock keeps
+// them from being demoted or deactivated until the transaction ends.
+func (q *Queries) LockApprovingSupervisor(ctx context.Context, arg LockApprovingSupervisorParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockApprovingSupervisor, arg.TenantID, arg.ID, arg.SessionVersion)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const setPINAttempts = `-- name: SetPINAttempts :exec

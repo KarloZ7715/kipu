@@ -74,7 +74,7 @@ export interface paths {
         get?: never;
         /**
          * Set my PIN
-         * @description Sets the authenticated cashier's PIN after confirming their password, and clears any PIN lockout. Only cashiers can have a PIN.
+         * @description Sets the authenticated user's PIN after confirming their password, and clears any PIN lockout. Cashiers switch the active user with it; owners and admins approve operations with it.
          */
         put: operations["set-my-pin"];
         post?: never;
@@ -136,6 +136,26 @@ export interface paths {
          * @description Returns the active cashiers of the session's tenant that have a PIN set, for the POS cashier picker.
          */
         get: operations["list-pin-users"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/supervisors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List supervisors who can approve with a PIN
+         * @description Returns the active owners and admins of the session's tenant that have a PIN set, for the approval picker. They cannot be switched to with it.
+         */
+        get: operations["list-supervisors"];
         put?: never;
         post?: never;
         delete?: never;
@@ -618,7 +638,7 @@ export interface paths {
         head?: never;
         /**
          * Change, deactivate, or reactivate a user
-         * @description Changes only the fields sent. Users are never deleted. A cashier who gets another role loses the PIN. Only an owner can manage owners (403). A taken email, removing the last active owner, and exceeding the limit of users who are not cashiers return 409.
+         * @description Changes only the fields sent. Users are never deleted. A cashier who gets another role loses the PIN, and so does anyone who moves to warehouse. Only an owner can manage owners (403). A taken email, removing the last active owner, and exceeding the limit of users who are not cashiers return 409.
          */
         patch: operations["update-user"];
         trace?: never;
@@ -1398,9 +1418,9 @@ export interface components {
             user_id: string;
         };
         PINUserBody: {
-            /** @description Cashier display name. */
+            /** @description User display name. */
             full_name: string;
-            /** @description Cashier user ID. */
+            /** @description User ID. */
             user_id: string;
         };
         PINUsersOutputBody: {
@@ -1410,7 +1430,7 @@ export interface components {
              * @example https://example.com/schemas/PINUsersOutputBody.json
              */
             readonly $schema?: string;
-            /** @description Active cashiers with a PIN, ordered by name. */
+            /** @description Active users with a PIN, ordered by name. */
             users: components["schemas"]["PINUserBody"][];
         };
         PasswordSetupInputBody: {
@@ -1801,7 +1821,7 @@ export interface components {
             readonly $schema?: string;
             /** @description The user's password, to confirm the change. */
             current_password: string;
-            /** @description New 4 to 6 digit PIN. */
+            /** @description New PIN: 6 digits for an owner or admin, neither repeated nor consecutive, and 4 to 6 for a cashier. */
             pin: string;
         };
         SupplierBody: {
@@ -1990,7 +2010,7 @@ export interface components {
             email?: string;
             /** @description User display name. */
             full_name: string;
-            /** @description PIN. Only a cashier has one, and requires it. */
+            /** @description PIN of a cashier, who requires one. No other role accepts it. */
             pin?: string;
             /**
              * @description Fixed user role. Only an owner can assign owner.
@@ -2329,6 +2349,35 @@ export interface operations {
         };
     };
     "list-pin-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PINUsersOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-supervisors": {
         parameters: {
             query?: never;
             header?: never;

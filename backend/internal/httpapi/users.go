@@ -54,7 +54,7 @@ type userCreateInput struct {
 		FullName string  `json:"full_name" minLength:"1" maxLength:"120" doc:"User display name."`
 		Role     string  `json:"role" enum:"owner,admin,cashier,warehouse" doc:"Fixed user role. Only an owner can assign owner."`
 		Email    *string `json:"email,omitempty" format:"email" maxLength:"254" doc:"Login email. Every role but cashier requires one; it cannot be changed later."`
-		PIN      *string `json:"pin,omitempty" pattern:"^[0-9]{4,6}$" doc:"PIN. Only a cashier has one, and requires it."`
+		PIN      *string `json:"pin,omitempty" pattern:"^[0-9]{4,6}$" doc:"PIN of a cashier, who requires one. No other role accepts it."`
 	}
 }
 
@@ -121,7 +121,7 @@ func registerUsers(api huma.API, db database.Beginner) {
 		Method:      http.MethodPatch,
 		Path:        "/users/{id}",
 		Summary:     "Change, deactivate, or reactivate a user",
-		Description: "Changes only the fields sent. Users are never deleted. A cashier who gets another role loses the PIN." + rules,
+		Description: "Changes only the fields sent. Users are never deleted. A cashier who gets another role loses the PIN, and so does anyone who moves to warehouse." + rules,
 		Tags:        []string{"Users"},
 		Security:    managers,
 	}, func(ctx context.Context, input *userUpdateInput) (*UserSavedOutput, error) {

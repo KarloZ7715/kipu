@@ -25,20 +25,20 @@ type PINSwitchInput struct {
 type SetPINInput struct {
 	Body struct {
 		CurrentPassword string `json:"current_password" minLength:"1" maxLength:"256" doc:"The user's password, to confirm the change."`
-		PIN             string `json:"pin" pattern:"^[0-9]{4,6}$" doc:"New 4 to 6 digit PIN."`
+		PIN             string `json:"pin" pattern:"^[0-9]{4,6}$" doc:"New PIN: 6 digits for an owner or admin, neither repeated nor consecutive, and 4 to 6 for a cashier."`
 	}
 }
 
-// PINUserBody is a cashier the POS can switch to.
+// PINUserBody is an active user with a PIN.
 type PINUserBody struct {
-	UserID   uuid.UUID `json:"user_id" doc:"Cashier user ID."`
-	FullName string    `json:"full_name" doc:"Cashier display name."`
+	UserID   uuid.UUID `json:"user_id" doc:"User ID."`
+	FullName string    `json:"full_name" doc:"User display name."`
 }
 
-// PINUsersOutput is the response of GET /auth/pin-users.
+// PINUsersOutput is the response of GET /auth/pin-users and GET /auth/supervisors.
 type PINUsersOutput struct {
 	Body struct {
-		Users []PINUserBody `json:"users" nullable:"false" doc:"Active cashiers with a PIN, ordered by name."`
+		Users []PINUserBody `json:"users" nullable:"false" doc:"Active users with a PIN, ordered by name."`
 	}
 }
 
@@ -59,17 +59,24 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 			return nil, huma.Error401Unauthorized("Authentication required.")
 		}
 
-		users, err := auth.ListPINUsers(ctx, db, principal.TenantID)
-		if err != nil {
-			return nil, huma.Error500InternalServerError("Could not list cashiers.")
+		return pinUsersOutput(auth.ListPINUsers(ctx, db, principal.TenantID))
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-supervisors",
+		Method:      http.MethodGet,
+		Path:        "/auth/supervisors",
+		Summary:     "List supervisors who can approve with a PIN",
+		Description: "Returns the active owners and admins of the session's tenant that have a PIN set, for the approval picker. They cannot be switched to with it.",
+		Tags:        []string{"Auth"},
+		Security:    posRoles,
+	}, func(ctx context.Context, _ *struct{}) (*PINUsersOutput, error) {
+		principal, ok := auth.PrincipalFromContext(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("Authentication required.")
 		}
 
-		out := &PINUsersOutput{}
-		out.Body.Users = make([]PINUserBody, 0, len(users))
-		for _, u := range users {
-			out.Body.Users = append(out.Body.Users, PINUserBody{UserID: u.UserID, FullName: u.FullName})
-		}
-		return out, nil
+		return pinUsersOutput(auth.ListSupervisors(ctx, db, principal.TenantID))
 	})
 
 	huma.Register(api, huma.Operation{
@@ -117,9 +124,9 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		Path:          "/auth/me/pin",
 		DefaultStatus: http.StatusNoContent,
 		Summary:       "Set my PIN",
-		Description:   "Sets the authenticated cashier's PIN after confirming their password, and clears any PIN lockout. Only cashiers can have a PIN.",
+		Description:   "Sets the authenticated user's PIN after confirming their password, and clears any PIN lockout. Cashiers switch the active user with it; owners and admins approve operations with it.",
 		Tags:          []string{"Auth"},
-		Security:      requireRoles(auth.RoleCashier),
+		Security:      posRoles,
 		Errors:        []int{http.StatusUnauthorized, http.StatusForbidden},
 	}, func(ctx context.Context, input *SetPINInput) (*struct{}, error) {
 		principal, ok := auth.PrincipalFromContext(ctx)
@@ -133,13 +140,32 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 			case errors.Is(err, auth.ErrInvalidCredentials):
 				return nil, huma.Error403Forbidden("Invalid password.")
 			case errors.Is(err, auth.ErrPINNotAllowed):
-				return nil, huma.Error403Forbidden("Only cashiers can use a PIN.")
+				return nil, huma.Error403Forbidden("Your role cannot have a PIN.")
 			case errors.Is(err, auth.ErrInvalidPINFormat):
-				return nil, huma.Error422UnprocessableEntity("PIN must be 4 to 6 digits.")
+				return nil, huma.Error422UnprocessableEntity("Invalid PIN format.", &huma.ErrorDetail{
+					Location: "body.pin", Message: "must be 6 digits, or 4 to 6 for a cashier",
+				})
+			case errors.Is(err, auth.ErrGuessablePIN):
+				return nil, huma.Error422UnprocessableEntity("The PIN is too easy to guess.", &huma.ErrorDetail{
+					Location: "body.pin", Message: "must not repeat one digit or have consecutive digits",
+				})
 			default:
 				return nil, huma.Error500InternalServerError("Could not set PIN.")
 			}
 		}
 		return nil, nil
 	})
+}
+
+func pinUsersOutput(users []auth.PINUser, err error) (*PINUsersOutput, error) {
+	if err != nil {
+		return nil, huma.Error500InternalServerError("Could not list users.")
+	}
+
+	out := &PINUsersOutput{}
+	out.Body.Users = make([]PINUserBody, 0, len(users))
+	for _, u := range users {
+		out.Body.Users = append(out.Body.Users, PINUserBody(u))
+	}
+	return out, nil
 }
