@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { KipuToastProvider } from '@/components/brand/kipu-toasts'
 import { AppShell } from '@/components/layout/app-shell'
 import { FiscalProfilePage } from '@/pages/business/fiscal-profile-page'
+import { UsersPage } from '@/pages/business/users-page'
 import { CategoriesPage } from '@/pages/catalog/categories-page'
 import { ImportCatalogPage } from '@/pages/catalog/import-catalog-page'
 import { ProductsPage } from '@/pages/catalog/products-page'
@@ -80,6 +81,7 @@ export default function App() {
                 path="negocio/perfil-fiscal"
                 element={<FiscalProfilePage />}
               />
+              <Route path="negocio/usuarios" element={<UsersPage />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

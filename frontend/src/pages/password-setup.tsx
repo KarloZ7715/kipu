@@ -51,7 +51,7 @@ export function PasswordSetupPage() {
     })
     if (response.status === 403) {
       setServerError(
-        'El enlace ya se usó, venció o no corresponde a este correo. Revisa el correo o pídenos un enlace nuevo.',
+        'El enlace ya se usó, venció o no corresponde a este correo. Revisa el correo o pide un enlace nuevo a quien te lo envió.',
       )
       return
     }
@@ -161,7 +161,7 @@ export function PasswordSetupPage() {
                 <FieldError id="email-error">{errors.email}</FieldError>
               ) : (
                 <FieldDescription id="email-help">
-                  El mismo con el que registramos tu negocio.
+                  El que registraron para ti en Kipu.
                 </FieldDescription>
               )}
             </Field>
