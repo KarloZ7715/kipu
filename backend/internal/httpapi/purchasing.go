@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
 	"github.com/KarloZ7715/kipu/backend/internal/database"
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
 	"github.com/KarloZ7715/kipu/backend/internal/purchasing"
 )
 
@@ -51,6 +53,9 @@ type PurchaseBody struct {
 	SupplierInvoiceNumber *string   `json:"supplier_invoice_number" doc:"Optional supplier invoice number."`
 	PurchasedOn           string    `json:"purchased_on" doc:"Purchase date (YYYY-MM-DD)."`
 	Status                string    `json:"status" enum:"received" doc:"Purchase status."`
+	FiscalProfileID       uuid.UUID `json:"fiscal_profile_id" doc:"Fiscal profile in force on purchased_on."`
+	SubtotalCents         int64     `json:"subtotal_cents" doc:"Sum of tax_base_cents."`
+	TaxTotalCents         int64     `json:"tax_total_cents" doc:"Sum of tax_amount_cents."`
 	TotalCents            int64     `json:"total_cents" doc:"Sum of line_total_cents in minor currency units (cents)."`
 	CreatedBy             uuid.UUID `json:"created_by" doc:"User ID that recorded the reception."`
 	CreatedByName         string    `json:"created_by_name" doc:"Full name of the user that recorded the reception."`
@@ -59,21 +64,30 @@ type PurchaseBody struct {
 
 // PurchaseItemBody is one line of a posted purchase reception.
 type PurchaseItemBody struct {
-	ID               uuid.UUID `json:"id" doc:"Purchase item ID."`
-	LineNumber       int32     `json:"line_number" doc:"1-based line order inside the purchase."`
-	ProductID        uuid.UUID `json:"product_id" doc:"Product ID."`
-	ProductName      string    `json:"product_name" doc:"Product name."`
-	BaseUnit         string    `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Product base inventory unit."`
-	PresentationID   uuid.UUID `json:"presentation_id" doc:"Presentation ID."`
-	PresentationName string    `json:"presentation_name" doc:"Presentation name."`
-	MovementID       uuid.UUID `json:"movement_id" doc:"Linked purchase_in kardex movement ID."`
-	Quantity         string    `json:"quantity" doc:"Received quantity in presentations (3-decimal string)."`
-	ConversionFactor string    `json:"conversion_factor" doc:"Snapshot of base units per presentation (3-decimal string)."`
-	BaseQuantity     string    `json:"base_quantity" doc:"Converted base-unit quantity added to stock (3-decimal string)."`
-	UnitCostCents    int64     `json:"unit_cost_cents" doc:"Unit cost per presentation in minor currency units (cents)."`
-	BaseUnitCost     string    `json:"base_unit_cost" doc:"Converted unit cost per base unit in pesos (6-decimal string)."`
-	LineTotalCents   int64     `json:"line_total_cents" doc:"Rounded line total in minor currency units (cents)."`
-	CreatedAt        time.Time `json:"created_at" doc:"Creation timestamp."`
+	ID               uuid.UUID  `json:"id" doc:"Purchase item ID."`
+	LineNumber       int32      `json:"line_number" doc:"1-based line order inside the purchase."`
+	ProductID        uuid.UUID  `json:"product_id" doc:"Product ID."`
+	ProductName      string     `json:"product_name" doc:"Product name."`
+	BaseUnit         string     `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Product base inventory unit."`
+	PresentationID   uuid.UUID  `json:"presentation_id" doc:"Presentation ID."`
+	PresentationName string     `json:"presentation_name" doc:"Presentation name."`
+	MovementID       uuid.UUID  `json:"movement_id" doc:"Linked purchase_in kardex movement ID."`
+	Quantity         string     `json:"quantity" doc:"Received quantity in presentations (3-decimal string)."`
+	ConversionFactor string     `json:"conversion_factor" doc:"Snapshot of base units per presentation (3-decimal string)."`
+	BaseQuantity     string     `json:"base_quantity" doc:"Converted base-unit quantity added to stock (3-decimal string)."`
+	UnitCostCents    int64      `json:"unit_cost_cents" doc:"Unit cost per presentation in minor currency units (cents)."`
+	BaseUnitCost     string     `json:"base_unit_cost" doc:"Converted unit cost per base unit in pesos (6-decimal string)."`
+	LineTotalCents   int64      `json:"line_total_cents" doc:"Tax base plus tax amount in minor currency units (cents)."`
+	TaxType          string     `json:"tax_type" enum:"excluido,exento,iva_5,iva_19,inc" doc:"Tax the supplier charged."`
+	TaxRate          string     `json:"tax_rate" doc:"Tax rate percentage (2-decimal string)."`
+	CostIncludesTax  bool       `json:"cost_includes_tax" doc:"Whether unit_cost_cents includes the tax."`
+	TaxBaseCents     int64      `json:"tax_base_cents" doc:"Line amount before tax (cents)."`
+	TaxAmountCents   int64      `json:"tax_amount_cents" doc:"Line tax (cents)."`
+	TaxDeductible    bool       `json:"tax_deductible" doc:"Whether the tax is deductible IVA, left out of the inventory cost."`
+	BatchID          *uuid.UUID `json:"batch_id" doc:"Received lot, for a product tracked by lot."`
+	LotCode          *string    `json:"lot_code" doc:"Lot code of the received lot."`
+	ExpiresOn        *string    `json:"expires_on" doc:"Expiry date of the received lot (YYYY-MM-DD)."`
+	CreatedAt        time.Time  `json:"created_at" doc:"Creation timestamp."`
 }
 
 // PurchaseDetailBody is a purchase header together with its items.
@@ -139,6 +153,13 @@ type purchaseItemCreateFields struct {
 	PresentationID uuid.UUID `json:"presentation_id" doc:"Active presentation ID."`
 	Quantity       string    `json:"quantity" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Positive quantity in presentations."`
 	UnitCostCents  int64     `json:"unit_cost_cents" minimum:"0" maximum:"9007199254740991" doc:"Unit cost per presentation in cents."`
+
+	CostIncludesTax bool    `json:"cost_includes_tax,omitempty" doc:"Whether unit_cost_cents already includes the tax."`
+	TaxType         string  `json:"tax_type,omitempty" enum:"excluido,exento,iva_5,iva_19,inc" doc:"Tax the supplier charged (excluido when omitted)."`
+	TaxRate         string  `json:"tax_rate,omitempty" pattern:"^[0-9]{1,3}(\\.[0-9]{1,2})?$" doc:"Tax rate percentage. Required for inc; the other types have a fixed rate."`
+	TaxDeductible   *bool   `json:"tax_deductible,omitempty" doc:"Whether the IVA stays out of the inventory cost. Defaults to true for iva_5 and iva_19 of a responsable_iva business; always false for a no_responsable one."`
+	LotCode         *string `json:"lot_code,omitempty" maxLength:"64" doc:"Lot code, required for a product tracked by lot."`
+	ExpiresOn       *string `json:"expires_on,omitempty" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Lot expiry date (YYYY-MM-DD), required with lot_code."`
 }
 
 type createPurchaseInput struct {
@@ -342,11 +363,7 @@ func registerPurchasing(api huma.API, db database.Beginner) {
 		}
 		items := make([]purchasing.PurchaseItemInput, len(input.Body.Items))
 		for i, it := range input.Body.Items {
-			items[i] = purchasing.PurchaseItemInput{
-				PresentationID: it.PresentationID,
-				Quantity:       it.Quantity,
-				UnitCostCents:  it.UnitCostCents,
-			}
+			items[i] = purchasing.PurchaseItemInput(it)
 		}
 
 		detail, err := purchasing.ReceivePurchase(ctx, db, purchasing.PurchaseInput{
@@ -389,6 +406,9 @@ func purchaseToBody(p purchasing.Purchase) PurchaseBody {
 		SupplierInvoiceNumber: p.SupplierInvoiceNumber,
 		PurchasedOn:           p.PurchasedOn,
 		Status:                p.Status,
+		FiscalProfileID:       p.FiscalProfileID,
+		SubtotalCents:         p.SubtotalCents,
+		TaxTotalCents:         p.TaxTotalCents,
 		TotalCents:            p.TotalCents,
 		CreatedBy:             p.CreatedBy,
 		CreatedByName:         p.CreatedByName,
@@ -446,7 +466,11 @@ func mapPurchasingError(err error) error {
 }
 
 func conflictMessage(err error) string {
+	var expiry *inventory.BatchExpiryConflictError
 	switch {
+	case errors.As(err, &expiry):
+		return fmt.Sprintf("lot %s is already registered with expiry date %s",
+			expiry.LotCode, expiry.RegisteredExpiresOn.Format(time.DateOnly))
 	case errors.Is(err, purchasing.ErrDuplicateName):
 		return "supplier name already exists"
 	case errors.Is(err, purchasing.ErrDuplicateNIT):

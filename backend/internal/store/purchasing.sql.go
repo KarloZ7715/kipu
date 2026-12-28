@@ -75,11 +75,13 @@ const createPurchase = `-- name: CreatePurchase :one
 
 INSERT INTO purchases (
     tenant_id, id, supplier_id, location_id, supplier_invoice_number,
-    purchased_on, total_cents, created_by, invoice_attempt
+    purchased_on, fiscal_profile_id, subtotal_cents, tax_total_cents, total_cents,
+    created_by, invoice_attempt
 )
 VALUES (
     $1, $2, $3, $4,
-    $5, $6, $7, $8,
+    $5, $6, $7,
+    $8, $9, $10, $11,
     1 + (
         SELECT count(*)
         FROM purchases AS prior
@@ -90,7 +92,7 @@ VALUES (
           AND lower(prior.supplier_invoice_number) = lower($5::text)
     )
 )
-RETURNING tenant_id, id, supplier_id, location_id, supplier_invoice_number, purchased_on, status, total_cents, created_by, created_at, invoice_attempt
+RETURNING tenant_id, id, supplier_id, location_id, supplier_invoice_number, purchased_on, status, total_cents, created_by, created_at, invoice_attempt, fiscal_profile_id, subtotal_cents, tax_total_cents
 `
 
 type CreatePurchaseParams struct {
@@ -100,6 +102,9 @@ type CreatePurchaseParams struct {
 	LocationID            uuid.UUID
 	SupplierInvoiceNumber *string
 	PurchasedOn           pgtype.Date
+	FiscalProfileID       uuid.UUID
+	SubtotalCents         int64
+	TaxTotalCents         int64
 	TotalCents            int64
 	CreatedBy             uuid.UUID
 }
@@ -115,6 +120,9 @@ func (q *Queries) CreatePurchase(ctx context.Context, arg CreatePurchaseParams) 
 		arg.LocationID,
 		arg.SupplierInvoiceNumber,
 		arg.PurchasedOn,
+		arg.FiscalProfileID,
+		arg.SubtotalCents,
+		arg.TaxTotalCents,
 		arg.TotalCents,
 		arg.CreatedBy,
 	)
@@ -131,6 +139,9 @@ func (q *Queries) CreatePurchase(ctx context.Context, arg CreatePurchaseParams) 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.InvoiceAttempt,
+		&i.FiscalProfileID,
+		&i.SubtotalCents,
+		&i.TaxTotalCents,
 	)
 	return i, err
 }
@@ -138,10 +149,11 @@ func (q *Queries) CreatePurchase(ctx context.Context, arg CreatePurchaseParams) 
 const createPurchaseItem = `-- name: CreatePurchaseItem :one
 INSERT INTO purchase_items (
     tenant_id, purchase_id, line_number, product_id, presentation_id, movement_id,
-    quantity, conversion_factor, base_quantity, unit_cost_cents, base_unit_cost, line_total_cents
+    quantity, conversion_factor, base_quantity, unit_cost_cents, base_unit_cost, line_total_cents,
+    tax_type, tax_rate, cost_includes_tax, tax_base_cents, tax_amount_cents, tax_deductible, batch_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-RETURNING tenant_id, id, purchase_id, line_number, product_id, presentation_id, movement_id, quantity, conversion_factor, base_quantity, unit_cost_cents, base_unit_cost, line_total_cents, created_at
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+RETURNING tenant_id, id, purchase_id, line_number, product_id, presentation_id, movement_id, quantity, conversion_factor, base_quantity, unit_cost_cents, base_unit_cost, line_total_cents, created_at, tax_type, tax_rate, cost_includes_tax, tax_base_cents, tax_amount_cents, tax_deductible, batch_id
 `
 
 type CreatePurchaseItemParams struct {
@@ -157,6 +169,13 @@ type CreatePurchaseItemParams struct {
 	UnitCostCents    int64
 	BaseUnitCost     pgtype.Numeric
 	LineTotalCents   int64
+	TaxType          string
+	TaxRate          pgtype.Numeric
+	CostIncludesTax  bool
+	TaxBaseCents     int64
+	TaxAmountCents   int64
+	TaxDeductible    bool
+	BatchID          *uuid.UUID
 }
 
 func (q *Queries) CreatePurchaseItem(ctx context.Context, arg CreatePurchaseItemParams) (PurchaseItem, error) {
@@ -173,6 +192,13 @@ func (q *Queries) CreatePurchaseItem(ctx context.Context, arg CreatePurchaseItem
 		arg.UnitCostCents,
 		arg.BaseUnitCost,
 		arg.LineTotalCents,
+		arg.TaxType,
+		arg.TaxRate,
+		arg.CostIncludesTax,
+		arg.TaxBaseCents,
+		arg.TaxAmountCents,
+		arg.TaxDeductible,
+		arg.BatchID,
 	)
 	var i PurchaseItem
 	err := row.Scan(
@@ -190,6 +216,13 @@ func (q *Queries) CreatePurchaseItem(ctx context.Context, arg CreatePurchaseItem
 		&i.BaseUnitCost,
 		&i.LineTotalCents,
 		&i.CreatedAt,
+		&i.TaxType,
+		&i.TaxRate,
+		&i.CostIncludesTax,
+		&i.TaxBaseCents,
+		&i.TaxAmountCents,
+		&i.TaxDeductible,
+		&i.BatchID,
 	)
 	return i, err
 }
@@ -286,6 +319,9 @@ SELECT
     p.supplier_invoice_number,
     p.purchased_on,
     p.status,
+    p.fiscal_profile_id,
+    p.subtotal_cents,
+    p.tax_total_cents,
     p.total_cents,
     p.created_by,
     u.full_name AS created_by_name,
@@ -319,6 +355,9 @@ type GetPurchaseRow struct {
 	SupplierInvoiceNumber *string
 	PurchasedOn           pgtype.Date
 	Status                string
+	FiscalProfileID       uuid.UUID
+	SubtotalCents         int64
+	TaxTotalCents         int64
 	TotalCents            int64
 	CreatedBy             uuid.UUID
 	CreatedByName         string
@@ -343,6 +382,9 @@ func (q *Queries) GetPurchase(ctx context.Context, arg GetPurchaseParams) (GetPu
 		&i.SupplierInvoiceNumber,
 		&i.PurchasedOn,
 		&i.Status,
+		&i.FiscalProfileID,
+		&i.SubtotalCents,
+		&i.TaxTotalCents,
 		&i.TotalCents,
 		&i.CreatedBy,
 		&i.CreatedByName,
@@ -392,7 +434,8 @@ SELECT
     pp.product_id,
     pp.conversion_factor,
     pp.is_active AS presentation_is_active,
-    p.is_active AS product_is_active
+    p.is_active AS product_is_active,
+    p.requires_lot
 FROM product_presentations AS pp
 JOIN products AS p ON p.tenant_id = pp.tenant_id AND p.id = pp.product_id
 WHERE pp.tenant_id = $1
@@ -410,6 +453,7 @@ type ListPresentationsForPurchaseRow struct {
 	ConversionFactor     pgtype.Numeric
 	PresentationIsActive bool
 	ProductIsActive      bool
+	RequiresLot          bool
 }
 
 // Purchase items ------------------------------------------------------------
@@ -428,6 +472,7 @@ func (q *Queries) ListPresentationsForPurchase(ctx context.Context, arg ListPres
 			&i.ConversionFactor,
 			&i.PresentationIsActive,
 			&i.ProductIsActive,
+			&i.RequiresLot,
 		); err != nil {
 			return nil, err
 		}
@@ -457,6 +502,15 @@ SELECT
     pi.unit_cost_cents,
     pi.base_unit_cost,
     pi.line_total_cents,
+    pi.tax_type,
+    pi.tax_rate,
+    pi.cost_includes_tax,
+    pi.tax_base_cents,
+    pi.tax_amount_cents,
+    pi.tax_deductible,
+    pi.batch_id,
+    b.lot_code,
+    b.expires_on,
     pi.created_at
 FROM purchase_items AS pi
 JOIN products AS pr ON pr.tenant_id = pi.tenant_id AND pr.id = pi.product_id
@@ -464,6 +518,8 @@ JOIN product_presentations AS pp
     ON pp.tenant_id = pi.tenant_id
    AND pp.product_id = pi.product_id
    AND pp.id = pi.presentation_id
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = pi.tenant_id AND b.product_id = pi.product_id AND b.id = pi.batch_id
 WHERE pi.tenant_id = $1 AND pi.purchase_id = $2
 ORDER BY pi.line_number
 `
@@ -490,6 +546,15 @@ type ListPurchaseItemsRow struct {
 	UnitCostCents    int64
 	BaseUnitCost     pgtype.Numeric
 	LineTotalCents   int64
+	TaxType          string
+	TaxRate          pgtype.Numeric
+	CostIncludesTax  bool
+	TaxBaseCents     int64
+	TaxAmountCents   int64
+	TaxDeductible    bool
+	BatchID          *uuid.UUID
+	LotCode          *string
+	ExpiresOn        pgtype.Date
 	CreatedAt        time.Time
 }
 
@@ -519,6 +584,15 @@ func (q *Queries) ListPurchaseItems(ctx context.Context, arg ListPurchaseItemsPa
 			&i.UnitCostCents,
 			&i.BaseUnitCost,
 			&i.LineTotalCents,
+			&i.TaxType,
+			&i.TaxRate,
+			&i.CostIncludesTax,
+			&i.TaxBaseCents,
+			&i.TaxAmountCents,
+			&i.TaxDeductible,
+			&i.BatchID,
+			&i.LotCode,
+			&i.ExpiresOn,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -542,6 +616,9 @@ SELECT
     p.supplier_invoice_number,
     p.purchased_on,
     p.status,
+    p.fiscal_profile_id,
+    p.subtotal_cents,
+    p.tax_total_cents,
     p.total_cents,
     p.created_by,
     u.full_name AS created_by_name,
@@ -586,6 +663,9 @@ type ListPurchasesFilteredRow struct {
 	SupplierInvoiceNumber *string
 	PurchasedOn           pgtype.Date
 	Status                string
+	FiscalProfileID       uuid.UUID
+	SubtotalCents         int64
+	TaxTotalCents         int64
 	TotalCents            int64
 	CreatedBy             uuid.UUID
 	CreatedByName         string
@@ -624,6 +704,9 @@ func (q *Queries) ListPurchasesFiltered(ctx context.Context, arg ListPurchasesFi
 			&i.SupplierInvoiceNumber,
 			&i.PurchasedOn,
 			&i.Status,
+			&i.FiscalProfileID,
+			&i.SubtotalCents,
+			&i.TaxTotalCents,
 			&i.TotalCents,
 			&i.CreatedBy,
 			&i.CreatedByName,
@@ -705,6 +788,19 @@ func (q *Queries) ListSuppliersFiltered(ctx context.Context, arg ListSuppliersFi
 		return nil, err
 	}
 	return items, nil
+}
+
+const lotIsExpired = `-- name: LotIsExpired :one
+SELECT ($1::date < business_date(now()))::boolean AS expired
+`
+
+// LotIsExpired tells whether a lot with this expiry date can no longer be
+// received.
+func (q *Queries) LotIsExpired(ctx context.Context, expiresOn pgtype.Date) (bool, error) {
+	row := q.db.QueryRow(ctx, lotIsExpired, expiresOn)
+	var expired bool
+	err := row.Scan(&expired)
+	return expired, err
 }
 
 const purchaseIsReversed = `-- name: PurchaseIsReversed :one

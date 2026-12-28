@@ -653,8 +653,8 @@ func TestListProductMovementsJoinsAndTenantIsolation(t *testing.T) {
 			LocationID:            owner.locationID,
 			SupplierInvoiceNumber: &invNum,
 			PurchasedOn:           pgtype.Date{Time: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), Valid: true},
-			TotalCents:            500_000,
-			CreatedBy:             owner.userID,
+			FiscalProfileID:       owner.fiscalProfileID, SubtotalCents: 500_000, TotalCents: 500_000,
+			CreatedBy: owner.userID,
 		}); err != nil {
 			t.Fatalf("create purchase: %v", err)
 		}

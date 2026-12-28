@@ -315,6 +315,13 @@ func IsValidTaxType(t TaxType) bool {
 	return t == TaxINC
 }
 
+// FixedTaxRate returns the only rate in basis points that t allows. It reports
+// false for inc, whose rate depends on the good, and for unknown types.
+func FixedTaxRate(t TaxType) (int64, bool) {
+	rate, ok := fixedTaxRates[t]
+	return rate, ok
+}
+
 // ValidateTax checks that t is a valid Colombian tax type and rateBps matches
 // its allowed rate in basis points (1900 = 19.00%).
 func ValidateTax(t TaxType, rateBps int64) error {

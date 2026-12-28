@@ -49,7 +49,7 @@ func TestComputeLineAmounts(t *testing.T) {
 			factorMilli:  2_000, // 2 -> base_qty = 1.000
 			unitCost:     101,   // $1.01 -> 0.5 * 101 = 50.5 -> 51 cents
 			wantBaseQty:  1_000,
-			wantBaseCost: 505_000, // 0.505000 pesos
+			wantBaseCost: 510_000, // the 51 cents paid, not 50.5
 			wantTotal:    51,
 		},
 		{
@@ -86,7 +86,7 @@ func TestComputeLineAmounts(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := computeLineAmounts(tt.qtyMilli, tt.factorMilli, tt.unitCost)
+			got, err := computeLineAmounts(tt.qtyMilli, tt.factorMilli, tt.unitCost, lineTax{})
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got %+v", got)
@@ -119,5 +119,38 @@ func TestNormalizeNITAndPurchasedOn(t *testing.T) {
 	}
 	if _, err := parsePurchasedOn("2026-12-26", nowUTC); err == nil {
 		t.Fatal("tomorrow in COT accepted, want error")
+	}
+}
+
+func TestComputeLineAmountsTax(t *testing.T) {
+	tests := []struct {
+		name                  string
+		tax                   lineTax
+		cost, base, amount    int64
+		total, wantUnitMicros int64
+	}{
+		{"deductible", lineTax{rateBps: 1900, deductible: true}, 1_000_000, 1_000_000, 190_000, 1_190_000, 10_000_000_000},
+		{"not deductible", lineTax{rateBps: 1900}, 1_000_000, 1_000_000, 190_000, 1_190_000, 11_900_000_000},
+		{"included", lineTax{rateBps: 1900, costIncludesTax: true, deductible: true}, 1_000_000, 840_336, 159_664, 1_000_000, 8_403_360_000},
+		{"included, not deductible", lineTax{rateBps: 500, costIncludesTax: true}, 1_000_000, 952_381, 47_619, 1_000_000, 10_000_000_000},
+		{"half up", lineTax{rateBps: 500}, 10, 10, 1, 11, 110_000},
+		{"untaxed", lineTax{costIncludesTax: true}, 999, 999, 0, 999, 9_990_000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := computeLineAmounts(1_000, 1_000, tt.cost, tt.tax)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.taxBaseCents != tt.base || got.taxAmountCents != tt.amount || got.lineTotalCents != tt.total || got.baseUnitCostMicros != tt.wantUnitMicros {
+				t.Fatalf("got (%d, %d, %d, %d), want (%d, %d, %d, %d)",
+					got.taxBaseCents, got.taxAmountCents, got.lineTotalCents, got.baseUnitCostMicros,
+					tt.base, tt.amount, tt.total, tt.wantUnitMicros)
+			}
+		})
+	}
+
+	if _, err := computeLineAmounts(1_000, 1_000, MaxMoneyCents, lineTax{rateBps: 1900}); err == nil {
+		t.Fatal("total beyond MaxMoneyCents accepted")
 	}
 }

@@ -42,8 +42,8 @@ func seedPurchase(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser
 		LocationID:            owner.locationID,
 		SupplierInvoiceNumber: &inv,
 		PurchasedOn:           pgtype.Date{Time: samplePurchaseDate, Valid: true},
-		TotalCents:            1_250_500,
-		CreatedBy:             owner.userID,
+		FiscalProfileID:       owner.fiscalProfileID, SubtotalCents: 1_250_500, TotalCents: 1_250_500,
+		CreatedBy: owner.userID,
 	})
 	if err != nil {
 		t.Fatalf("create purchase: %v", err)
@@ -62,7 +62,7 @@ func seedPurchase(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser
 		BaseQuantity:     numeric("10"),
 		UnitCostCents:    125_050,
 		BaseUnitCost:     numeric("1250.5"),
-		LineTotalCents:   1_250_500,
+		TaxType:          "excluido", TaxRate: numeric("0"), TaxBaseCents: 1_250_500, LineTotalCents: 1_250_500,
 	}); err != nil {
 		t.Fatalf("create purchase item: %v", err)
 	}
@@ -135,26 +135,26 @@ func TestPurchasingImmutabilityAndCrossTenantFKs(t *testing.T) {
 		// Cross-tenant FK references fail with 23503.
 		expectPgErrorInSavepoint(ctx, t, tx, pgForeignKeyViolation, func(sp pgx.Tx) error {
 			_, err := store.New(sp).CreatePurchase(ctx, store.CreatePurchaseParams{
-				TenantID:    attacker.tenantID,
-				ID:          uuid.New(),
-				SupplierID:  victim.supplierID,
-				LocationID:  attacker.locationID,
-				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true},
-				TotalCents:  0,
-				CreatedBy:   attacker.userID,
+				TenantID:        attacker.tenantID,
+				ID:              uuid.New(),
+				SupplierID:      victim.supplierID,
+				LocationID:      attacker.locationID,
+				PurchasedOn:     pgtype.Date{Time: samplePurchaseDate, Valid: true},
+				FiscalProfileID: attacker.fiscalProfileID, SubtotalCents: 0, TotalCents: 0,
+				CreatedBy: attacker.userID,
 			})
 			return err
 		})
 
 		expectPgErrorInSavepoint(ctx, t, tx, pgForeignKeyViolation, func(sp pgx.Tx) error {
 			_, err := store.New(sp).CreatePurchase(ctx, store.CreatePurchaseParams{
-				TenantID:    attacker.tenantID,
-				ID:          uuid.New(),
-				SupplierID:  attacker.supplierID,
-				LocationID:  victim.locationID,
-				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true},
-				TotalCents:  0,
-				CreatedBy:   attacker.userID,
+				TenantID:        attacker.tenantID,
+				ID:              uuid.New(),
+				SupplierID:      attacker.supplierID,
+				LocationID:      victim.locationID,
+				PurchasedOn:     pgtype.Date{Time: samplePurchaseDate, Valid: true},
+				FiscalProfileID: attacker.fiscalProfileID, SubtotalCents: 0, TotalCents: 0,
+				CreatedBy: attacker.userID,
 			})
 			return err
 		})
@@ -206,7 +206,7 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 				TenantID: owner.tenantID, PurchaseID: owner.purchaseID, LineNumber: 2,
 				ProductID: owner.productID, PresentationID: otherPres.ID, MovementID: mov.ID,
 				Quantity: numeric("1"), ConversionFactor: numeric("1"), BaseQuantity: numeric("1"),
-				UnitCostCents: 100_000, BaseUnitCost: numeric("1000"), LineTotalCents: 100_000,
+				UnitCostCents: 100_000, BaseUnitCost: numeric("1000"), TaxType: "excluido", TaxRate: numeric("0"), TaxBaseCents: 100_000, LineTotalCents: 100_000,
 			})
 			return err
 		})
@@ -217,7 +217,7 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 				TenantID: owner.tenantID, PurchaseID: owner.purchaseID, LineNumber: 2,
 				ProductID: owner.productID, PresentationID: owner.presentationID, MovementID: mov.ID,
 				Quantity: numeric("2"), ConversionFactor: numeric("6"), BaseQuantity: numeric("11"),
-				UnitCostCents: 100_000, BaseUnitCost: numeric("166.666667"), LineTotalCents: 200_000,
+				UnitCostCents: 100_000, BaseUnitCost: numeric("166.666667"), TaxType: "excluido", TaxRate: numeric("0"), TaxBaseCents: 200_000, LineTotalCents: 200_000,
 			})
 			return err
 		})
@@ -228,7 +228,45 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 				TenantID: owner.tenantID, PurchaseID: owner.purchaseID, LineNumber: 2,
 				ProductID: owner.productID, PresentationID: owner.presentationID, MovementID: mov.ID,
 				Quantity: numeric("2"), ConversionFactor: numeric("6"), BaseQuantity: numeric("12"),
-				UnitCostCents: 100_000, BaseUnitCost: numeric("166.666667"), LineTotalCents: 199_999,
+				UnitCostCents: 100_000, BaseUnitCost: numeric("166.666667"), TaxType: "excluido", TaxRate: numeric("0"), TaxBaseCents: 199_999, LineTotalCents: 199_999,
+			})
+			return err
+		})
+
+		// Tax columns must agree with each other.
+		valid := store.CreatePurchaseItemParams{
+			TenantID: owner.tenantID, PurchaseID: owner.purchaseID, LineNumber: 2,
+			ProductID: owner.productID, PresentationID: owner.presentationID, MovementID: mov.ID,
+			Quantity: numeric("1"), ConversionFactor: numeric("1"), BaseQuantity: numeric("1"),
+			UnitCostCents: 100_000, BaseUnitCost: numeric("1000"),
+			TaxType: "iva_19", TaxRate: numeric("19"), TaxBaseCents: 100_000, TaxAmountCents: 19_000, LineTotalCents: 119_000,
+		}
+		for name, edit := range map[string]func(*store.CreatePurchaseItemParams){
+			"rate of another type": func(p *store.CreatePurchaseItemParams) { p.TaxRate = numeric("5") },
+			"unknown type":         func(p *store.CreatePurchaseItemParams) { p.TaxType = "iva_16" },
+			"total":                func(p *store.CreatePurchaseItemParams) { p.LineTotalCents++ },
+			"gross includes tax":   func(p *store.CreatePurchaseItemParams) { p.CostIncludesTax = true },
+			"tax without rate": func(p *store.CreatePurchaseItemParams) {
+				p.TaxType, p.TaxRate = "excluido", numeric("0")
+			},
+			"deductible inc": func(p *store.CreatePurchaseItemParams) {
+				p.TaxType, p.TaxDeductible = "inc", true
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				params := valid
+				edit(&params)
+				expectPgErrorInSavepoint(ctx, t, tx, pgCheckViolation, func(sp pgx.Tx) error {
+					_, err := store.New(sp).CreatePurchaseItem(ctx, params)
+					return err
+				})
+			})
+		}
+		expectPgErrorInSavepoint(ctx, t, tx, pgCheckViolation, func(sp pgx.Tx) error {
+			_, err := store.New(sp).CreatePurchase(ctx, store.CreatePurchaseParams{
+				TenantID: owner.tenantID, ID: uuid.New(), SupplierID: owner.supplierID, LocationID: owner.locationID,
+				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true}, FiscalProfileID: owner.fiscalProfileID,
+				SubtotalCents: 100, TaxTotalCents: 19, TotalCents: 100, CreatedBy: owner.userID,
 			})
 			return err
 		})
@@ -240,7 +278,7 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 				TenantID: owner.tenantID, ID: uuid.New(), SupplierID: owner.supplierID, LocationID: owner.locationID,
 				SupplierInvoiceNumber: &dupInv,
 				PurchasedOn:           pgtype.Date{Time: samplePurchaseDate, Valid: true},
-				TotalCents:            0, CreatedBy: owner.userID,
+				FiscalProfileID:       owner.fiscalProfileID, SubtotalCents: 0, TotalCents: 0, CreatedBy: owner.userID,
 			})
 			return err
 		})
@@ -249,8 +287,8 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 		for range 2 {
 			if _, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
 				TenantID: owner.tenantID, ID: uuid.New(), SupplierID: owner.supplierID, LocationID: owner.locationID,
-				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true},
-				TotalCents:  0, CreatedBy: owner.userID,
+				PurchasedOn:     pgtype.Date{Time: samplePurchaseDate, Valid: true},
+				FiscalProfileID: owner.fiscalProfileID, SubtotalCents: 0, TotalCents: 0, CreatedBy: owner.userID,
 			}); err != nil {
 				t.Fatalf("null invoice purchase failed: %v", err)
 			}
@@ -267,7 +305,7 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 			TenantID: owner.tenantID, ID: uuid.New(), SupplierID: sup2.ID, LocationID: owner.locationID,
 			SupplierInvoiceNumber: &dupInv,
 			PurchasedOn:           pgtype.Date{Time: samplePurchaseDate, Valid: true},
-			TotalCents:            0, CreatedBy: owner.userID,
+			FiscalProfileID:       owner.fiscalProfileID, SubtotalCents: 0, TotalCents: 0, CreatedBy: owner.userID,
 		}); err != nil {
 			t.Fatalf("same invoice on second supplier failed: %v", err)
 		}
@@ -284,7 +322,7 @@ func TestPurchaseItemConstraintsAndInvoiceUniqueness(t *testing.T) {
 				TenantID: owner.tenantID, PurchaseID: owner.purchaseID, LineNumber: 2,
 				ProductID: owner.productID, PresentationID: owner.presentationID, MovementID: otherMov.ID,
 				Quantity: numeric("1"), ConversionFactor: numeric("1"), BaseQuantity: numeric("1"),
-				UnitCostCents: 100_000, BaseUnitCost: numeric("1000"), LineTotalCents: 100_000,
+				UnitCostCents: 100_000, BaseUnitCost: numeric("1000"), TaxType: "excluido", TaxRate: numeric("0"), TaxBaseCents: 100_000, LineTotalCents: 100_000,
 			})
 			return err
 		})
