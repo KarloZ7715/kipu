@@ -80,11 +80,28 @@ func equalPtr[T comparable](a, b *T) bool {
 	return a == b || a != nil && b != nil && *a == *b
 }
 
+// checkPersonType rejects a person type other than the confirmed one.
+func checkPersonType(profiles []Profile, personType string) error {
+	for _, p := range profiles {
+		if p.PersonType != nil && *p.PersonType != personType {
+			return &ValidationError{
+				Field:   "person_type",
+				Message: "differs from the confirmed one; correct it together with the document",
+			}
+		}
+	}
+	return nil
+}
+
 // CorrectProfile confirms or corrects the profile profileID with a new revision
-// on its same start date. The first confirmation of the person type also
+// on its same start date. personType must match the confirmed one, if any. The
+// first confirmation of the person type also
 // revises the other profiles that do not have it, because it applies to the
 // whole history. Sending the values already in force changes nothing.
-func CorrectProfile(ctx context.Context, db database.Beginner, profileID uuid.UUID, in Situation) (History, error) {
+func CorrectProfile(ctx context.Context, db database.Beginner, profileID uuid.UUID, personType string, in Situation) (History, error) {
+	if !slices.Contains(personTypes, personType) {
+		return History{}, &ValidationError{Field: "person_type", Message: "must be natural or legal"}
+	}
 	if err := in.normalize(); err != nil {
 		return History{}, err
 	}
@@ -97,13 +114,13 @@ func CorrectProfile(ctx context.Context, db database.Beginner, profileID uuid.UU
 		if !slices.ContainsFunc(before.Profiles, isTarget) {
 			return ErrProfileNotFound
 		}
-		if err := checkPersonType(before.Profiles, in.PersonType); err != nil {
+		if err := checkPersonType(before.Profiles, personType); err != nil {
 			return err
 		}
 
 		for _, p := range before.Profiles {
 			next := p
-			next.PersonType = &in.PersonType
+			next.PersonType = &personType
 			if isTarget(p) {
 				next.VerificationDigit = verificationDigit(p)
 				next.LegalName = in.LegalName

@@ -319,7 +319,7 @@ export interface paths {
         put?: never;
         /**
          * Register a fiscal change from a date
-         * @description Adds a profile with a new start date; existing ones are never edited. Correct a profile instead when its data was wrong from the start.
+         * @description Adds a profile with a new start date; existing ones are never edited. Correct a profile instead when its data was wrong from the start, and to confirm the person type, which a change needs.
          */
         post: operations["create-fiscal-profile"];
         delete?: never;
@@ -803,11 +803,6 @@ export interface components {
             issuance_mode: "internal" | "external";
             /** @description Legal name. */
             legal_name: string;
-            /**
-             * @description Person type. It must match the confirmed one, if any.
-             * @enum {string}
-             */
-            person_type: "natural" | "legal";
             /** @description Two-digit responsibility codes on the RUT, such as 48. */
             rut_responsibilities: string[];
             /**

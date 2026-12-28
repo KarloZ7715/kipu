@@ -45,9 +45,8 @@ type FiscalHistoryOutput struct {
 	}
 }
 
-// FiscalSituationFields is the data an owner confirms, corrects, or changes.
+// FiscalSituationFields is the data that can change over time.
 type FiscalSituationFields struct {
-	PersonType          string   `json:"person_type" enum:"natural,legal" doc:"Person type. It must match the confirmed one, if any."`
 	LegalName           string   `json:"legal_name" minLength:"1" maxLength:"240" doc:"Legal name."`
 	TaxRegime           string   `json:"tax_regime" enum:"responsable_iva,no_responsable" doc:"IVA regime."`
 	IsSimpleRegime      bool     `json:"is_simple_regime" doc:"Whether the tenant is in the SIMPLE regime."`
@@ -66,6 +65,7 @@ type fiscalChangeInput struct {
 type fiscalCorrectionInput struct {
 	ID   uuid.UUID `path:"id" doc:"ID of the profile to correct, in its revision in force."`
 	Body struct {
+		PersonType string `json:"person_type" enum:"natural,legal" doc:"Person type. It must match the confirmed one, if any."`
 		FiscalSituationFields
 	}
 }
@@ -107,7 +107,7 @@ func registerFiscal(api huma.API, db database.Beginner) {
 		Method:        http.MethodPost,
 		Path:          "/fiscal-profiles",
 		Summary:       "Register a fiscal change from a date",
-		Description:   "Adds a profile with a new start date; existing ones are never edited. Correct a profile instead when its data was wrong from the start.",
+		Description:   "Adds a profile with a new start date; existing ones are never edited. Correct a profile instead when its data was wrong from the start, and to confirm the person type, which a change needs.",
 		Tags:          []string{"Fiscal"},
 		Security:      ownerOnly,
 		DefaultStatus: http.StatusCreated,
@@ -135,7 +135,7 @@ func registerFiscal(api huma.API, db database.Beginner) {
 		if _, err := mustPrincipal(ctx); err != nil {
 			return nil, err
 		}
-		h, err := fiscal.CorrectProfile(ctx, db, input.ID, fiscal.Situation(input.Body.FiscalSituationFields))
+		h, err := fiscal.CorrectProfile(ctx, db, input.ID, input.Body.PersonType, fiscal.Situation(input.Body.FiscalSituationFields))
 		if err != nil {
 			return nil, mapFiscalError(err)
 		}
@@ -212,6 +212,8 @@ func mapFiscalError(err error) error {
 	case errors.Is(err, fiscal.ErrDuplicateStart):
 		const msg = "a fiscal profile already starts on that date"
 		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.valid_from", Message: msg})
+	case errors.Is(err, fiscal.ErrNotConfirmed):
+		return huma.Error409Conflict("the person type is not confirmed yet; correct the current profile first")
 	case errors.Is(err, fiscal.ErrProfileNotFound):
 		return huma.Error404NotFound("fiscal profile not found")
 	case errors.Is(err, fiscal.ErrProfileSuperseded):

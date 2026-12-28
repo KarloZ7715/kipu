@@ -1,4 +1,3 @@
-import { useOnError } from '@refinedev/core'
 import { type FormEvent, useState } from 'react'
 import {
   ISSUANCE_LABELS,
@@ -6,7 +5,10 @@ import {
   PERSON_TYPE_LABELS,
   TAX_REGIME_LABELS,
   formatDocument,
+  isUnconfirmed,
+  toOptions,
 } from '@/components/fiscal/fiscal-labels'
+import { OptionSelect } from '@/components/fiscal/option-select'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -24,28 +26,18 @@ import {
   FieldLabel,
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
+import { useFiscalForm } from '@/hooks/use-fiscal-form'
 import { addDays, addYears, formatLongDate, todayInColombia } from '@/lib/dates'
 import {
   type FiscalChange,
-  type FiscalField,
+  type FiscalErrors,
   type FiscalHistory,
   type FiscalProfile,
+  correctFiscalProfile,
   createFiscalChange,
-  mapFiscalError,
 } from '@/providers/fiscal-provider'
-import { isConflictError } from '@/providers/data-provider'
-
-type Errors = Partial<Record<FiscalField, string>>
 
 type FormValues = {
   personType: FiscalProfile['person_type']
@@ -59,22 +51,6 @@ type FormValues = {
 
 const MAX_RESPONSIBILITIES = 30
 
-// In form order, so submitting focuses the first field with an error.
-const FIELD_IDS: [FiscalField, string][] = [
-  ['valid_from', 'fiscal-valid-from'],
-  ['person_type', 'fiscal-person-type'],
-  ['legal_name', 'fiscal-legal-name'],
-  ['tax_regime', 'fiscal-tax-regime'],
-  ['rut_responsibilities', 'fiscal-responsibilities'],
-  ['invoicing_obligation', 'fiscal-obligation'],
-  ['issuance_mode', 'fiscal-issuance'],
-]
-
-function focusFirstError(errors: Errors) {
-  const id = FIELD_IDS.find(([field]) => errors[field])?.[1]
-  if (id) document.getElementById(id)?.focus()
-}
-
 /** Reads RUT codes such as "48"; also accepts the "O-48" invoice form. */
 function parseResponsibilities(raw: string): string[] {
   const codes = raw
@@ -83,62 +59,6 @@ function parseResponsibilities(raw: string): string[] {
     .filter(Boolean)
     .map((code) => code.replace(/^O-/, '').padStart(2, '0'))
   return [...new Set(codes)]
-}
-
-function OptionSelect<T extends string>({
-  id,
-  options,
-  value,
-  onChange,
-  disabled,
-  placeholder,
-  invalid,
-  describedBy,
-}: {
-  id: string
-  options: { value: T; label: string }[]
-  value: T | null
-  onChange: (value: T) => void
-  disabled?: boolean
-  placeholder?: string
-  invalid?: boolean
-  describedBy?: string
-}) {
-  return (
-    <Select
-      items={options}
-      value={value}
-      disabled={disabled}
-      onValueChange={(next) => {
-        if (next) onChange(next)
-      }}
-    >
-      <SelectTrigger
-        id={id}
-        className="w-full"
-        aria-invalid={invalid}
-        aria-describedby={describedBy}
-      >
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false}>
-        <SelectGroup>
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
-  )
-}
-
-function toOptions<T extends string>(labels: Record<T, string>) {
-  return (Object.keys(labels) as T[]).map((value) => ({
-    value,
-    label: labels[value],
-  }))
 }
 
 const PERSON_OPTIONS = toOptions(PERSON_TYPE_LABELS)
@@ -151,23 +71,25 @@ const ISSUANCE_OPTIONS = toOptions(ISSUANCE_LABELS).filter(
 )
 
 /**
- * Registers a new fiscal profile. `profiles` is the history, newest first.
- * Mount it only while open, so each opening starts from the saved data.
+ * Registers a change from a new date or, with `target`, confirms or corrects
+ * that profile on its same date. `profiles` is the history, newest first. Mount
+ * it only while open, so each opening starts from the saved data.
  */
-export function FiscalChangeDialog({
+export function FiscalProfileDialog({
   current,
+  target,
   profiles,
   onClose,
   onSaved,
-  onConflict,
+  onStale,
 }: {
   current: FiscalProfile
+  target: FiscalProfile | null
   profiles: FiscalProfile[]
   onClose: () => void
   onSaved: (history: FiscalHistory, validFrom: string) => void
-  onConflict: () => void
+  onStale: () => void
 }) {
-  const { mutate: checkError } = useOnError()
   const today = todayInColombia()
   const lastStart = addYears(today, 1)
   const firstStart = profiles[profiles.length - 1].valid_from
@@ -175,11 +97,12 @@ export function FiscalChangeDialog({
     profiles.find((profile) => profile.person_type !== null)?.person_type ??
     null
 
-  const [validFrom, setValidFrom] = useState(
+  const [chosenDate, setChosenDate] = useState(
     today > firstStart && !profiles.some((p) => p.valid_from === today)
       ? today
       : '',
   )
+  const validFrom = target ? target.valid_from : chosenDate
   // Untouched fields follow the profile in force on the chosen date, so a
   // change dated after a scheduled one does not silently undo it.
   const [edits, setEdits] = useState<Partial<FormValues>>({})
@@ -211,19 +134,16 @@ export function FiscalChangeDialog({
     : undefined
   const edit = (values: Partial<FormValues>) =>
     setEdits((previous) => ({ ...previous, ...values }))
+  const { errors, formError, isSaving, clearError, submit } = useFiscalForm(
+    target ? 'correct' : 'change',
+    onStale,
+  )
 
-  const [errors, setErrors] = useState<Errors>({})
-  const [formError, setFormError] = useState<string | null>(null)
-  const [isSaving, setIsSaving] = useState(false)
-
-  const clearError = (field: FiscalField) => {
-    setErrors((previous) => ({ ...previous, [field]: undefined }))
-    setFormError(null)
-  }
-
-  const validate = (codes: string[]): Errors => {
-    const found: Errors = {}
-    if (!validFrom) {
+  const validate = (codes: string[]): FiscalErrors => {
+    const found: FiscalErrors = {}
+    if (target) {
+      if (!personType) found.person_type = 'Elige el tipo de persona.'
+    } else if (!validFrom) {
       found.valid_from = 'Elige desde qué día aplica.'
     } else if (validFrom < firstStart) {
       found.valid_from =
@@ -233,7 +153,6 @@ export function FiscalChangeDialog({
     } else if (profiles.some((p) => p.valid_from === validFrom)) {
       found.valid_from = 'Ya hay un perfil que empieza ese día.'
     }
-    if (!personType) found.person_type = 'Elige el tipo de persona.'
     if (!legalName.trim()) {
       found.legal_name = 'Escribe el nombre o razón social.'
     }
@@ -246,21 +165,10 @@ export function FiscalChangeDialog({
     return found
   }
 
-  const handleSubmit = async (event: FormEvent) => {
+  const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
-    if (isSaving) return
     const codes = parseResponsibilities(responsibilities)
-    const found = validate(codes)
-    setErrors(found)
-    setFormError(null)
-    if (Object.keys(found).length > 0 || !personType) {
-      focusFirstError(found)
-      return
-    }
-
-    const change: FiscalChange = {
-      valid_from: validFrom,
-      person_type: personType,
+    const data: Omit<FiscalChange, 'valid_from'> = {
       legal_name: legalName.trim(),
       tax_regime: taxRegime,
       is_simple_regime: isSimple,
@@ -268,21 +176,29 @@ export function FiscalChangeDialog({
       invoicing_obligation: obligation,
       issuance_mode: issuanceMode,
     }
-    setIsSaving(true)
-    try {
-      onSaved(await createFiscalChange(change), validFrom)
-    } catch (err) {
-      checkError(err)
-      const mapped = mapFiscalError(err)
-      setErrors(mapped.fields)
-      setFormError(mapped.message)
-      // The date may be taken, or another session may have confirmed person_type.
-      if (isConflictError(err) || mapped.fields.person_type) onConflict()
-      focusFirstError(mapped.fields)
-    } finally {
-      setIsSaving(false)
-    }
+    void submit(
+      validate(codes),
+      () =>
+        target
+          ? correctFiscalProfile(target.id, {
+              person_type: personType ?? 'natural',
+              ...data,
+            })
+          : createFiscalChange({ valid_from: validFrom, ...data }),
+      (history) => onSaved(history, validFrom),
+    )
   }
+
+  const title = !target
+    ? 'Registrar un cambio'
+    : isUnconfirmed(target)
+      ? 'Confirmar datos'
+      : 'Corregir datos'
+  const description = !target
+    ? 'Úsalo cuando algo cambió en una fecha, como el régimen de IVA. Lo que ya registraste no cambia.'
+    : isUnconfirmed(target)
+      ? `Copia los datos de tu RUT. Aplican desde el ${formatLongDate(target.valid_from)}.`
+      : `Corrige lo que estaba mal desde el ${formatLongDate(target.valid_from)}. Si algo cambió después, registra un cambio.`
 
   return (
     <Dialog
@@ -298,17 +214,12 @@ export function FiscalChangeDialog({
           className="flex min-w-0 flex-col gap-4"
         >
           <DialogHeader>
-            <DialogTitle>
-              {confirmedPerson ? 'Registrar un cambio' : 'Confirmar datos'}
-            </DialogTitle>
-            <DialogDescription>
-              Copia los datos de tu RUT. Después de guardar no se pueden editar;
-              una corrección se registra con otra fecha.
-            </DialogDescription>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
           </DialogHeader>
 
           <FieldGroup>
-            <div className="grid gap-5 sm:grid-cols-2">
+            {!target && (
               <Field data-invalid={Boolean(errors.valid_from) || undefined}>
                 <FieldLabel htmlFor="fiscal-valid-from">
                   Aplica desde
@@ -316,18 +227,17 @@ export function FiscalChangeDialog({
                 <Input
                   id="fiscal-valid-from"
                   type="date"
+                  className="sm:max-w-60"
                   value={validFrom}
                   min={addDays(firstStart, 1)}
                   max={lastStart}
                   onChange={(e) => {
-                    setValidFrom(e.target.value)
+                    setChosenDate(e.target.value)
                     clearError('valid_from')
                   }}
                   aria-invalid={Boolean(errors.valid_from)}
                   aria-describedby={
-                    errors.valid_from
-                      ? 'fiscal-valid-from-error fiscal-valid-from-help'
-                      : 'fiscal-valid-from-help'
+                    errors.valid_from ? 'fiscal-valid-from-error' : undefined
                   }
                 />
                 {errors.valid_from && (
@@ -335,11 +245,10 @@ export function FiscalChangeDialog({
                     {errors.valid_from}
                   </FieldError>
                 )}
-                <FieldDescription id="fiscal-valid-from-help">
-                  Lo que ya registraste no cambia.
-                </FieldDescription>
               </Field>
+            )}
 
+            {target && !confirmedPerson && (
               <Field data-invalid={Boolean(errors.person_type) || undefined}>
                 <FieldLabel htmlFor="fiscal-person-type">
                   Tipo de persona
@@ -348,13 +257,10 @@ export function FiscalChangeDialog({
                   id="fiscal-person-type"
                   options={PERSON_OPTIONS}
                   value={personType}
-                  disabled={confirmedPerson !== null}
                   placeholder="Elige una opción"
                   invalid={Boolean(errors.person_type)}
                   describedBy={
-                    errors.person_type
-                      ? 'fiscal-person-type-error fiscal-person-type-help'
-                      : 'fiscal-person-type-help'
+                    errors.person_type ? 'fiscal-person-type-error' : undefined
                   }
                   onChange={(value) => {
                     edit({ personType: value })
@@ -366,13 +272,8 @@ export function FiscalChangeDialog({
                     {errors.person_type}
                   </FieldError>
                 )}
-                <FieldDescription id="fiscal-person-type-help">
-                  {confirmedPerson
-                    ? 'Si cambió, es otro NIT: necesitas un negocio nuevo.'
-                    : 'No se puede cambiar después.'}
-                </FieldDescription>
               </Field>
-            </div>
+            )}
 
             <Field data-invalid={Boolean(errors.legal_name) || undefined}>
               <FieldLabel htmlFor="fiscal-legal-name">
@@ -506,7 +407,7 @@ export function FiscalChangeDialog({
               className="rounded-lg bg-paper-note px-3.5 py-3 text-sm text-foreground"
             >
               Ya hay un perfil desde el {formatLongDate(next.valid_from)}. Ese
-              día se aplican sus datos y este cambio no los modifica.
+              día se aplican sus datos, y lo que guardes aquí no los modifica.
             </p>
           )}
 
