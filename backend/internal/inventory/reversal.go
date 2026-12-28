@@ -95,9 +95,14 @@ func (e *ReversalBlockedError) Unwrap() error { return ErrReversalBlocked }
 
 // ReversalBalance is what a reversal does to one balance.
 type ReversalBalance struct {
-	LocationID          uuid.UUID
-	ProductID           uuid.UUID
-	BatchID             *uuid.UUID
+	LocationID   uuid.UUID
+	LocationName string
+	ProductID    uuid.UUID
+	ProductName  string
+	BaseUnit     string
+	BatchID      *uuid.UUID
+	// LotCode is set when BatchID is.
+	LotCode             *string
 	QtyBeforeMilli      int64
 	AvgCostBeforeMicros int64
 	QtyAfterMilli       int64
@@ -122,6 +127,9 @@ type reversalLine struct {
 type reversalTarget struct {
 	balance *balance
 	lines   []reversalLine
+	// The names are only shown in the plan.
+	locationName, productName, baseUnit string
+	lotCode                             *string
 	// qtyBefore is the stock just before the first line.
 	qtyBefore int64
 	// restoreAvg is the cost to go back to, and restoreQty the stock it applied to:
@@ -235,6 +243,10 @@ func loadReversalTargets(ctx context.Context, q *store.Queries, tenantID, purcha
 				depletedSince:      row.HasLaterDepletion,
 				costCorrectedSince: row.HasLaterCostAdjustment,
 				expired:            row.IsExpired,
+				locationName:       row.LocationName,
+				productName:        row.ProductName,
+				baseUnit:           row.BaseUnit,
+				lotCode:            row.LotCode,
 			}
 			if err := target.balance.setAmounts(row.BalanceQuantity, row.BalanceAvgCost); err != nil {
 				return nil, err
@@ -276,6 +288,8 @@ func planReversal(targets []*reversalTarget) (plan ReversalPlan, avgAfter [][]in
 		}
 		after := ReversalBalance{
 			LocationID: b.locationID, ProductID: b.productID, BatchID: b.batchID,
+			LocationName: target.locationName, ProductName: target.productName,
+			BaseUnit: target.baseUnit, LotCode: target.lotCode,
 			QtyBeforeMilli: b.qtyMilli, AvgCostBeforeMicros: b.avgMicros, QtyAfterMilli: b.qtyMilli,
 		}
 		for _, line := range target.lines {

@@ -43,6 +43,7 @@ type KardexFilter struct {
 	Limit    int32
 	Offset   int32
 	// IncludeCosts must be true only for roles allowed to see costs (owner, admin).
+	// Without it the reason of a cost adjustment is left out too.
 	IncludeCosts bool
 }
 
@@ -52,6 +53,9 @@ type KardexSource struct {
 	ID        *uuid.UUID
 	Number    *string
 	PartyName *string
+	// PurchaseID is set for SourcePurchase and SourcePurchaseReversal, whose ID
+	// is the reversal's.
+	PurchaseID *uuid.UUID
 }
 
 // KardexCost holds a movement's unit cost and the average cost around it, for
@@ -341,11 +345,16 @@ func ListProductMovements(
 			}
 			if r.SourceType != nil {
 				item.Source = &KardexSource{
-					Type:      SourceType(*r.SourceType),
-					ID:        r.SourceID,
-					Number:    r.PurchaseInvoiceNumber,
-					PartyName: r.PurchaseSupplierName,
+					Type:       SourceType(*r.SourceType),
+					ID:         r.SourceID,
+					Number:     r.PurchaseInvoiceNumber,
+					PartyName:  r.PurchaseSupplierName,
+					PurchaseID: r.PurchaseID,
 				}
+			}
+			// The reason of a cost correction may state costs.
+			if !filter.IncludeCosts && item.Type == MovementCostAdjustment {
+				item.Reason = nil
 			}
 			if filter.IncludeCosts {
 				unitCost, err := formatNumeric(r.UnitCost, costExp)

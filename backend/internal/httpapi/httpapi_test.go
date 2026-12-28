@@ -136,6 +136,28 @@ func TestEveryNonPublicOperationRequiresSession(t *testing.T) {
 	}
 }
 
+// Clients type errors from the default response, which Huma leaves out when an
+// operation declares its error statuses.
+func TestCostCorrectionOperationsDocumentErrors(t *testing.T) {
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]any `json:"responses"`
+		} `json:"paths"`
+	}
+	if err := json.NewDecoder(serve(t, http.MethodGet, "/openapi.json").Body).Decode(&spec); err != nil {
+		t.Fatalf("decode spec: %v", err)
+	}
+	for path, method := range map[string]string{
+		"/inventory/cost-adjustments":      "post",
+		"/purchases/{id}/reversal-preview": "get",
+		"/purchases/{id}/reversal":         "post",
+	} {
+		if _, ok := spec.Paths[path][method].Responses["default"]; !ok {
+			t.Errorf("%s %s: no default error response", method, path)
+		}
+	}
+}
+
 func TestAllowedRoles(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -1336,7 +1336,8 @@
     content: "Promedio ";
     color: var(--muted-foreground);
   }
-  .kx-mv:not([data-dir="in"]) > .kx-avg {
+  .kx-mv:not([data-dir="in"], [data-dir="cost"], [data-type="purchase_reversal"])
+    > .kx-avg {
     display: none;
   }
   .kx-table .kx-sum-row {

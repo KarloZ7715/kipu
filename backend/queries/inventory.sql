@@ -58,6 +58,7 @@ SELECT m.id,
        m.authorized_by,
        a.full_name AS authorized_by_name,
        m.created_at,
+       p.id AS purchase_id,
        p.supplier_invoice_number AS purchase_invoice_number,
        s.name AS purchase_supplier_name
 FROM inventory_movements AS m
@@ -371,8 +372,12 @@ history AS MATERIALIZED (
     ) AS origin
 )
 SELECT l.location_id,
+       loc.name AS location_name,
        l.product_id,
+       prod.name AS product_name,
+       prod.base_unit,
        l.batch_id,
+       b.lot_code,
        l.quantity_delta,
        l.unit_cost,
        l.balance_before,
@@ -388,6 +393,10 @@ SELECT l.location_id,
        h.restore_avg_cost::numeric(18, 6) AS restore_avg_cost
 FROM lines AS l
 JOIN history AS h ON h.balance_id = l.balance_id
+JOIN locations AS loc
+    ON loc.tenant_id = l.tenant_id AND loc.id = l.location_id
+JOIN products AS prod
+    ON prod.tenant_id = l.tenant_id AND prod.id = l.product_id
 LEFT JOIN inventory_batches AS b
     ON b.tenant_id = l.tenant_id AND b.id = l.batch_id
 ORDER BY l.seq;

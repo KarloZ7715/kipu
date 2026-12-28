@@ -8,7 +8,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatLongDate } from '@/lib/dates'
+import { dateInColombia, formatLongDate } from '@/lib/dates'
 import {
   formatQuantityParts,
   formatUnitCostParts,
@@ -43,6 +43,9 @@ export function PurchaseDetailSheet({
     placeholderData: undefined,
     retry: false,
   })
+
+  // A reversal row's movement is not a purchase line.
+  const hasMovementLine = data?.items.some((i) => i.movement_id === movementId)
 
   return (
     <Sheet
@@ -135,6 +138,40 @@ export function PurchaseDetailSheet({
                     {data.created_by_name}
                   </dd>
                 </div>
+                {data.reversal && (
+                  <>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">Estado</dt>
+                      <dd className="text-sm font-semibold text-foreground">
+                        Reversada
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">
+                        Fecha de reversa
+                      </dt>
+                      <dd className="text-sm font-semibold tabular-nums text-foreground">
+                        {formatLongDate(
+                          dateInColombia(data.reversal.created_at),
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">Reversó</dt>
+                      <dd className="text-sm font-semibold text-foreground">
+                        {data.reversal.created_by_name}
+                      </dd>
+                    </div>
+                    <div className="w-full">
+                      <dt className="text-xs text-muted-foreground">
+                        Motivo de la reversa
+                      </dt>
+                      <dd className="text-sm font-semibold break-words text-foreground">
+                        {data.reversal.reason}
+                      </dd>
+                    </div>
+                  </>
+                )}
               </dl>
 
               <div className="-mx-3 overflow-x-auto">
@@ -155,10 +192,9 @@ export function PurchaseDetailSheet({
                   </thead>
                   <tbody>
                     {data.items.map((item) => {
-                      const isHere =
-                        movementId !== null
-                          ? item.movement_id === movementId
-                          : item.product_id === currentProductId
+                      const isHere = hasMovementLine
+                        ? item.movement_id === movementId
+                        : item.product_id === currentProductId
                       const presQty = formatQuantityParts(item.quantity).text
                       const baseQty = formatQuantityParts(
                         item.base_quantity,

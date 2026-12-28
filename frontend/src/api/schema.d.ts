@@ -468,6 +468,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/inventory/cost-adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct the average cost of a product's stock
+         * @description Replaces the average cost at a location, or of one lot there, without changing the quantity. Returns 409 when the average cost is no longer expected_avg_cost, with the current one.
+         */
+        post: operations["adjust-cost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/inventory/expiring-batches": {
         parameters: {
             query?: never;
@@ -686,6 +706,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/purchases/{id}/reversal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reverse a whole purchase
+         * @description Takes the purchased stock and its cost back out, and frees the supplier invoice number. Returns 409 when the purchase is already reversed, without error details, or when it is blocked, with one error per blocker.
+         */
+        post: operations["reverse-purchase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/purchases/{id}/reversal-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview what reversing a purchase would do
+         * @description Changes and reserves nothing, so later movements can change the answer. Returns 409 when the purchase is already reversed.
+         */
+        get: operations["preview-purchase-reversal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sales": {
         parameters: {
             query?: never;
@@ -827,6 +887,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdjustCostInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AdjustCostInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Lot ID. Required for a product tracked by lot, and not allowed for any other. */
+            batch_id?: string;
+            /** @description Average cost being corrected. The request returns 409 if it changed. */
+            expected_avg_cost: string;
+            /** @description Location ID. Optional when the business has a single location. */
+            location_id?: string;
+            /** @description Corrected average cost per base unit in pesos, zero or more. */
+            new_unit_cost: string;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Why the cost is corrected. */
+            reason: string;
+        };
         BatchDisposalBody: {
             /**
              * Format: uri
@@ -1058,6 +1138,38 @@ export interface components {
             readonly $schema?: string;
             /** @description Category name. */
             name: string;
+        };
+        CostAdjustmentBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CostAdjustmentBody.json
+             */
+            readonly $schema?: string;
+            /** @description Average cost per base unit after, in pesos (6-decimal string). */
+            avg_cost_after: string;
+            /** @description Average cost per base unit before, in pesos (6-decimal string). */
+            avg_cost_before: string;
+            /** @description Lot ID, or null for untracked stock. */
+            batch_id: string | null;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Movement ID. */
+            id: string;
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Stock whose cost was corrected, in base units (3-decimal string). */
+            quantity: string;
+            /**
+             * Format: int64
+             * @description Change in the value of the stock on hand (cents), 0 without stock.
+             */
+            value_delta_cents: number;
         };
         CreateProductInputBody: {
             /**
@@ -1616,6 +1728,8 @@ export interface components {
         KardexCostBody: {
             /** @description Resulting moving average cost per base unit in pesos (6-decimal string), or null on legacy rows whose average could not be reconstructed. */
             avg_cost_after: string | null;
+            /** @description Moving average cost per base unit before the movement in pesos (6-decimal string), or null on legacy rows. */
+            avg_cost_before: string | null;
             /** @description Movement unit cost per base unit in pesos (6-decimal string). */
             unit_cost: string;
         };
@@ -1671,7 +1785,7 @@ export interface components {
             location_name: string;
             /** @description Signed quantity change in base units (3-decimal string). */
             quantity_delta: string;
-            /** @description Reason recorded for adjustments or writeoffs, or null. */
+            /** @description Reason recorded for adjustments, writeoffs, reversals, and cost corrections, or null. Cost correction reasons are null for roles that cannot view costs. */
             reason: string | null;
             /** @description Origin document or operation, omitted on legacy rows without origin. */
             source?: components["schemas"]["KardexSourceBody"];
@@ -1679,7 +1793,7 @@ export interface components {
              * @description Movement type.
              * @enum {string}
              */
-            type: "initial_stock" | "purchase_in" | "return_in" | "adjustment_in" | "sale_out" | "adjustment_out" | "writeoff";
+            type: "initial_stock" | "purchase_in" | "return_in" | "adjustment_in" | "sale_out" | "adjustment_out" | "writeoff" | "cost_adjustment" | "purchase_reversal";
         };
         KardexSourceBody: {
             /** @description Origin document ID, or null when the source has no document table. */
@@ -1688,11 +1802,13 @@ export interface components {
             number: string | null;
             /** @description Counterparty name when available (such as supplier name). */
             party_name: string | null;
+            /** @description Purchase received or reversed, or null for other sources. */
+            purchase_id: string | null;
             /**
              * @description Document or operation kind.
              * @enum {string}
              */
-            type: "catalog_import" | "purchase" | "sale" | "adjustment" | "lot_assignment" | "supplier_return";
+            type: "catalog_import" | "purchase" | "sale" | "adjustment" | "lot_assignment" | "supplier_return" | "purchase_reversal";
         };
         KardexSummaryBody: {
             /** @description Stock balance at the end of the date range (or current balance without date_to) in base units (3-decimal string), or null when filtered by type. */
@@ -2139,11 +2255,13 @@ export interface components {
             location_name: string;
             /** @description Purchase date (YYYY-MM-DD). */
             purchased_on: string;
+            /** @description Who reversed the purchase, when, and why. Present when status is reversed. */
+            reversal?: components["schemas"]["PurchaseReversalBody"];
             /**
              * @description Purchase status.
              * @enum {string}
              */
-            status: "received";
+            status: "received" | "reversed";
             /**
              * Format: int64
              * @description Sum of tax_base_cents.
@@ -2194,11 +2312,13 @@ export interface components {
             location_name: string;
             /** @description Purchase date (YYYY-MM-DD). */
             purchased_on: string;
+            /** @description Who reversed the purchase, when, and why. Present when status is reversed. */
+            reversal?: components["schemas"]["PurchaseReversalBody"];
             /**
              * @description Purchase status.
              * @enum {string}
              */
-            status: "received";
+            status: "received" | "reversed";
             /**
              * Format: int64
              * @description Sum of tax_base_cents.
@@ -2335,6 +2455,94 @@ export interface components {
              * @description Total number of matching purchases.
              */
             total: number;
+        };
+        PurchaseReversalBalanceBody: {
+            /** @description Average cost after reversing (6-decimal string), or null when this balance blocks the reversal. */
+            avg_cost_after: string | null;
+            /** @description Current average cost per base unit in pesos (6-decimal string). */
+            avg_cost_before: string;
+            /**
+             * @description Product base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Lot ID, or null for untracked stock. */
+            batch_id: string | null;
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Location name. */
+            location_name: string;
+            /** @description Lot code, or null for untracked stock. */
+            lot_code: string | null;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Product name. */
+            product_name: string;
+            /** @description Stock left after reversing, in base units (3-decimal string). */
+            quantity_after: string;
+            /** @description Current stock in base units (3-decimal string). */
+            quantity_before: string;
+        };
+        PurchaseReversalBlockerBody: {
+            /** @description Lot ID, or null for untracked stock. */
+            batch_id: string | null;
+            /**
+             * @description Why the reversal is blocked.
+             * @enum {string}
+             */
+            code: "insufficient_quantity" | "negative_value" | "value_without_stock" | "stock_depleted_since" | "cost_corrected_since" | "batch_expired" | "cost_out_of_range";
+            /** @description Location ID. */
+            location_id: string;
+            /** @description Explanation. */
+            message: string;
+            /** @description Product ID. */
+            product_id: string;
+            /**
+             * @description What to do instead.
+             * @enum {string}
+             */
+            remedy: "cost_adjustment" | "dispose_batch";
+        };
+        PurchaseReversalBody: {
+            /**
+             * Format: date-time
+             * @description Reversal timestamp.
+             */
+            created_at: string;
+            /** @description User ID that reversed it. */
+            created_by: string;
+            /** @description Full name of the user that reversed it. */
+            created_by_name: string;
+            /** @description Reversal ID. */
+            id: string;
+            /** @description Why the purchase was reversed. */
+            reason: string;
+        };
+        PurchaseReversalPreviewOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PurchaseReversalPreviewOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Effect on each location, product, and lot. */
+            balances: components["schemas"]["PurchaseReversalBalanceBody"][];
+            /** @description Every reason why the purchase cannot be reversed. */
+            blockers: components["schemas"]["PurchaseReversalBlockerBody"][];
+            /** @description Whether there are no blockers. */
+            can_reverse: boolean;
+            /** @description Purchase ID. */
+            purchase_id: string;
+        };
+        ReversePurchaseInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReversePurchaseInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Why the purchase is reversed. */
+            reason: string;
         };
         SaleBatchPickInputBody: {
             /** @description Lot ID. */
@@ -3999,6 +4207,39 @@ export interface operations {
             };
         };
     };
+    "adjust-cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustCostInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostAdjustmentBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-expiring-batches": {
         parameters: {
             query?: {
@@ -4423,7 +4664,7 @@ export interface operations {
                 /** @description Filter by batch UUID. */
                 batch_id?: string;
                 /** @description Filter by movement type. */
-                type?: "initial_stock" | "purchase_in" | "return_in" | "adjustment_in" | "sale_out" | "adjustment_out" | "writeoff";
+                type?: "initial_stock" | "purchase_in" | "return_in" | "adjustment_in" | "sale_out" | "adjustment_out" | "writeoff" | "cost_adjustment" | "purchase_reversal";
                 /** @description Calendar day in the business's timezone (currently America/Bogota), inclusive. */
                 date_from?: string;
                 /** @description Calendar day in the business's timezone (currently America/Bogota), inclusive. */
@@ -4624,6 +4865,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PurchaseDetailBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "reverse-purchase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Purchase ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReversePurchaseInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDetailBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "preview-purchase-reversal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseReversalPreviewOutputBody"];
                 };
             };
             /** @description Error */

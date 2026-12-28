@@ -16,30 +16,33 @@ import (
 
 // KardexSourceBody identifies the document or operation that caused a movement.
 type KardexSourceBody struct {
-	Type      string     `json:"type" enum:"catalog_import,purchase,sale,adjustment,lot_assignment,supplier_return" doc:"Document or operation kind."`
+	Type      string     `json:"type" enum:"catalog_import,purchase,sale,adjustment,lot_assignment,supplier_return,purchase_reversal" doc:"Document or operation kind."`
 	ID        *uuid.UUID `json:"id" doc:"Origin document ID, or null when the source has no document table."`
 	Number    *string    `json:"number" doc:"Document number when available (such as supplier invoice number)."`
 	PartyName *string    `json:"party_name" doc:"Counterparty name when available (such as supplier name)."`
+	// ID is the reversal's on a purchase_reversal, so the purchase is separate.
+	PurchaseID *uuid.UUID `json:"purchase_id" doc:"Purchase received or reversed, or null for other sources."`
 }
 
 // KardexCostBody holds movement cost fields. Omitted completely for roles
 // without cost access.
 type KardexCostBody struct {
-	UnitCost     string  `json:"unit_cost" doc:"Movement unit cost per base unit in pesos (6-decimal string)."`
-	AvgCostAfter *string `json:"avg_cost_after" doc:"Resulting moving average cost per base unit in pesos (6-decimal string), or null on legacy rows whose average could not be reconstructed."`
+	UnitCost      string  `json:"unit_cost" doc:"Movement unit cost per base unit in pesos (6-decimal string)."`
+	AvgCostBefore *string `json:"avg_cost_before" doc:"Moving average cost per base unit before the movement in pesos (6-decimal string), or null on legacy rows."`
+	AvgCostAfter  *string `json:"avg_cost_after" doc:"Resulting moving average cost per base unit in pesos (6-decimal string), or null on legacy rows whose average could not be reconstructed."`
 }
 
 // KardexMovementBody is one row in a product's kardex.
 type KardexMovementBody struct {
 	ID            uuid.UUID         `json:"id" doc:"Movement ID."`
 	CreatedAt     time.Time         `json:"created_at" doc:"Recording timestamp (RFC 3339)."`
-	Type          string            `json:"type" enum:"initial_stock,purchase_in,return_in,adjustment_in,sale_out,adjustment_out,writeoff" doc:"Movement type."`
+	Type          string            `json:"type" enum:"initial_stock,purchase_in,return_in,adjustment_in,sale_out,adjustment_out,writeoff,cost_adjustment,purchase_reversal" doc:"Movement type."`
 	LocationID    uuid.UUID         `json:"location_id" doc:"Location ID."`
 	LocationName  string            `json:"location_name" doc:"Location name."`
 	BatchID       *uuid.UUID        `json:"batch_id" doc:"Batch ID, or null for untracked stock."`
 	QuantityDelta string            `json:"quantity_delta" doc:"Signed quantity change in base units (3-decimal string)."`
 	BalanceAfter  string            `json:"balance_after" doc:"Resulting balance for this location and batch (3-decimal string)."`
-	Reason        *string           `json:"reason" doc:"Reason recorded for adjustments or writeoffs, or null."`
+	Reason        *string           `json:"reason" doc:"Reason recorded for adjustments, writeoffs, reversals, and cost corrections, or null. Cost correction reasons are null for roles that cannot view costs."`
 	CreatedBy     uuid.UUID         `json:"created_by" doc:"User ID that recorded the movement."`
 	CreatedByName string            `json:"created_by_name" doc:"Full name of the user that recorded the movement."`
 	Source        *KardexSourceBody `json:"source,omitempty" required:"false" doc:"Origin document or operation, omitted on legacy rows without origin."`
@@ -76,11 +79,40 @@ type KardexListOutput struct {
 	}
 }
 
+type adjustCostInput struct {
+	Body struct {
+		ProductID       uuid.UUID  `json:"product_id" doc:"Product ID."`
+		LocationID      *uuid.UUID `json:"location_id,omitempty" doc:"Location ID. Optional when the business has a single location."`
+		BatchID         *uuid.UUID `json:"batch_id,omitempty" doc:"Lot ID. Required for a product tracked by lot, and not allowed for any other."`
+		NewUnitCost     string     `json:"new_unit_cost" pattern:"^[0-9]{1,12}(\\.[0-9]{1,6})?$" doc:"Corrected average cost per base unit in pesos, zero or more."`
+		ExpectedAvgCost string     `json:"expected_avg_cost" pattern:"^[0-9]{1,12}(\\.[0-9]{1,6})?$" doc:"Average cost being corrected. The request returns 409 if it changed."`
+		Reason          string     `json:"reason" minLength:"1" maxLength:"500" doc:"Why the cost is corrected."`
+	}
+}
+
+// CostAdjustmentBody is a recorded cost adjustment.
+type CostAdjustmentBody struct {
+	ID              uuid.UUID  `json:"id" doc:"Movement ID."`
+	ProductID       uuid.UUID  `json:"product_id" doc:"Product ID."`
+	LocationID      uuid.UUID  `json:"location_id" doc:"Location ID."`
+	BatchID         *uuid.UUID `json:"batch_id" doc:"Lot ID, or null for untracked stock."`
+	Quantity        string     `json:"quantity" doc:"Stock whose cost was corrected, in base units (3-decimal string)."`
+	AvgCostBefore   string     `json:"avg_cost_before" doc:"Average cost per base unit before, in pesos (6-decimal string)."`
+	AvgCostAfter    string     `json:"avg_cost_after" doc:"Average cost per base unit after, in pesos (6-decimal string)."`
+	ValueDeltaCents int64      `json:"value_delta_cents" doc:"Change in the value of the stock on hand (cents), 0 without stock."`
+	CreatedAt       time.Time  `json:"created_at" doc:"Creation timestamp."`
+}
+
+// CostAdjustmentOutput wraps a single cost adjustment.
+type CostAdjustmentOutput struct {
+	Body CostAdjustmentBody
+}
+
 type listProductMovementsInput struct {
 	ID         uuid.UUID `path:"id" doc:"Product ID."`
 	LocationID string    `query:"location_id" format:"uuid" doc:"Filter by location UUID."`
 	BatchID    string    `query:"batch_id" format:"uuid" doc:"Filter by batch UUID."`
-	Type       string    `query:"type" enum:"initial_stock,purchase_in,return_in,adjustment_in,sale_out,adjustment_out,writeoff" doc:"Filter by movement type."`
+	Type       string    `query:"type" enum:"initial_stock,purchase_in,return_in,adjustment_in,sale_out,adjustment_out,writeoff,cost_adjustment,purchase_reversal" doc:"Filter by movement type."`
 	DateFrom   string    `query:"date_from" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Calendar day in the business's timezone (currently America/Bogota), inclusive."`
 	DateTo     string    `query:"date_to" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Calendar day in the business's timezone (currently America/Bogota), inclusive."`
 	Limit      int32     `query:"limit" default:"50" minimum:"1" maximum:"200" doc:"Maximum items to return."`
@@ -160,16 +192,18 @@ func registerInventory(api huma.API, db database.Beginner) {
 			}
 			if m.Source != nil {
 				body.Source = &KardexSourceBody{
-					Type:      string(m.Source.Type),
-					ID:        m.Source.ID,
-					Number:    m.Source.Number,
-					PartyName: m.Source.PartyName,
+					Type:       string(m.Source.Type),
+					ID:         m.Source.ID,
+					Number:     m.Source.Number,
+					PartyName:  m.Source.PartyName,
+					PurchaseID: m.Source.PurchaseID,
 				}
 			}
 			if m.Cost != nil {
 				body.Cost = &KardexCostBody{
-					UnitCost:     m.Cost.UnitCost,
-					AvgCostAfter: m.Cost.AvgCostAfter,
+					UnitCost:      m.Cost.UnitCost,
+					AvgCostBefore: m.Cost.AvgCostBefore,
+					AvgCostAfter:  m.Cost.AvgCostAfter,
 				}
 			}
 			out.Body.Items[i] = body
@@ -187,6 +221,48 @@ func registerInventory(api huma.API, db database.Beginner) {
 		return out, nil
 	})
 
+	huma.Register(api, huma.Operation{
+		OperationID:   "adjust-cost",
+		Method:        http.MethodPost,
+		Path:          "/inventory/cost-adjustments",
+		Summary:       "Correct the average cost of a product's stock",
+		Description:   "Replaces the average cost at a location, or of one lot there, without changing the quantity. Returns 409 when the average cost is no longer expected_avg_cost, with the current one.",
+		Tags:          []string{"Inventory"},
+		Security:      requireRoles(auth.RoleOwner, auth.RoleAdmin),
+		DefaultStatus: http.StatusCreated,
+	}, func(ctx context.Context, input *adjustCostInput) (*CostAdjustmentOutput, error) {
+		newCost, err := inventory.ParseCost("new_unit_cost", input.Body.NewUnitCost)
+		if err != nil {
+			return nil, mapInventoryError(err, "body")
+		}
+		expected, err := inventory.ParseCost("expected_avg_cost", input.Body.ExpectedAvgCost)
+		if err != nil {
+			return nil, mapInventoryError(err, "body")
+		}
+		result, err := inventory.AdjustCost(ctx, db, inventory.CostAdjustmentInput{
+			ProductID:             input.Body.ProductID,
+			LocationID:            input.Body.LocationID,
+			BatchID:               input.Body.BatchID,
+			NewUnitCostMicros:     newCost,
+			ExpectedAvgCostMicros: expected,
+			Reason:                input.Body.Reason,
+		})
+		if err != nil {
+			return nil, mapInventoryError(err, "body")
+		}
+		return &CostAdjustmentOutput{Body: CostAdjustmentBody{
+			ID:              result.MovementID,
+			ProductID:       result.ProductID,
+			LocationID:      result.LocationID,
+			BatchID:         result.BatchID,
+			Quantity:        inventory.FormatQuantity(result.QtyMilli),
+			AvgCostBefore:   inventory.FormatCost(result.AvgCostBeforeMicros),
+			AvgCostAfter:    inventory.FormatCost(result.AvgCostAfterMicros),
+			ValueDeltaCents: result.ValueDeltaCents,
+			CreatedAt:       result.CreatedAt,
+		}}, nil
+	})
+
 	registerBatches(api, db)
 }
 
@@ -199,6 +275,7 @@ func mapInventoryError(err error, in string) error {
 		mismatch     *inventory.LotAssignmentMismatchError
 		expiry       *inventory.BatchExpiryConflictError
 		insufficient *inventory.InsufficientStockError
+		costChanged  *inventory.CostChangedError
 	)
 	switch {
 	case errors.As(err, &ve):
@@ -206,12 +283,27 @@ func mapInventoryError(err error, in string) error {
 			Location: in + "." + ve.Field,
 			Message:  ve.Message,
 		})
+	case errors.Is(err, inventory.ErrForbidden):
+		return huma.Error403Forbidden("only an owner or admin can correct costs")
+	case errors.Is(err, inventory.ErrBalanceNotFound):
+		return huma.Error404NotFound("product has no stock balance there")
+	case errors.As(err, &costChanged):
+		const msg = "average cost changed"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{
+			Location: "body.expected_avg_cost",
+			Message:  msg,
+			Value:    map[string]string{"current_avg_cost": inventory.FormatCost(costChanged.CurrentAvgCostMicros)},
+		})
+	case errors.Is(err, inventory.ErrBatchRequired):
+		const msg = "product requires a lot"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.batch_id", Message: msg})
 	case errors.Is(err, inventory.ErrProductNotFound):
 		return huma.Error404NotFound("product not found")
 	case errors.Is(err, inventory.ErrBatchNotFound):
 		return huma.Error404NotFound("lot not found")
 	case errors.Is(err, inventory.ErrBatchNotAllowed):
-		return huma.Error409Conflict("product is not tracked by lot")
+		const msg = "product is not tracked by lot"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.batch_id", Message: msg})
 	case errors.Is(err, inventory.ErrLotsModuleDisabled):
 		return errLotsModuleDisabled()
 	case errors.Is(err, inventory.ErrProductBusy):
