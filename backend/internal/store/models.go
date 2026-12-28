@@ -167,6 +167,9 @@ type Purchase struct {
 	CreatedBy             uuid.UUID
 	CreatedAt             time.Time
 	InvoiceAttempt        int32
+	FiscalProfileID       uuid.UUID
+	SubtotalCents         int64
+	TaxTotalCents         int64
 }
 
 type PurchaseItem struct {
@@ -184,6 +187,13 @@ type PurchaseItem struct {
 	BaseUnitCost     pgtype.Numeric
 	LineTotalCents   int64
 	CreatedAt        time.Time
+	TaxType          string
+	TaxRate          pgtype.Numeric
+	CostIncludesTax  bool
+	TaxBaseCents     int64
+	TaxAmountCents   int64
+	TaxDeductible    bool
+	BatchID          *uuid.UUID
 }
 
 type PurchaseReversal struct {

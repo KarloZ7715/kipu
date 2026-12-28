@@ -2057,6 +2057,8 @@ export interface components {
             created_by: string;
             /** @description Full name of the user that recorded the reception. */
             created_by_name: string;
+            /** @description Fiscal profile in force on purchased_on. */
+            fiscal_profile_id: string;
             /** @description Purchase ID. */
             id: string;
             /** @description Receiving location ID. */
@@ -2070,12 +2072,22 @@ export interface components {
              * @enum {string}
              */
             status: "received";
+            /**
+             * Format: int64
+             * @description Sum of tax_base_cents.
+             */
+            subtotal_cents: number;
             /** @description Supplier ID. */
             supplier_id: string;
             /** @description Optional supplier invoice number. */
             supplier_invoice_number: string | null;
             /** @description Supplier name. */
             supplier_name: string;
+            /**
+             * Format: int64
+             * @description Sum of tax_amount_cents.
+             */
+            tax_total_cents: number;
             /**
              * Format: int64
              * @description Sum of line_total_cents in minor currency units (cents).
@@ -2098,6 +2110,8 @@ export interface components {
             created_by: string;
             /** @description Full name of the user that recorded the reception. */
             created_by_name: string;
+            /** @description Fiscal profile in force on purchased_on. */
+            fiscal_profile_id: string;
             /** @description Purchase ID. */
             id: string;
             /** @description Ordered lines belonging to this purchase. */
@@ -2113,12 +2127,22 @@ export interface components {
              * @enum {string}
              */
             status: "received";
+            /**
+             * Format: int64
+             * @description Sum of tax_base_cents.
+             */
+            subtotal_cents: number;
             /** @description Supplier ID. */
             supplier_id: string;
             /** @description Optional supplier invoice number. */
             supplier_invoice_number: string | null;
             /** @description Supplier name. */
             supplier_name: string;
+            /**
+             * Format: int64
+             * @description Sum of tax_amount_cents.
+             */
+            tax_total_cents: number;
             /**
              * Format: int64
              * @description Sum of line_total_cents in minor currency units (cents).
@@ -2135,13 +2159,19 @@ export interface components {
             base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
             /** @description Converted unit cost per base unit in pesos (6-decimal string). */
             base_unit_cost: string;
+            /** @description Received lot, for a product tracked by lot. */
+            batch_id: string | null;
             /** @description Snapshot of base units per presentation (3-decimal string). */
             conversion_factor: string;
+            /** @description Whether unit_cost_cents includes the tax. */
+            cost_includes_tax: boolean;
             /**
              * Format: date-time
              * @description Creation timestamp.
              */
             created_at: string;
+            /** @description Expiry date of the received lot (YYYY-MM-DD). */
+            expires_on: string | null;
             /** @description Purchase item ID. */
             id: string;
             /**
@@ -2151,9 +2181,11 @@ export interface components {
             line_number: number;
             /**
              * Format: int64
-             * @description Rounded line total in minor currency units (cents).
+             * @description Tax base plus tax amount in minor currency units (cents).
              */
             line_total_cents: number;
+            /** @description Lot code of the received lot. */
+            lot_code: string | null;
             /** @description Linked purchase_in kardex movement ID. */
             movement_id: string;
             /** @description Presentation ID. */
@@ -2168,15 +2200,49 @@ export interface components {
             quantity: string;
             /**
              * Format: int64
+             * @description Line tax (cents).
+             */
+            tax_amount_cents: number;
+            /**
+             * Format: int64
+             * @description Line amount before tax (cents).
+             */
+            tax_base_cents: number;
+            /** @description Whether the tax is deductible IVA, left out of the inventory cost. */
+            tax_deductible: boolean;
+            /** @description Tax rate percentage (2-decimal string). */
+            tax_rate: string;
+            /**
+             * @description Tax the supplier charged.
+             * @enum {string}
+             */
+            tax_type: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
+            /**
+             * Format: int64
              * @description Unit cost per presentation in minor currency units (cents).
              */
             unit_cost_cents: number;
         };
         PurchaseItemCreateFields: {
+            /** @description Whether unit_cost_cents already includes the tax. */
+            cost_includes_tax?: boolean;
+            /** @description Lot expiry date (YYYY-MM-DD), required with lot_code. */
+            expires_on?: string;
+            /** @description Lot code, required for a product tracked by lot. */
+            lot_code?: string;
             /** @description Active presentation ID. */
             presentation_id: string;
             /** @description Positive quantity in presentations. */
             quantity: string;
+            /** @description Whether the IVA stays out of the inventory cost. Defaults to true for iva_5 and iva_19 of a responsable_iva business; always false for a no_responsable one. */
+            tax_deductible?: boolean;
+            /** @description Tax rate percentage. Required for inc; the other types have a fixed rate. */
+            tax_rate?: string;
+            /**
+             * @description Tax the supplier charged (excluido when omitted).
+             * @enum {string}
+             */
+            tax_type?: "excluido" | "exento" | "iva_5" | "iva_19" | "inc";
             /**
              * Format: int64
              * @description Unit cost per presentation in cents.

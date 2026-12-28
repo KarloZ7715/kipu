@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/KarloZ7715/kipu/backend/internal/pos"
 )
 
 const (
@@ -26,8 +28,16 @@ const (
 var (
 	bigTen          = big.NewInt(10)
 	bigQtyScale     = big.NewInt(qtyScale)
-	bigCentsToMicro = big.NewInt(10_000_000) // (cents / 100) / (factor / 1000) * 10^6
+	bigCentsToMicro = big.NewInt(10_000_000) // (cents / 100) / (base qty / 1000) * 10^6
 )
+
+// lineTax is the tax a supplier charged on one line.
+type lineTax struct {
+	rateBps         int64
+	costIncludesTax bool
+	// deductible keeps the tax out of the inventory cost.
+	deductible bool
+}
 
 type lineAmounts struct {
 	qtyNumeric         pgtype.Numeric
@@ -35,6 +45,8 @@ type lineAmounts struct {
 	baseQtyNumeric     pgtype.Numeric
 	baseUnitCostMicros int64
 	baseUnitCostNum    pgtype.Numeric
+	taxBaseCents       int64
+	taxAmountCents     int64
 	lineTotalCents     int64
 }
 
@@ -147,9 +159,11 @@ func formatNumeric(n pgtype.Numeric, scale int) (string, error) {
 	return out, nil
 }
 
-// computeLineAmounts computes exact base_quantity (no rounding), base_unit_cost
-// in millionths of a peso (half-up), and line_total_cents (half-up) using big.Int.
-func computeLineAmounts(qtyMilli, factorMilli, unitCostCents int64) (lineAmounts, error) {
+// computeLineAmounts computes exact base_quantity (no rounding), the tax
+// breakdown in cents, and base_unit_cost in millionths of a peso, rounding
+// half-up with big.Int. The unit cost excludes the tax only when it is
+// deductible.
+func computeLineAmounts(qtyMilli, factorMilli, unitCostCents int64, tax lineTax) (lineAmounts, error) {
 	if qtyMilli <= 0 {
 		return lineAmounts{}, errors.New("quantity must be greater than zero")
 	}
@@ -171,18 +185,19 @@ func computeLineAmounts(qtyMilli, factorMilli, unitCostCents int64) (lineAmounts
 	}
 	baseQtyMilli := baseQtyBig.Int64()
 
-	// base_unit_cost (millionths of a peso) = half_up(unitCostCents * 10_000_000 / factorMilli).
-	costNum := new(big.Int).Mul(big.NewInt(unitCostCents), bigCentsToMicro)
-	baseUnitCostMicros, err := roundHalfUpDiv(costNum, big.NewInt(factorMilli), maxCostMicros)
-	if err != nil {
-		return lineAmounts{}, errors.New("converted base_unit_cost out of range")
-	}
-
-	// line_total_cents = half_up(qtyMilli * unitCostCents / 1000).
-	lineNum := new(big.Int).Mul(big.NewInt(qtyMilli), big.NewInt(unitCostCents))
-	lineTotalCents, err := roundHalfUpDiv(lineNum, bigQtyScale, MaxMoneyCents)
+	baseCents, taxCents, totalCents, err := splitTax(qtyMilli, unitCostCents, tax)
 	if err != nil {
 		return lineAmounts{}, errors.New("line_total_cents out of range")
+	}
+
+	costCents := totalCents
+	if tax.deductible {
+		costCents = baseCents
+	}
+	costNum := new(big.Int).Mul(big.NewInt(costCents), bigCentsToMicro)
+	baseUnitCostMicros, err := roundHalfUpDiv(costNum, baseQtyBig, maxCostMicros)
+	if err != nil {
+		return lineAmounts{}, errors.New("converted base_unit_cost out of range")
 	}
 
 	return lineAmounts{
@@ -191,8 +206,36 @@ func computeLineAmounts(qtyMilli, factorMilli, unitCostCents int64) (lineAmounts
 		baseQtyNumeric:     toNumeric(baseQtyMilli, qtyExp),
 		baseUnitCostMicros: baseUnitCostMicros,
 		baseUnitCostNum:    toNumeric(baseUnitCostMicros, costExp),
-		lineTotalCents:     lineTotalCents,
+		taxBaseCents:       baseCents,
+		taxAmountCents:     taxCents,
+		lineTotalCents:     totalCents,
 	}, nil
+}
+
+// splitTax prices quantity x unit cost and separates its tax, like a sale line
+// in pos.CalculateSale.
+func splitTax(qtyMilli, unitCostCents int64, tax lineTax) (base, amount, total int64, err error) {
+	gross, err := mulDivHalfUp(qtyMilli, unitCostCents, qtyScale)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	switch {
+	case tax.rateBps == 0:
+		return gross, 0, gross, nil
+	case tax.costIncludesTax:
+		base, err = mulDivHalfUp(gross, pos.RateScale, pos.RateScale+tax.rateBps)
+		return base, gross - base, gross, err
+	}
+	amount, err = mulDivHalfUp(gross, tax.rateBps, pos.RateScale)
+	if err != nil || gross > MaxMoneyCents-amount {
+		return 0, 0, 0, errors.New("value out of range")
+	}
+	return gross, amount, gross + amount, nil
+}
+
+// mulDivHalfUp returns a*b/den for non-negative values, up to MaxMoneyCents.
+func mulDivHalfUp(a, b, den int64) (int64, error) {
+	return roundHalfUpDiv(new(big.Int).Mul(big.NewInt(a), big.NewInt(b)), big.NewInt(den), MaxMoneyCents)
 }
 
 func roundHalfUpDiv(num, den *big.Int, maxVal int64) (int64, error) {

@@ -13,7 +13,9 @@ import (
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
 	"github.com/KarloZ7715/kipu/backend/internal/database"
+	"github.com/KarloZ7715/kipu/backend/internal/fiscal"
 	"github.com/KarloZ7715/kipu/backend/internal/inventory"
+	"github.com/KarloZ7715/kipu/backend/internal/pos"
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
 
@@ -38,10 +40,14 @@ type Purchase struct {
 	SupplierInvoiceNumber *string
 	PurchasedOn           string
 	Status                string
-	TotalCents            int64
-	CreatedBy             uuid.UUID
-	CreatedByName         string
-	CreatedAt             time.Time
+	// FiscalProfileID is the profile in force on PurchasedOn.
+	FiscalProfileID uuid.UUID
+	SubtotalCents   int64
+	TaxTotalCents   int64
+	TotalCents      int64
+	CreatedBy       uuid.UUID
+	CreatedByName   string
+	CreatedAt       time.Time
 	// Reversal is set when Status is StatusReversed.
 	Reversal *PurchaseReversal
 }
@@ -62,6 +68,15 @@ type PurchaseItem struct {
 	UnitCostCents    int64
 	BaseUnitCost     string
 	LineTotalCents   int64
+	TaxType          string
+	TaxRate          string
+	CostIncludesTax  bool
+	TaxBaseCents     int64
+	TaxAmountCents   int64
+	TaxDeductible    bool
+	BatchID          *uuid.UUID
+	LotCode          *string
+	ExpiresOn        *string
 	CreatedAt        time.Time
 }
 
@@ -92,6 +107,21 @@ type PurchaseItemInput struct {
 	PresentationID uuid.UUID
 	Quantity       string
 	UnitCostCents  int64
+	// CostIncludesTax reports whether UnitCostCents already includes the tax.
+	CostIncludesTax bool
+	// TaxType is a pos.TaxType; empty means excluido.
+	TaxType string
+	// TaxRate is a percentage such as "19". It is required for inc and
+	// optional for the types with a fixed rate.
+	TaxRate string
+	// TaxDeductible keeps the IVA out of the inventory cost. When nil, it is
+	// true for iva_5 and iva_19 of a responsable_iva business. It is always
+	// false for a no_responsable one.
+	TaxDeductible *bool
+	// LotCode and ExpiresOn (YYYY-MM-DD) are required for a product tracked by
+	// lot and rejected for any other.
+	LotCode   *string
+	ExpiresOn *string
 }
 
 // PurchaseInput holds fields for receiving and confirming a purchase.
@@ -226,6 +256,8 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 		presentationID uuid.UUID
 		qtyMilli       int64
 		unitCostCents  int64
+		taxType        pos.TaxType
+		taxRateBps     int64
 	}
 	preLines := make([]prevalidatedLine, len(in.Items))
 	uniquePresIDs := make([]uuid.UUID, 0, len(in.Items))
@@ -242,10 +274,16 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 		if item.UnitCostCents < 0 || item.UnitCostCents > MaxMoneyCents {
 			return PurchaseDetail{}, invalid(fmt.Sprintf("items[%d].unit_cost_cents", i), "must be between 0 and 9007199254740991")
 		}
+		taxType, rateBps, err := parseLineTax(i, item)
+		if err != nil {
+			return PurchaseDetail{}, err
+		}
 		preLines[i] = prevalidatedLine{
 			presentationID: item.PresentationID,
 			qtyMilli:       qtyMilli,
 			unitCostCents:  item.UnitCostCents,
+			taxType:        taxType,
+			taxRateBps:     rateBps,
 		}
 		if _, exists := seenPres[item.PresentationID]; !exists {
 			seenPres[item.PresentationID] = struct{}{}
@@ -292,7 +330,14 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 			return err
 		}
 
-		// 3. Load presentations in one query and compute exact line amounts.
+		// 3. The regime in force on the purchase date decides which tax is cost.
+		profile, err := fiscal.ProfileOn(ctx, tx, principal.TenantID, pgtype.Date{Time: purchasedOn, Valid: true})
+		if err != nil {
+			return fmt.Errorf("purchasing: %w", err)
+		}
+		responsable := profile.TaxRegime == string(pos.TaxRegimeResponsableIVA)
+
+		// 4. Load presentations in one query and compute exact line amounts.
 		presRows, err := q.ListPresentationsForPurchase(ctx, store.ListPresentationsForPurchaseParams{
 			TenantID:        principal.TenantID,
 			PresentationIds: uniquePresIDs,
@@ -311,10 +356,13 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 			factorNum      pgtype.Numeric
 			amounts        lineAmounts
 			unitCostCents  int64
+			tax            lineTax
+			taxType        pos.TaxType
 		}
 		computed := make([]computedLine, len(preLines))
 		movements := make([]inventory.Movement, len(preLines))
-		var totalCents int64
+		lots := make([]*lineLot, len(preLines))
+		var subtotalCents, taxTotalCents, totalCents int64
 
 		for i, pl := range preLines {
 			pr, ok := presByID[pl.presentationID]
@@ -332,13 +380,26 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 			if err != nil {
 				return fmt.Errorf("purchasing: parse conversion_factor: %w", err)
 			}
-			amts, err := computeLineAmounts(pl.qtyMilli, factorMilli, pl.unitCostCents)
+			item := in.Items[i]
+			tax := lineTax{
+				rateBps:         pl.taxRateBps,
+				costIncludesTax: item.CostIncludesTax,
+				deductible:      responsable && deductibleTax(pl.taxType, item.TaxDeductible),
+			}
+			lots[i], err = parseLineLot(ctx, q, i, item, pr.RequiresLot)
+			if err != nil {
+				return err
+			}
+			amts, err := computeLineAmounts(pl.qtyMilli, factorMilli, pl.unitCostCents, tax)
 			if err != nil {
 				return invalid(fmt.Sprintf("items[%d]", i), err.Error())
 			}
 			if totalCents > MaxMoneyCents-amts.lineTotalCents {
 				return invalid("items", "total_cents exceeds maximum allowed value")
 			}
+			// Both are bounded by totalCents.
+			subtotalCents += amts.taxBaseCents
+			taxTotalCents += amts.taxAmountCents
 			totalCents += amts.lineTotalCents
 
 			computed[i] = computedLine{
@@ -347,6 +408,8 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 				factorNum:      pr.ConversionFactor,
 				amounts:        amts,
 				unitCostCents:  pl.unitCostCents,
+				tax:            tax,
+				taxType:        pl.taxType,
 			}
 			movements[i] = inventory.Movement{
 				LocationID:     locationID,
@@ -357,8 +420,8 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 			}
 		}
 
-		// 4. Insert purchase header before touching stock so duplicate invoices
-		//    or retried client IDs fail without holding stock locks.
+		// 5. Insert purchase header before creating lots or touching stock, so
+		//    duplicate invoices or retried client IDs fail without holding locks.
 		if _, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
 			TenantID:              principal.TenantID,
 			ID:                    purchaseID,
@@ -366,13 +429,21 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 			LocationID:            locationID,
 			SupplierInvoiceNumber: invoice,
 			PurchasedOn:           pgtype.Date{Time: purchasedOn, Valid: true},
+			FiscalProfileID:       profile.ID,
+			SubtotalCents:         subtotalCents,
+			TaxTotalCents:         taxTotalCents,
 			TotalCents:            totalCents,
 			CreatedBy:             principal.UserID,
 		}); err != nil {
 			return mapPurchaseWriteError("create purchase", err)
 		}
 
-		// 5. Apply purchase_in movements (updates kardex, quantity, and avg_cost).
+		// 6. Create or reuse the lots and name them in the movements.
+		if err := createBatches(ctx, tx, movements, lots); err != nil {
+			return err
+		}
+
+		// 7. Apply purchase_in movements (updates kardex, quantity, and avg_cost).
 		createdMovs, err := inventory.ApplyMovements(ctx, tx, inventory.Source{
 			Type: inventory.SourcePurchase,
 			ID:   &purchaseID,
@@ -381,16 +452,18 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 			var pgErr *pgconn.PgError
 			switch {
 			case errors.Is(err, inventory.ErrProductNotFound),
+				// Lot tracking was switched after the lines were checked.
+				errors.Is(err, inventory.ErrBatchRequired), errors.Is(err, inventory.ErrBatchNotAllowed),
 				errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation:
 				return ErrCatalogChanged
-			case errors.Is(err, inventory.ErrInvalidMovement), errors.Is(err, inventory.ErrBatchRequired):
+			case errors.Is(err, inventory.ErrInvalidMovement):
 				return invalid("items", err.Error())
 			default:
 				return fmt.Errorf("purchasing: apply movements: %w", err)
 			}
 		}
 
-		// 6. Insert purchase_items linked 1:1 to their kardex movements.
+		// 8. Insert purchase_items linked 1:1 to their kardex movements.
 		for i, cl := range computed {
 			if _, err := q.CreatePurchaseItem(ctx, store.CreatePurchaseItemParams{
 				TenantID:         principal.TenantID,
@@ -405,6 +478,13 @@ func ReceivePurchase(ctx context.Context, db database.Beginner, in PurchaseInput
 				UnitCostCents:    cl.unitCostCents,
 				BaseUnitCost:     cl.amounts.baseUnitCostNum,
 				LineTotalCents:   cl.amounts.lineTotalCents,
+				TaxType:          string(cl.taxType),
+				TaxRate:          toNumeric(cl.tax.rateBps, rateExp),
+				CostIncludesTax:  cl.tax.costIncludesTax,
+				TaxBaseCents:     cl.amounts.taxBaseCents,
+				TaxAmountCents:   cl.amounts.taxAmountCents,
+				TaxDeductible:    cl.tax.deductible,
+				BatchID:          movements[i].BatchID,
 			}); err != nil {
 				return mapPurchaseWriteError("create purchase item", err)
 			}
@@ -523,6 +603,9 @@ func purchaseFromStore(r store.GetPurchaseRow) Purchase {
 		SupplierInvoiceNumber: r.SupplierInvoiceNumber,
 		PurchasedOn:           formatDate(r.PurchasedOn),
 		Status:                r.Status,
+		FiscalProfileID:       r.FiscalProfileID,
+		SubtotalCents:         r.SubtotalCents,
+		TaxTotalCents:         r.TaxTotalCents,
 		TotalCents:            r.TotalCents,
 		CreatedBy:             r.CreatedBy,
 		CreatedByName:         r.CreatedByName,
@@ -558,6 +641,15 @@ func purchaseItemFromStore(r store.ListPurchaseItemsRow) (PurchaseItem, error) {
 	if err != nil {
 		return PurchaseItem{}, err
 	}
+	taxRate, err := formatNumeric(r.TaxRate, int(rateExp))
+	if err != nil {
+		return PurchaseItem{}, err
+	}
+	var expiresOn *string
+	if r.ExpiresOn.Valid {
+		day := formatDate(r.ExpiresOn)
+		expiresOn = &day
+	}
 	return PurchaseItem{
 		ID:               r.ID,
 		LineNumber:       r.LineNumber,
@@ -573,6 +665,15 @@ func purchaseItemFromStore(r store.ListPurchaseItemsRow) (PurchaseItem, error) {
 		UnitCostCents:    r.UnitCostCents,
 		BaseUnitCost:     baseCost,
 		LineTotalCents:   r.LineTotalCents,
+		TaxType:          r.TaxType,
+		TaxRate:          taxRate,
+		CostIncludesTax:  r.CostIncludesTax,
+		TaxBaseCents:     r.TaxBaseCents,
+		TaxAmountCents:   r.TaxAmountCents,
+		TaxDeductible:    r.TaxDeductible,
+		BatchID:          r.BatchID,
+		LotCode:          r.LotCode,
+		ExpiresOn:        expiresOn,
 		CreatedAt:        r.CreatedAt,
 	}, nil
 }

@@ -62,11 +62,13 @@ WHERE s.tenant_id = sqlc.arg(tenant_id)
 -- name: CreatePurchase :one
 INSERT INTO purchases (
     tenant_id, id, supplier_id, location_id, supplier_invoice_number,
-    purchased_on, total_cents, created_by, invoice_attempt
+    purchased_on, fiscal_profile_id, subtotal_cents, tax_total_cents, total_cents,
+    created_by, invoice_attempt
 )
 VALUES (
     sqlc.arg(tenant_id), sqlc.arg(id), sqlc.arg(supplier_id), sqlc.arg(location_id),
-    sqlc.narg(supplier_invoice_number), sqlc.arg(purchased_on), sqlc.arg(total_cents), sqlc.arg(created_by),
+    sqlc.narg(supplier_invoice_number), sqlc.arg(purchased_on), sqlc.arg(fiscal_profile_id),
+    sqlc.arg(subtotal_cents), sqlc.arg(tax_total_cents), sqlc.arg(total_cents), sqlc.arg(created_by),
     1 + (
         SELECT count(*)
         FROM purchases AS prior
@@ -103,6 +105,9 @@ SELECT
     p.supplier_invoice_number,
     p.purchased_on,
     p.status,
+    p.fiscal_profile_id,
+    p.subtotal_cents,
+    p.tax_total_cents,
     p.total_cents,
     p.created_by,
     u.full_name AS created_by_name,
@@ -131,6 +136,9 @@ SELECT
     p.supplier_invoice_number,
     p.purchased_on,
     p.status,
+    p.fiscal_profile_id,
+    p.subtotal_cents,
+    p.tax_total_cents,
     p.total_cents,
     p.created_by,
     u.full_name AS created_by_name,
@@ -170,18 +178,25 @@ SELECT
     pp.product_id,
     pp.conversion_factor,
     pp.is_active AS presentation_is_active,
-    p.is_active AS product_is_active
+    p.is_active AS product_is_active,
+    p.requires_lot
 FROM product_presentations AS pp
 JOIN products AS p ON p.tenant_id = pp.tenant_id AND p.id = pp.product_id
 WHERE pp.tenant_id = sqlc.arg(tenant_id)
   AND pp.id = ANY(sqlc.arg(presentation_ids)::uuid[]);
 
+-- LotIsExpired tells whether a lot with this expiry date can no longer be
+-- received.
+-- name: LotIsExpired :one
+SELECT (sqlc.arg(expires_on)::date < business_date(now()))::boolean AS expired;
+
 -- name: CreatePurchaseItem :one
 INSERT INTO purchase_items (
     tenant_id, purchase_id, line_number, product_id, presentation_id, movement_id,
-    quantity, conversion_factor, base_quantity, unit_cost_cents, base_unit_cost, line_total_cents
+    quantity, conversion_factor, base_quantity, unit_cost_cents, base_unit_cost, line_total_cents,
+    tax_type, tax_rate, cost_includes_tax, tax_base_cents, tax_amount_cents, tax_deductible, batch_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 RETURNING *;
 
 -- name: ListPurchaseItems :many
@@ -202,6 +217,15 @@ SELECT
     pi.unit_cost_cents,
     pi.base_unit_cost,
     pi.line_total_cents,
+    pi.tax_type,
+    pi.tax_rate,
+    pi.cost_includes_tax,
+    pi.tax_base_cents,
+    pi.tax_amount_cents,
+    pi.tax_deductible,
+    pi.batch_id,
+    b.lot_code,
+    b.expires_on,
     pi.created_at
 FROM purchase_items AS pi
 JOIN products AS pr ON pr.tenant_id = pi.tenant_id AND pr.id = pi.product_id
@@ -209,5 +233,7 @@ JOIN product_presentations AS pp
     ON pp.tenant_id = pi.tenant_id
    AND pp.product_id = pi.product_id
    AND pp.id = pi.presentation_id
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = pi.tenant_id AND b.product_id = pi.product_id AND b.id = pi.batch_id
 WHERE pi.tenant_id = $1 AND pi.purchase_id = $2
 ORDER BY pi.line_number;

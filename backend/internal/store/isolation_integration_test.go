@@ -207,13 +207,13 @@ var tenantTables = []tenantTable{
 		moveAll:  "UPDATE purchases SET tenant_id = $1",
 		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
 			_, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
-				TenantID:    victim.tenantID,
-				ID:          uuid.New(),
-				SupplierID:  victim.supplierID,
-				LocationID:  victim.locationID,
-				PurchasedOn: pgtype.Date{Time: samplePurchaseDate, Valid: true},
-				TotalCents:  100_000,
-				CreatedBy:   victim.userID,
+				TenantID:        victim.tenantID,
+				ID:              uuid.New(),
+				SupplierID:      victim.supplierID,
+				LocationID:      victim.locationID,
+				PurchasedOn:     pgtype.Date{Time: samplePurchaseDate, Valid: true},
+				FiscalProfileID: victim.fiscalProfileID, SubtotalCents: 100_000, TotalCents: 100_000,
+				CreatedBy: victim.userID,
 			})
 			return err
 		},
@@ -238,7 +238,7 @@ var tenantTables = []tenantTable{
 				BaseQuantity:     numeric("1"),
 				UnitCostCents:    100_000,
 				BaseUnitCost:     numeric("1000"),
-				LineTotalCents:   100_000,
+				TaxType:          "excluido", TaxRate: numeric("0"), TaxBaseCents: 100_000, LineTotalCents: 100_000,
 			})
 			return err
 		},

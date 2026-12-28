@@ -194,8 +194,8 @@ func (s *shop) mustReceive(lines ...line) uuid.UUID {
 	return purchase.ID
 }
 
-// receiveLot posts a one-line purchase of a lot, which ReceivePurchase cannot do
-// yet.
+// receiveLot posts a one-line purchase of a lot without ReceivePurchase, so the
+// lot can already be expired.
 func (s *shop) receiveLot(product int, lotCode string, days, units, cost int64) (purchaseID, lotID uuid.UUID) {
 	s.t.Helper()
 	purchaseID = uuid.New()
@@ -212,7 +212,7 @@ func (s *shop) receiveLot(product int, lotCode string, days, units, cost int64) 
 		lotID = lot.ID
 		if _, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
 			TenantID: s.tenantID, ID: purchaseID, SupplierID: s.supplierID, LocationID: s.locationID,
-			PurchasedOn: pgtype.Date{Time: expiresOn, Valid: true}, TotalCents: units * cost * 100, CreatedBy: s.userID,
+			PurchasedOn: pgtype.Date{Time: expiresOn, Valid: true}, FiscalProfileID: s.fiscalProfileID, SubtotalCents: units * cost * 100, TotalCents: units * cost * 100, CreatedBy: s.userID,
 		}); err != nil {
 			return err
 		}
@@ -228,7 +228,7 @@ func (s *shop) receiveLot(product int, lotCode string, days, units, cost int64) 
 			TenantID: s.tenantID, PurchaseID: purchaseID, LineNumber: 1, ProductID: s.products[product],
 			PresentationID: s.presentations[product], MovementID: movements[0].ID, Quantity: number(units),
 			ConversionFactor: number(1), BaseQuantity: number(units), UnitCostCents: cost * 100,
-			BaseUnitCost: number(cost), LineTotalCents: units * cost * 100,
+			BaseUnitCost: number(cost), TaxType: "excluido", TaxRate: number(0), TaxBaseCents: units * cost * 100, LineTotalCents: units * cost * 100,
 		})
 		return err
 	})
@@ -611,7 +611,7 @@ func (s *shop) receiveMicros(product int, units, micros int64) uuid.UUID {
 		q := store.New(tx)
 		if _, err := q.CreatePurchase(ctx, store.CreatePurchaseParams{
 			TenantID: s.tenantID, ID: purchaseID, SupplierID: s.supplierID, LocationID: s.locationID,
-			PurchasedOn: pgtype.Date{Time: time.Now(), Valid: true}, TotalCents: 1, CreatedBy: s.userID,
+			PurchasedOn: pgtype.Date{Time: time.Now(), Valid: true}, FiscalProfileID: s.fiscalProfileID, SubtotalCents: 1, TotalCents: 1, CreatedBy: s.userID,
 		}); err != nil {
 			return err
 		}
@@ -626,7 +626,7 @@ func (s *shop) receiveMicros(product int, units, micros int64) uuid.UUID {
 			TenantID: s.tenantID, PurchaseID: purchaseID, LineNumber: 1, ProductID: s.products[product],
 			PresentationID: s.presentations[product], MovementID: movements[0].ID, Quantity: number(units),
 			ConversionFactor: number(1), BaseQuantity: number(units), UnitCostCents: 1,
-			BaseUnitCost: pgtype.Numeric{Int: big.NewInt(micros), Exp: -6, Valid: true}, LineTotalCents: units,
+			BaseUnitCost: pgtype.Numeric{Int: big.NewInt(micros), Exp: -6, Valid: true}, TaxType: "excluido", TaxRate: number(0), TaxBaseCents: units, LineTotalCents: units,
 		})
 		return err
 	})
