@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
+	"github.com/KarloZ7715/kipu/backend/internal/database"
 	"github.com/KarloZ7715/kipu/backend/internal/httpapi"
 )
 
@@ -161,6 +162,71 @@ func TestLoginRateLimitReadsForwardedForOnlyFromTrustedProxies(t *testing.T) {
 	})
 }
 
+// TestLoginReleasesUnfinishedAttempts checks that a login that never reaches a
+// verdict gives back both its failure reservation and its verification slot.
+func TestLoginReleasesUnfinishedAttempts(t *testing.T) {
+	pool := appPool(t)
+	var panicking atomic.Bool
+	gate := auth.NewPasswordGate(1, 100*time.Millisecond, func(password, encoded string) (bool, error) {
+		if panicking.Load() {
+			panic("verify failed")
+		}
+		return auth.VerifyPassword(password, encoded)
+	})
+	h := httpapi.New(pool, auth.NewSessionManager(scs.New().Store, true), httpapi.WithPasswordGate(gate),
+		httpapi.WithLoginLimits(httpapi.LoginLimits{EmailFailures: 1, IPFailures: 1}))
+
+	t.Run("canceled request", func(t *testing.T) {
+		email := unknownEmail()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		body := strings.NewReader(`{"email":"` + email + `","password":"wrong"}`)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/auth/login", body)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		wantStatus(t, rec, http.StatusInternalServerError)
+	})
+
+	t.Run("panic", func(t *testing.T) {
+		panicking.Store(true)
+		defer panicking.Store(false)
+		defer func() {
+			if recover() == nil {
+				t.Error("the verification did not panic")
+			}
+		}()
+		postLogin(t, h, unknownEmail(), "wrong", nil)
+	})
+
+	// One failure per IP and one slot: a leak of either would turn this away.
+	wantStatus(t, postLogin(t, h, unknownEmail(), "wrong", nil), http.StatusUnauthorized)
+}
+
+func TestLoginRateLimitSuspendedTenant(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		acct := seedAccount(ctx, t, tx, "CorrectPass99!")
+		if err := database.WithTenant(ctx, tx, acct.tenantID, func(sub pgx.Tx) error {
+			_, err := sub.Exec(ctx, "UPDATE tenants SET status = 'suspended' WHERE id = $1", acct.tenantID)
+			return err
+		}); err != nil {
+			t.Fatalf("suspend tenant: %v", err)
+		}
+		h := httpapi.New(tx, auth.NewSessionManager(scs.New().Store, true),
+			httpapi.WithLoginLimits(httpapi.LoginLimits{EmailFailures: 2}))
+
+		// A correct password is not a failure, and does not clear earlier ones.
+		wantStatus(t, postLogin(t, h, acct.email, "wrong", nil), http.StatusUnauthorized)
+		for range 3 {
+			wantStatus(t, postLogin(t, h, acct.email, acct.password, nil), http.StatusForbidden)
+		}
+		wantStatus(t, postLogin(t, h, acct.email, "wrong", nil), http.StatusUnauthorized)
+		wantStatus(t, postLogin(t, h, acct.email, acct.password, nil), http.StatusTooManyRequests)
+	})
+}
+
 // TestLoginBoundsConcurrentVerificationsWithoutHoldingConnections holds every
 // verification slot and checks that the rest of a burst is turned away and that
 // no database connection stays checked out while passwords are being hashed.
@@ -183,6 +249,9 @@ func TestLoginBoundsConcurrentVerificationsWithoutHoldingConnections(t *testing.
 	const slots, burst = 2, 20
 	var running, peak, verified atomic.Int64
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseAll()
 	gate := auth.NewPasswordGate(slots, 100*time.Millisecond, func(password, encoded string) (bool, error) {
 		verified.Add(1)
 		now := running.Add(1)
@@ -214,7 +283,6 @@ func TestLoginBoundsConcurrentVerificationsWithoutHoldingConnections(t *testing.
 				t.Errorf("Retry-After = %q, want 1", got)
 			}
 		case <-time.After(30 * time.Second):
-			close(release)
 			t.Fatal("logins past the cap did not time out")
 		}
 	}
@@ -222,7 +290,7 @@ func TestLoginBoundsConcurrentVerificationsWithoutHoldingConnections(t *testing.
 		t.Errorf("%d connections are checked out during password verification, want 0", got)
 	}
 
-	close(release)
+	releaseAll()
 	wg.Wait()
 	for range slots {
 		if rec := <-responses; rec.Code != http.StatusOK && rec.Code != http.StatusUnauthorized {

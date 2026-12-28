@@ -17,8 +17,8 @@ var (
 	// ErrInvalidCookieSecure is returned when COOKIE_SECURE is not a valid boolean.
 	ErrInvalidCookieSecure = errors.New("config: COOKIE_SECURE must be a boolean")
 	// ErrInvalidTrustedProxies is returned when TRUSTED_PROXY_CIDRS has an entry
-	// that is neither a CIDR nor an IP address.
-	ErrInvalidTrustedProxies = errors.New("config: TRUSTED_PROXY_CIDRS must be comma-separated CIDRs or IP addresses")
+	// that is neither a CIDR nor an IP address, or that writes IPv4 as IPv6.
+	ErrInvalidTrustedProxies = errors.New("config: TRUSTED_PROXY_CIDRS must be comma-separated CIDRs or IP addresses, with IPv4 written as IPv4")
 )
 
 // Config holds the settings the API server needs to start.
@@ -83,6 +83,10 @@ func parsePrefixes(raw string) ([]netip.Prefix, error) {
 				return nil, fmt.Errorf("%w: %q", ErrInvalidTrustedProxies, entry)
 			}
 			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		// Peers are unmapped to IPv4 before the lookup, so this would never match.
+		if prefix.Addr().Is4In6() {
+			return nil, fmt.Errorf("%w: %q", ErrInvalidTrustedProxies, entry)
 		}
 		prefixes = append(prefixes, prefix)
 	}

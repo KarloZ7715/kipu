@@ -50,6 +50,16 @@ func TestLoad(t *testing.T) {
 			env:     map[string]string{"DATABASE_URL": dbURL, "TRUSTED_PROXY_CIDRS": "127.0.0.1,caddy"},
 			wantErr: ErrInvalidTrustedProxies,
 		},
+		{
+			name:    "fails when TRUSTED_PROXY_CIDRS has an IPv4-mapped address",
+			env:     map[string]string{"DATABASE_URL": dbURL, "TRUSTED_PROXY_CIDRS": "::ffff:127.0.0.1"},
+			wantErr: ErrInvalidTrustedProxies,
+		},
+		{
+			name:    "fails when TRUSTED_PROXY_CIDRS has an IPv4-mapped CIDR",
+			env:     map[string]string{"DATABASE_URL": dbURL, "TRUSTED_PROXY_CIDRS": "::ffff:127.0.0.0/104"},
+			wantErr: ErrInvalidTrustedProxies,
+		},
 	}
 
 	for _, tt := range tests {

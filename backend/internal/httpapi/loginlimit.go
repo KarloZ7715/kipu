@@ -22,7 +22,8 @@ type LoginLimits struct {
 	IPRequests int
 	// RequestWindow starts at an IP's first request (5 minutes).
 	RequestWindow time.Duration
-	// MaxEntries is the keys each counter tracks before dropping the oldest (10000).
+	// MaxEntries is the keys each counter tracks (10000). At capacity it drops an
+	// expired key, else the oldest one that is not blocked, else the oldest.
 	MaxEntries int
 }
 
@@ -100,15 +101,19 @@ func (l *loginLimiter) admit(clientIP, email string) (done func(loginResult), re
 
 	l.ipRequests.add(ip, now)
 	emailHit := l.emailFailures.add(email, now)
+	emailHit.pending++
 	ipHit := l.ipFailures.add(ip, now)
 
 	return func(result loginResult) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 
+		emailHit.pending--
 		switch result {
 		case loginAccepted:
-			l.emailFailures.reset(email)
+			// Attempts still in progress keep their reservations, so one that is
+			// rejected later still counts.
+			l.emailFailures.forgive(email)
 			l.ipFailures.takeBack(ipHit)
 		case loginAborted:
 			l.emailFailures.takeBack(emailHit)
@@ -132,15 +137,25 @@ type windowCounter struct {
 	limit      int
 	window     time.Duration
 	maxEntries int
-	entries    map[string]*list.Element
-	// order holds the windows oldest first, which is also the order they expire.
-	order *list.List
+	entries    map[string]*window
+	// byStart holds every window oldest first, which is also the order they
+	// expire.
+	byStart *list.List
+	// unblocked holds the windows under the limit, which are evicted before any
+	// blocked one so that spraying new keys cannot unblock a key.
+	unblocked *list.List
 }
 
 type window struct {
 	key   string
 	start time.Time
 	hits  int
+	// pending is the hits reserved by attempts that have not finished.
+	pending int
+	// byStart and unblocked are the window's places in the counter's lists;
+	// unblocked is nil while the window is blocked.
+	byStart   *list.Element
+	unblocked *list.Element
 }
 
 func newWindowCounter(limit int, length time.Duration, maxEntries int) *windowCounter {
@@ -148,21 +163,21 @@ func newWindowCounter(limit int, length time.Duration, maxEntries int) *windowCo
 		limit:      limit,
 		window:     length,
 		maxEntries: maxEntries,
-		entries:    make(map[string]*list.Element),
-		order:      list.New(),
+		entries:    make(map[string]*window),
+		byStart:    list.New(),
+		unblocked:  list.New(),
 	}
 }
 
 // retryAfter returns how long key stays blocked, or zero if it may proceed.
 func (c *windowCounter) retryAfter(key string, now time.Time) time.Duration {
-	el, ok := c.entries[key]
+	w, ok := c.entries[key]
 	if !ok {
 		return 0
 	}
-	w := el.Value.(*window)
 	left := w.start.Add(c.window).Sub(now)
 	if left <= 0 {
-		c.reset(key)
+		c.remove(w)
 		return 0
 	}
 	if w.hits < c.limit {
@@ -173,33 +188,67 @@ func (c *windowCounter) retryAfter(key string, now time.Time) time.Duration {
 
 // add counts a hit on key. Call retryAfter first, which drops an expired window.
 func (c *windowCounter) add(key string, now time.Time) *window {
-	if el, ok := c.entries[key]; ok {
-		w := el.Value.(*window)
-		w.hits++
-		return w
+	w, ok := c.entries[key]
+	if !ok {
+		if len(c.entries) >= c.maxEntries {
+			c.evict(now)
+		}
+		w = &window{key: key, start: now}
+		w.byStart = c.byStart.PushBack(w)
+		c.entries[key] = w
 	}
-	if len(c.entries) >= c.maxEntries {
-		c.reset(c.order.Front().Value.(*window).key)
-	}
-	w := &window{key: key, start: now, hits: 1}
-	c.entries[key] = c.order.PushBack(w)
+	w.hits++
+	c.classify(w)
 	return w
+}
+
+// evict drops one window to make room for another.
+func (c *windowCounter) evict(now time.Time) {
+	victim := c.byStart.Front().Value.(*window)
+	expired := !now.Before(victim.start.Add(c.window))
+	if el := c.unblocked.Front(); el != nil && !expired {
+		victim = el.Value.(*window)
+	}
+	c.remove(victim)
 }
 
 // takeBack removes a hit from w, unless its window is already gone.
 func (c *windowCounter) takeBack(w *window) {
-	el, ok := c.entries[w.key]
-	if !ok || el.Value.(*window) != w {
-		return
-	}
-	if w.hits--; w.hits == 0 {
-		c.reset(w.key)
+	if c.entries[w.key] == w {
+		c.setHits(w, w.hits-1)
 	}
 }
 
-func (c *windowCounter) reset(key string) {
-	if el, ok := c.entries[key]; ok {
-		c.order.Remove(el)
-		delete(c.entries, key)
+// forgive drops the finished hits of key, keeping those still pending.
+func (c *windowCounter) forgive(key string) {
+	if w, ok := c.entries[key]; ok {
+		c.setHits(w, w.pending)
 	}
+}
+
+func (c *windowCounter) setHits(w *window, hits int) {
+	if w.hits = hits; w.hits <= 0 {
+		c.remove(w)
+		return
+	}
+	c.classify(w)
+}
+
+// classify moves w in or out of the unblocked list after its hits change.
+func (c *windowCounter) classify(w *window) {
+	switch blocked := w.hits >= c.limit; {
+	case blocked && w.unblocked != nil:
+		c.unblocked.Remove(w.unblocked)
+		w.unblocked = nil
+	case !blocked && w.unblocked == nil:
+		w.unblocked = c.unblocked.PushBack(w)
+	}
+}
+
+func (c *windowCounter) remove(w *window) {
+	c.byStart.Remove(w.byStart)
+	if w.unblocked != nil {
+		c.unblocked.Remove(w.unblocked)
+	}
+	delete(c.entries, w.key)
 }

@@ -40,12 +40,16 @@ The server pings the database on startup and exits if it is unreachable, or if t
 
 `POST /auth/login` protects a small server from password guessing and from the memory cost of `argon2id` (19 MiB per check):
 
-- 5 failed logins per email, or 20 per client IP, in 15 minutes; and 30 logins, successful or not, per client IP in 5 minutes. Past a limit it returns `429` with `Retry-After`, without touching the database or hashing. A successful login clears the email's count. Attempts still in progress count as failures. IPv6 clients are counted by `/64`.
+- 5 failed logins per email, or 20 per client IP, in 15 minutes; and 30 logins, successful or not, per client IP in 5 minutes. Past a limit it returns `429` with `Retry-After`, without looking up the account or running `argon2id`. A successful login clears the email's finished failures. Attempts still in progress count as failures. IPv6 clients are counted by `/64`.
 - At most 4 password checks run at once (76 MiB at peak). A login that waits 500ms for a free slot returns `503` with `Retry-After: 1`. The database connection is released before hashing, so a burst of logins does not starve the rest of the API.
 
-The counters live in the API process: v1.0 assumes a single instance, and a restart clears them. Running more than one instance needs a shared store. Anyone who knows an email can keep it blocked by failing on purpose.
+The counters live in the API process: v1.0 assumes a single instance, and a restart clears them. Each counter tracks up to 10,000 keys and drops unblocked ones first. Running more than one instance needs a shared store. Anyone who knows an email can keep it blocked by failing on purpose.
 
-Behind a reverse proxy such as Caddy, set `TRUSTED_PROXY_CIDRS` to the address the API sees the proxy connect from (for example `127.0.0.1/32`, or the Docker network's subnet). Otherwise every client shares the proxy's address and its limits. Trust only proxies that overwrite or append to `X-Forwarded-For`, as Caddy's `reverse_proxy` does. Caddy has no built-in rate limiting; limiting at the edge needs a plugin such as [`caddy-ratelimit`](https://github.com/mholt/caddy-ratelimit), which is optional on top of these limits.
+`POST /auth/password-setup` is not covered by these limits yet; that is tracked separately.
+
+Behind a reverse proxy such as Caddy, set `TRUSTED_PROXY_CIDRS` to the single address the API sees the proxy connect from, as a `/32`: `127.0.0.1/32` when both run on the same host, or in Docker a static IP assigned to the proxy container. Otherwise every client shares the proxy's address and its limits. Never trust a subnet that contains the Docker network's gateway, such as the whole bridge subnet: traffic through a published port can arrive from the gateway, which would let clients spoof `X-Forwarded-For`. Do not publish the API port to the host's public network; only the proxy should reach it. Trust only proxies that overwrite or append to `X-Forwarded-For`, as Caddy's `reverse_proxy` does. Write IPv4 proxies as IPv4: the API refuses to start with IPv4-mapped IPv6 entries.
+
+Caddy has no built-in rate limiting; limiting at the edge needs a plugin such as [`caddy-ratelimit`](https://github.com/mholt/caddy-ratelimit), which is optional on top of these limits.
 
 ## Commands
 
