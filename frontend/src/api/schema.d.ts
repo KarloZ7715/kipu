@@ -1166,6 +1166,8 @@ export interface components {
             product_id: string;
             /** @description Product name. */
             product_name: string;
+            /** @description Aggregate totals and opening/closing balances across the full filtered range. */
+            summary: components["schemas"]["KardexSummaryBody"];
             /**
              * Format: int64
              * @description Total movements matching the filter.
@@ -1218,6 +1220,16 @@ export interface components {
              * @enum {string}
              */
             type: "catalog_import" | "purchase" | "sale" | "adjustment";
+        };
+        KardexSummaryBody: {
+            /** @description Stock balance at the end of the date range (or current balance without date_to) in base units (3-decimal string), or null when filtered by type. */
+            closing_balance: string | null;
+            /** @description Stock balance immediately before date_from in base units (3-decimal string), or null when not filtered by date_from, when filtered by type, or when no prior movements exist. */
+            opening_balance: string | null;
+            /** @description Sum of incoming movement quantities matching the filter in base units (3-decimal string). */
+            total_in: string;
+            /** @description Sum of outgoing movement magnitudes matching the filter in base units (3-decimal string). */
+            total_out: string;
         };
         LoginInputBody: {
             /**

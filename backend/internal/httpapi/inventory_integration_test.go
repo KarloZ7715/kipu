@@ -139,6 +139,7 @@ func TestProductMovementsRBACAndCostHiding(t *testing.T) {
 		BaseUnit    string               `json:"base_unit"`
 		Items       []KardexMovementBody `json:"items"`
 		Total       int64                `json:"total"`
+		Summary     KardexSummaryBody    `json:"summary"`
 		Balances    []KardexBalanceBody  `json:"balances"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &ownerResp); err != nil {
@@ -146,6 +147,9 @@ func TestProductMovementsRBACAndCostHiding(t *testing.T) {
 	}
 	if ownerResp.Total != 2 || len(ownerResp.Items) != 2 || len(ownerResp.Balances) != 1 {
 		t.Fatalf("unexpected counts: total=%d items=%d balances=%d", ownerResp.Total, len(ownerResp.Items), len(ownerResp.Balances))
+	}
+	if ownerResp.Summary.TotalIn != "10.000" || ownerResp.Summary.TotalOut != "2.000" || ownerResp.Summary.OpeningBalance != nil || ownerResp.Summary.ClosingBalance == nil || *ownerResp.Summary.ClosingBalance != "8.000" {
+		t.Fatalf("unexpected owner summary: %+v", ownerResp.Summary)
 	}
 	if ownerResp.Items[0].Type != "adjustment_out" || ownerResp.Items[0].BalanceAfter != "8.000" || ownerResp.Items[0].Reason == nil || *ownerResp.Items[0].Reason != reason {
 		t.Fatalf("unexpected newest movement: %+v", ownerResp.Items[0])
@@ -187,14 +191,16 @@ func TestProductMovementsRBACAndCostHiding(t *testing.T) {
 			warehouseResp.Total, len(warehouseResp.Items), len(warehouseResp.Balances))
 	}
 
-	// 4. Filter by type and pagination.
+	// 4. Filter by type and pagination: summary covers the full filtered range,
+	// and omits opening/closing balances when filtered by movement type.
 	rec = env.do(http.MethodGet, path+"?type=purchase_in&limit=1&offset=0", cookiesA[auth.RoleAdmin], nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin filtered GET = %d, body=%s", rec.Code, rec.Body.String())
 	}
 	var filtered struct {
-		Items []KardexMovementBody `json:"items"`
-		Total int64                `json:"total"`
+		Items   []KardexMovementBody `json:"items"`
+		Total   int64                `json:"total"`
+		Summary KardexSummaryBody    `json:"summary"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &filtered); err != nil {
 		t.Fatalf("decode filtered: %v", err)
@@ -202,21 +208,48 @@ func TestProductMovementsRBACAndCostHiding(t *testing.T) {
 	if filtered.Total != 1 || len(filtered.Items) != 1 || filtered.Items[0].Type != "purchase_in" {
 		t.Fatalf("filtered response = %+v", filtered)
 	}
+	if filtered.Summary.TotalIn != "10.000" || filtered.Summary.TotalOut != "0.000" || filtered.Summary.OpeningBalance != nil || filtered.Summary.ClosingBalance != nil {
+		t.Fatalf("type-filtered summary = %+v, want in=10 out=0 opening=nil closing=nil", filtered.Summary)
+	}
 
-	// 5. Location, batch, and Bogota date filters include matching rows and exclude non-matching ones.
+	// Paginated unfiltered query still summarizes every movement in the range.
+	rec = env.do(http.MethodGet, path+"?limit=1&offset=0", cookiesA[auth.RoleOwner], nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("paginated GET = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var paged struct {
+		Items   []KardexMovementBody `json:"items"`
+		Total   int64                `json:"total"`
+		Summary KardexSummaryBody    `json:"summary"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &paged); err != nil {
+		t.Fatalf("decode paged: %v", err)
+	}
+	if paged.Total != 2 || len(paged.Items) != 1 || paged.Summary.TotalIn != "10.000" || paged.Summary.TotalOut != "2.000" || paged.Summary.ClosingBalance == nil || *paged.Summary.ClosingBalance != "8.000" {
+		t.Fatalf("paginated summary = %+v (items=%d total=%d)", paged.Summary, len(paged.Items), paged.Total)
+	}
+
+	// 5. Location, batch, and Bogota date filters include matching rows, exclude
+	// non-matching ones, and compute opening/closing balances accurately.
 	cot := time.FixedZone("COT", -5*3600)
-	todayCOT := time.Now().In(cot).Format(time.DateOnly)
-	tomorrowCOT := time.Now().In(cot).AddDate(0, 0, 1).Format(time.DateOnly)
+	nowCOT := time.Now().In(cot)
+	yesterdayCOT := nowCOT.AddDate(0, 0, -1).Format(time.DateOnly)
+	todayCOT := nowCOT.Format(time.DateOnly)
+	tomorrowCOT := nowCOT.AddDate(0, 0, 1).Format(time.DateOnly)
+	strPtr := func(s string) *string { return &s }
 	for _, tt := range []struct {
-		name      string
-		query     string
-		wantTotal int64
+		name        string
+		query       string
+		wantTotal   int64
+		wantOpening *string
+		wantClosing *string
 	}{
-		{"today date range", "?date_from=" + todayCOT + "&date_to=" + todayCOT, 2},
-		{"tomorrow excludes today", "?date_from=" + tomorrowCOT + "&date_to=" + tomorrowCOT, 0},
-		{"matching location", "?location_id=" + locID.String(), 2},
-		{"other location", "?location_id=" + uuid.NewString(), 0},
-		{"non-matching batch", "?batch_id=" + uuid.NewString(), 0},
+		{"today date range", "?date_from=" + todayCOT + "&date_to=" + todayCOT, 2, nil, strPtr("8.000")},
+		{"tomorrow excludes today with opening balance", "?date_from=" + tomorrowCOT + "&date_to=" + tomorrowCOT, 0, strPtr("8.000"), strPtr("8.000")},
+		{"yesterday excludes today with zero closing", "?date_to=" + yesterdayCOT, 0, nil, strPtr("0.000")},
+		{"matching location", "?location_id=" + locID.String(), 2, nil, strPtr("8.000")},
+		{"other location", "?location_id=" + uuid.NewString(), 0, nil, strPtr("0.000")},
+		{"non-matching batch", "?batch_id=" + uuid.NewString(), 0, nil, strPtr("0.000")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := env.do(http.MethodGet, path+tt.query, cookiesA[auth.RoleOwner], nil)
@@ -224,13 +257,20 @@ func TestProductMovementsRBACAndCostHiding(t *testing.T) {
 				t.Fatalf("GET %s%s = %d, body=%s", path, tt.query, rec.Code, rec.Body.String())
 			}
 			var resp struct {
-				Total int64 `json:"total"`
+				Total   int64             `json:"total"`
+				Summary KardexSummaryBody `json:"summary"`
 			}
 			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("decode: %v", err)
 			}
 			if resp.Total != tt.wantTotal {
 				t.Fatalf("%s total = %d, want %d", tt.name, resp.Total, tt.wantTotal)
+			}
+			if (resp.Summary.OpeningBalance == nil) != (tt.wantOpening == nil) || (tt.wantOpening != nil && *resp.Summary.OpeningBalance != *tt.wantOpening) {
+				t.Fatalf("%s opening_balance = %v, want %v", tt.name, resp.Summary.OpeningBalance, tt.wantOpening)
+			}
+			if (resp.Summary.ClosingBalance == nil) != (tt.wantClosing == nil) || (tt.wantClosing != nil && *resp.Summary.ClosingBalance != *tt.wantClosing) {
+				t.Fatalf("%s closing_balance = %v, want %v", tt.name, resp.Summary.ClosingBalance, tt.wantClosing)
 			}
 		})
 	}

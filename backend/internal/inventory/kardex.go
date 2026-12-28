@@ -88,6 +88,16 @@ type KardexBalance struct {
 	AvgCost      *string
 }
 
+// KardexSummary holds aggregate quantities for the filtered movements.
+// OpeningBalance and ClosingBalance are nil when filtered by movement type,
+// and OpeningBalance is also nil without date_from or prior movements.
+type KardexSummary struct {
+	TotalIn        string
+	TotalOut       string
+	OpeningBalance *string
+	ClosingBalance *string
+}
+
 // KardexPage is a paginated product kardex together with its current balances.
 type KardexPage struct {
 	ProductID   uuid.UUID
@@ -95,6 +105,7 @@ type KardexPage struct {
 	BaseUnit    string
 	Items       []KardexMovement
 	Total       int64
+	Summary     KardexSummary
 	Balances    []KardexBalance
 }
 
@@ -235,7 +246,7 @@ func ListProductMovements(
 			return fmt.Errorf("inventory: list product movements: %w", err)
 		}
 
-		total, err := q.CountProductMovements(ctx, store.CountProductMovementsParams{
+		sumRow, err := q.SummarizeProductMovements(ctx, store.SummarizeProductMovementsParams{
 			TenantID:     tenantID,
 			ProductID:    productID,
 			LocationID:   filter.LocationID,
@@ -245,7 +256,34 @@ func ListProductMovements(
 			CreatedTo:    createdTo,
 		})
 		if err != nil {
-			return fmt.Errorf("inventory: count product movements: %w", err)
+			return fmt.Errorf("inventory: summarize product movements: %w", err)
+		}
+
+		totalIn, err := formatNumeric(sumRow.TotalIn, qtyExp)
+		if err != nil {
+			return fmt.Errorf("inventory: format summary total_in: %w", err)
+		}
+		totalOut, err := formatNumeric(sumRow.TotalOut, qtyExp)
+		if err != nil {
+			return fmt.Errorf("inventory: format summary total_out: %w", err)
+		}
+		summary := KardexSummary{
+			TotalIn:  totalIn,
+			TotalOut: totalOut,
+		}
+		if filter.MovementType == nil {
+			closing, err := formatNumeric(sumRow.ClosingBalance, qtyExp)
+			if err != nil {
+				return fmt.Errorf("inventory: format summary closing_balance: %w", err)
+			}
+			summary.ClosingBalance = &closing
+			if fromDay != nil && sumRow.PriorCount > 0 {
+				opening, err := formatNumeric(sumRow.OpeningBalance, qtyExp)
+				if err != nil {
+					return fmt.Errorf("inventory: format summary opening_balance: %w", err)
+				}
+				summary.OpeningBalance = &opening
+			}
 		}
 
 		balRows, err := q.ListProductStockBalancesWithLocation(ctx, store.ListProductStockBalancesWithLocationParams{
@@ -336,7 +374,8 @@ func ListProductMovements(
 			ProductName: prod.Name,
 			BaseUnit:    prod.BaseUnit,
 			Items:       items,
-			Total:       total,
+			Total:       sumRow.Total,
+			Summary:     summary,
 			Balances:    balances,
 		}
 		return nil

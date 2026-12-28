@@ -55,6 +55,14 @@ type KardexBalanceBody struct {
 	AvgCost      *string    `json:"avg_cost,omitempty" required:"false" doc:"Current moving average cost per base unit in pesos (6-decimal string), omitted for roles that cannot view costs."`
 }
 
+// KardexSummaryBody holds aggregate quantities for the filtered movements.
+type KardexSummaryBody struct {
+	TotalIn        string  `json:"total_in" doc:"Sum of incoming movement quantities matching the filter in base units (3-decimal string)."`
+	TotalOut       string  `json:"total_out" doc:"Sum of outgoing movement magnitudes matching the filter in base units (3-decimal string)."`
+	OpeningBalance *string `json:"opening_balance" doc:"Stock balance immediately before date_from in base units (3-decimal string), or null when not filtered by date_from, when filtered by type, or when no prior movements exist."`
+	ClosingBalance *string `json:"closing_balance" doc:"Stock balance at the end of the date range (or current balance without date_to) in base units (3-decimal string), or null when filtered by type."`
+}
+
 // KardexListOutput wraps a product's paginated kardex and current balances.
 type KardexListOutput struct {
 	Body struct {
@@ -63,6 +71,7 @@ type KardexListOutput struct {
 		BaseUnit    string               `json:"base_unit" enum:"unit,kg,g,l,ml,m" doc:"Product base inventory unit."`
 		Items       []KardexMovementBody `json:"items" nullable:"false" doc:"Movements ordered newest-first by internal sequence."`
 		Total       int64                `json:"total" doc:"Total movements matching the filter."`
+		Summary     KardexSummaryBody    `json:"summary" doc:"Aggregate totals and opening/closing balances across the full filtered range."`
 		Balances    []KardexBalanceBody  `json:"balances" nullable:"false" doc:"Current unfiltered balances per location and batch."`
 	}
 }
@@ -128,6 +137,12 @@ func registerInventory(api huma.API, db database.Beginner) {
 		out.Body.ProductName = page.ProductName
 		out.Body.BaseUnit = page.BaseUnit
 		out.Body.Total = page.Total
+		out.Body.Summary = KardexSummaryBody{
+			TotalIn:        page.Summary.TotalIn,
+			TotalOut:       page.Summary.TotalOut,
+			OpeningBalance: page.Summary.OpeningBalance,
+			ClosingBalance: page.Summary.ClosingBalance,
+		}
 		out.Body.Items = make([]KardexMovementBody, len(page.Items))
 		for i, m := range page.Items {
 			body := KardexMovementBody{
