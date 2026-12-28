@@ -459,6 +459,7 @@ func TestProfileChangesDoNotAlterPastSalesOrPurchases(t *testing.T) {
 			SubtotalCents:   totals.SubtotalCents,
 			TaxTotalCents:   totals.TaxTotalCents,
 			TotalCents:      totals.TotalCents,
+			LineCount:       1,
 			OccurredAt:      time.Now(),
 			CreatedBy:       biz.OwnerID,
 		})

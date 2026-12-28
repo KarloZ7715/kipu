@@ -204,6 +204,7 @@ type Sale struct {
 	RegisterID        uuid.UUID
 	SessionID         uuid.UUID
 	SaleNumber        int64
+	LineCount         int32
 	CustomerID        *uuid.UUID
 	DiscountCents     int64
 	OccurredAt        time.Time

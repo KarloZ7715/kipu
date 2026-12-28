@@ -29,6 +29,7 @@ func saleParams(owner seededUser) store.CreateSaleParams {
 		SubtotalCents:   210084,
 		TaxTotalCents:   39916,
 		TotalCents:      250000,
+		LineCount:       1,
 		OccurredAt:      time.Now(),
 		CreatedBy:       owner.userID,
 	}
@@ -140,6 +141,33 @@ func TestCreateSaleIsIdempotentPerClientSaleID(t *testing.T) {
 		if _, err := q.CreateSale(ctx, other); err != nil {
 			t.Fatalf("CreateSale(other tenant, same client_sale_id) error = %v", err)
 		}
+	})
+}
+
+// A client that lost the response may retry after the shift ended.
+func TestCreateSaleRetryWorksAfterItsSessionCloses(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		owner := seedCheckout(ctx, t, tx, "late-retry")
+		q := store.New(tx)
+		params := saleParams(owner)
+		if _, err := q.CreateSale(ctx, params); err != nil {
+			t.Fatalf("CreateSale() error = %v", err)
+		}
+		if _, err := tx.Exec(ctx, closeSessionSQL, owner.tenantID, owner.sessionID); err != nil {
+			t.Fatalf("close session: %v", err)
+		}
+
+		params.ID = uuid.New()
+		params.SaleNumber++
+		if _, err := q.CreateSale(ctx, params); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("CreateSale(retry) error = %v, want pgx.ErrNoRows", err)
+		}
+
+		params.ClientSaleID = uuid.New()
+		_, err := q.CreateSale(ctx, params)
+		requireConstraint(t, err, "cash_register_sessions_closed_is_final")
 	})
 }
 
@@ -262,6 +290,7 @@ func TestSaleConstraints(t *testing.T) {
 			p.SubtotalCents, p.TaxTotalCents, p.TotalCents = 0, 0, 0
 		}},
 		{name: "short request hash", mutate: func(p *store.CreateSaleParams) { p.RequestHash = make([]byte, 31) }},
+		{name: "zero lines", mutate: func(p *store.CreateSaleParams) { p.LineCount = 0 }},
 		{name: "zero sale number", mutate: func(p *store.CreateSaleParams) { p.SaleNumber = 0 }},
 		{name: "negative discount", mutate: func(p *store.CreateSaleParams) { p.DiscountCents = -1 }},
 		{name: "rounding below range", mutate: func(p *store.CreateSaleParams) { p.CashRoundingCents = -2500 }},

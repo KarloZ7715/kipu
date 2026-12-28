@@ -54,6 +54,26 @@ CREATE TRIGGER customers_set_updated_at
     BEFORE UPDATE ON customers
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+-- Suppression is final: writing an identity back would undo it.
+-- +goose StatementBegin
+CREATE FUNCTION reject_suppressed_customer_change() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    IF OLD.suppressed_at IS NOT NULL THEN
+        RAISE EXCEPTION 'customer % is suppressed', OLD.id
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'customers_suppressed_is_final';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER customers_suppressed_is_final
+    BEFORE UPDATE ON customers
+    FOR EACH ROW EXECUTE FUNCTION reject_suppressed_customer_change();
+
 -- Default privileges grant kipu_app UPDATE and DELETE on every new table.
 REVOKE UPDATE, DELETE ON customers FROM kipu_app;
 GRANT UPDATE (
@@ -101,6 +121,9 @@ ALTER TABLE sales
     ADD COLUMN register_id    uuid NOT NULL,
     ADD COLUMN session_id     uuid NOT NULL,
     ADD COLUMN sale_number    bigint NOT NULL CHECK (sale_number > 0),
+    -- Lines the sale was made with, so that no line, not even a free one, can
+    -- be added after it commits.
+    ADD COLUMN line_count     integer NOT NULL CHECK (line_count > 0),
     ADD COLUMN customer_id    uuid,
     ADD COLUMN discount_cents bigint NOT NULL CHECK (discount_cents >= 0),
     ADD COLUMN occurred_at    timestamptz NOT NULL,
@@ -124,10 +147,40 @@ CREATE INDEX sales_tenant_occurred_idx ON sales (tenant_id, occurred_at DESC, id
 CREATE INDEX sales_tenant_customer_idx ON sales (tenant_id, customer_id) WHERE customer_id IS NOT NULL;
 
 -- A sale only enters an open session, and a closing waits for it, exactly as
--- for cash_movements.
+-- for cash_movements. AFTER INSERT, because ON CONFLICT DO NOTHING fires BEFORE
+-- triggers too: retrying a stored sale must work once its session is closed.
 CREATE TRIGGER sales_require_open_session
-    BEFORE INSERT ON sales
+    AFTER INSERT ON sales
     FOR EACH ROW EXECUTE FUNCTION require_open_cash_session();
+
+-- A suppressed customer cannot buy, and a suppression waits for the sale.
+-- +goose StatementBegin
+CREATE FUNCTION require_active_customer() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    customer_suppressed_at timestamptz;
+BEGIN
+    -- A customer that is not visible here is left to the foreign key.
+    SELECT c.suppressed_at INTO customer_suppressed_at
+    FROM public.customers AS c
+    WHERE c.tenant_id = NEW.tenant_id AND c.id = NEW.customer_id
+    FOR SHARE;
+
+    IF customer_suppressed_at IS NOT NULL THEN
+        RAISE EXCEPTION 'customer % is suppressed', NEW.customer_id
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'customers_suppressed_is_final';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER sales_require_active_customer
+    AFTER INSERT ON sales
+    FOR EACH ROW WHEN (NEW.customer_id IS NOT NULL)
+    EXECUTE FUNCTION require_active_customer();
 
 -- Sale items ------------------------------------------------------------------
 
@@ -274,8 +327,8 @@ BEGIN
         item_id := NEW.sale_item_id;
     END IF;
 
-    SELECT i.sale_id, i.base_quantity, i.cogs_cents, i.tax_type, i.tax_amount_cents,
-           s.location_id, p.tax_regime
+    SELECT i.sale_id, i.base_quantity, i.cogs_cents, i.tax_type, i.tax_base_cents,
+           i.tax_amount_cents, s.location_id, p.tax_regime
     INTO item
     FROM public.sale_items AS i
     JOIN public.sales AS s ON s.tenant_id = i.tenant_id AND s.id = i.sale_id
@@ -313,7 +366,9 @@ BEGIN
     SELECT COALESCE(sum(t.amount_cents), 0) AS amount_cents,
            max(t.rate) FILTER (WHERE t.tax_code = 'iva') AS iva_rate,
            count(*) FILTER (WHERE t.tax_code = 'inc') AS inc_rows,
-           COALESCE(bool_and(t.amount_cents = t.fixed_amount_cents * item.base_quantity)
+           COALESCE(bool_and(t.base_cents = item.tax_base_cents)
+               FILTER (WHERE t.base_cents IS NOT NULL), true) AS bases_match,
+           COALESCE(bool_and(t.amount_cents = round(t.fixed_amount_cents * item.base_quantity))
                FILTER (WHERE t.fixed_amount_cents IS NOT NULL), true) AS fixed_match
     INTO tax
     FROM public.sale_item_taxes AS t
@@ -322,6 +377,10 @@ BEGIN
     IF tax.amount_cents <> item.tax_amount_cents OR NOT tax.fixed_match THEN
         RAISE EXCEPTION 'taxes of sale item % do not add up', item_id
             USING ERRCODE = 'check_violation', CONSTRAINT = 'sale_items_taxes_match';
+    END IF;
+    IF NOT tax.bases_match THEN
+        RAISE EXCEPTION 'a tax of sale item % is not on its tax base', item_id
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'sale_items_tax_bases_match';
     END IF;
     IF tax.iva_rate IS DISTINCT FROM (CASE
             WHEN item.tax_regime = 'no_responsable' THEN NULL
@@ -344,10 +403,12 @@ CREATE FUNCTION check_sale_complete() RETURNS trigger
     SET search_path = pg_catalog, public
 AS $$
 DECLARE
-    v_sale_id uuid;
-    sale      record;
-    lines     record;
-    paid      record;
+    v_sale_id         uuid;
+    sale              record;
+    lines             record;
+    paid              record;
+    due               bigint;
+    expected_rounding bigint;
 BEGIN
     IF TG_TABLE_NAME = 'sales' THEN
         v_sale_id := NEW.id;
@@ -356,7 +417,7 @@ BEGIN
     END IF;
 
     SELECT s.subtotal_cents, s.tax_total_cents, s.total_cents, s.discount_cents,
-           s.cash_rounding_cents, s.customer_id
+           s.cash_rounding_cents, s.customer_id, s.line_count
     INTO sale
     FROM public.sales AS s
     WHERE s.tenant_id = NEW.tenant_id AND s.id = v_sale_id;
@@ -370,23 +431,33 @@ BEGIN
     INTO lines
     FROM public.sale_items AS i
     WHERE i.tenant_id = NEW.tenant_id AND i.sale_id = v_sale_id;
-    IF lines.n = 0
+    IF lines.n <> sale.line_count
         OR lines.base_cents <> sale.subtotal_cents
         OR lines.tax_cents <> sale.tax_total_cents
         OR lines.discount_cents <> sale.discount_cents THEN
-        RAISE EXCEPTION 'items of sale % do not add up to its totals', v_sale_id
+        RAISE EXCEPTION 'items of sale % do not add up to its line count and totals', v_sale_id
             USING ERRCODE = 'check_violation', CONSTRAINT = 'sales_items_match';
     END IF;
 
-    SELECT COALESCE(sum(p.amount_cents), 0) AS amount_cents,
-           COALESCE(bool_or(p.method = 'cash'), false) AS has_cash,
+    SELECT COALESCE(sum(p.amount_cents) FILTER (WHERE p.method = 'cash'), 0) AS cash_cents,
+           COALESCE(sum(p.amount_cents) FILTER (WHERE p.method <> 'cash'), 0) AS non_cash_cents,
            COALESCE(bool_or(p.method IN ('store_credit', 'on_account')), false) AS needs_customer
     INTO paid
     FROM public.sale_payments AS p
     WHERE p.tenant_id = NEW.tenant_id AND p.sale_id = v_sale_id;
-    IF paid.amount_cents <> sale.total_cents + sale.cash_rounding_cents
-        OR (sale.cash_rounding_cents <> 0 AND NOT paid.has_cash) THEN
-        RAISE EXCEPTION 'payments of sale % do not match its total', v_sale_id
+
+    -- Only the part due in cash is rounded, to $50 COP and never down to zero:
+    -- the same rule as pos.RoundCash50Delta. The divisions are of integers.
+    due := sale.total_cents - paid.non_cash_cents;
+    expected_rounding := CASE
+        WHEN paid.cash_cents = 0 OR due <= 0 THEN 0
+        WHEN due < 5000 THEN 5000 - due
+        ELSE (due + 2500) / 5000 * 5000 - due
+    END;
+    IF due < 0
+        OR sale.cash_rounding_cents <> expected_rounding
+        OR paid.cash_cents + paid.non_cash_cents <> sale.total_cents + sale.cash_rounding_cents THEN
+        RAISE EXCEPTION 'payments of sale % do not match its total and cash rounding', v_sale_id
             USING ERRCODE = 'check_violation', CONSTRAINT = 'sales_payments_match';
     END IF;
     IF paid.needs_customer AND sale.customer_id IS NULL THEN
@@ -397,6 +468,32 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+
+-- The other direction of check_sale_item_complete: stock that left for a sale
+-- belongs to one of its lines. Source type 'sale' is only for those movements;
+-- a customer return needs its own source type.
+-- +goose StatementBegin
+CREATE FUNCTION check_sale_movement_allocated() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM public.sale_item_allocations AS a
+        WHERE a.tenant_id = NEW.tenant_id AND a.movement_id = NEW.id
+    ) THEN
+        RAISE EXCEPTION 'movement % of sale % has no allocation', NEW.id, NEW.source_id
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'inventory_movements_sale_allocated';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE CONSTRAINT TRIGGER inventory_movements_sale_allocated
+    AFTER INSERT ON inventory_movements DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW WHEN (NEW.source_type = 'sale')
+    EXECUTE FUNCTION check_sale_movement_allocated();
 
 CREATE CONSTRAINT TRIGGER sales_complete
     AFTER INSERT ON sales DEFERRABLE INITIALLY DEFERRED
@@ -453,6 +550,8 @@ DROP TRIGGER sales_complete ON sales;
 DROP TRIGGER sale_items_sale_complete ON sale_items;
 DROP TRIGGER sale_payments_sale_complete ON sale_payments;
 DROP TRIGGER sale_items_complete ON sale_items;
+DROP TRIGGER inventory_movements_sale_allocated ON inventory_movements;
+DROP FUNCTION check_sale_movement_allocated();
 
 ALTER TABLE sale_payments
     DROP CONSTRAINT sale_payments_cash_tendered,
@@ -508,6 +607,8 @@ ALTER TABLE sale_items
 ALTER TABLE sale_items RENAME CONSTRAINT sale_items_list_price_cents_check TO sale_items_unit_price_cents_check;
 ALTER TABLE sale_items RENAME COLUMN list_price_cents TO unit_price_cents;
 
+DROP TRIGGER sales_require_active_customer ON sales;
+DROP FUNCTION require_active_customer();
 DROP TRIGGER sales_require_open_session ON sales;
 DROP INDEX sales_tenant_customer_idx;
 DROP INDEX sales_tenant_occurred_idx;
@@ -522,6 +623,7 @@ ALTER TABLE sales
     DROP COLUMN occurred_at,
     DROP COLUMN discount_cents,
     DROP COLUMN customer_id,
+    DROP COLUMN line_count,
     DROP COLUMN sale_number,
     DROP COLUMN session_id,
     DROP COLUMN register_id,
@@ -541,4 +643,6 @@ GRANT UPDATE (fiscal_status, cude, qr_url) ON sales TO kipu_app;
 
 ALTER TABLE cash_registers DROP CONSTRAINT cash_registers_tenant_location_id_key;
 DROP TABLE sale_counters;
+DROP TRIGGER customers_suppressed_is_final ON customers;
+DROP FUNCTION reject_suppressed_customer_change();
 DROP TABLE customers;

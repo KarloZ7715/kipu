@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/KarloZ7715/kipu/backend/internal/store"
@@ -126,10 +127,73 @@ func TestSuppressedCustomerKeepsItsSalesAndCannotBuy(t *testing.T) {
 			t.Errorf("GetSale() customer = %v, %v; want %s", sale.CustomerID, err, owner.customerID)
 		}
 
-		// A partial suppression would leave personal data behind.
-		_, err = tx.Exec(ctx, "UPDATE customers SET name = 'Back' WHERE tenant_id = $1", owner.tenantID)
+		// The database rejects it even if the caller skips LockCustomerForSale.
+		if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL DEFERRED"); err != nil {
+			t.Fatalf("defer constraints: %v", err)
+		}
+		params := saleParams(owner)
+		params.CustomerID = &owner.customerID
+		_, err = q.CreateSale(ctx, params)
+		requireConstraint(t, err, "customers_suppressed_is_final")
+	})
+}
+
+func TestPartialSuppressionIsRejected(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		owner := seedCustomer(ctx, t, tx, seedInventoryOwner(ctx, t, tx, "customer"))
+
+		_, err := tx.Exec(ctx, "UPDATE customers SET suppressed_at = now() WHERE tenant_id = $1", owner.tenantID)
 		requireConstraint(t, err, "customers_identified_or_suppressed")
 	})
+}
+
+func TestSuppressedCustomerNeverChanges(t *testing.T) {
+	pool := appPool(t)
+
+	for _, set := range []string{
+		"document_type = 'cc', document_number = '1012345678', name = 'Back', suppressed_at = NULL",
+		"name = 'Back'",
+		"suppressed_at = suppressed_at + interval '1 day'",
+		"data_purpose = 'Marketing'",
+	} {
+		t.Run(set, func(t *testing.T) {
+			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				owner := seedCustomer(ctx, t, tx, seedInventoryOwner(ctx, t, tx, "customer"))
+				if _, err := tx.Exec(ctx, suppressCustomerSQL, owner.tenantID, owner.customerID); err != nil {
+					t.Fatalf("suppress customer: %v", err)
+				}
+
+				_, err := tx.Exec(ctx, "UPDATE customers SET "+set+" WHERE tenant_id = $1 AND id = $2",
+					owner.tenantID, owner.customerID)
+				requireConstraint(t, err, "customers_suppressed_is_final")
+			})
+		})
+	}
+}
+
+// This test commits, so it leaves one test tenant in the database.
+func TestSaleWaitsForASuppressionInProgress(t *testing.T) {
+	pool := appPool(t)
+	ctx := t.Context()
+	setup := beginAs(ctx, t, pool, uuid.Nil)
+	owner := seedCustomer(ctx, t, setup, seedCheckout(ctx, t, setup, "suppressing"))
+	if err := setup.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	suppressing, selling := beginAs(ctx, t, pool, owner.tenantID), beginAs(ctx, t, pool, owner.tenantID)
+	if _, err := suppressing.Exec(ctx, suppressCustomerSQL, owner.tenantID, owner.customerID); err != nil {
+		t.Fatalf("suppress customer: %v", err)
+	}
+	params := saleParams(owner)
+	params.CustomerID = &owner.customerID
+	err := waitsForCommit(ctx, t, suppressing, func() error {
+		_, err := store.New(selling).CreateSale(ctx, params)
+		return err
+	})
+	requireConstraint(t, err, "customers_suppressed_is_final")
 }
 
 func TestCustomerPrivileges(t *testing.T) {

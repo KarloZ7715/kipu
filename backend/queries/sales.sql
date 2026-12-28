@@ -18,9 +18,9 @@ INSERT INTO sales (
     location_id, register_id, session_id, fiscal_profile_id, customer_id,
     buyer_id_type, buyer_id_number, buyer_name, buyer_email,
     subtotal_cents, tax_total_cents, total_cents, discount_cents, cash_rounding_cents,
-    occurred_at, created_by, authorized_by
+    occurred_at, created_by, authorized_by, line_count
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 ON CONFLICT ON CONSTRAINT sales_client_sale_id_key DO NOTHING
 RETURNING *;
 

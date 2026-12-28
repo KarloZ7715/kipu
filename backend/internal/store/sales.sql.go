@@ -19,11 +19,11 @@ INSERT INTO sales (
     location_id, register_id, session_id, fiscal_profile_id, customer_id,
     buyer_id_type, buyer_id_number, buyer_name, buyer_email,
     subtotal_cents, tax_total_cents, total_cents, discount_cents, cash_rounding_cents,
-    occurred_at, created_by, authorized_by
+    occurred_at, created_by, authorized_by, line_count
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 ON CONFLICT ON CONSTRAINT sales_client_sale_id_key DO NOTHING
-RETURNING tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, customer_id, discount_cents, occurred_at, authorized_by
+RETURNING tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by
 `
 
 type CreateSaleParams struct {
@@ -49,6 +49,7 @@ type CreateSaleParams struct {
 	OccurredAt        time.Time
 	CreatedBy         uuid.UUID
 	AuthorizedBy      *uuid.UUID
+	LineCount         int32
 }
 
 // CreateSale returns no row when client_sale_id was already used in the tenant.
@@ -78,6 +79,7 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		arg.OccurredAt,
 		arg.CreatedBy,
 		arg.AuthorizedBy,
+		arg.LineCount,
 	)
 	var i Sale
 	err := row.Scan(
@@ -100,6 +102,7 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		&i.RegisterID,
 		&i.SessionID,
 		&i.SaleNumber,
+		&i.LineCount,
 		&i.CustomerID,
 		&i.DiscountCents,
 		&i.OccurredAt,
@@ -318,7 +321,7 @@ func (q *Queries) CreateSalePayment(ctx context.Context, arg CreateSalePaymentPa
 }
 
 const getSale = `-- name: GetSale :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, customer_id, discount_cents, occurred_at, authorized_by FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by FROM sales
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -350,6 +353,7 @@ func (q *Queries) GetSale(ctx context.Context, arg GetSaleParams) (Sale, error) 
 		&i.RegisterID,
 		&i.SessionID,
 		&i.SaleNumber,
+		&i.LineCount,
 		&i.CustomerID,
 		&i.DiscountCents,
 		&i.OccurredAt,
@@ -359,7 +363,7 @@ func (q *Queries) GetSale(ctx context.Context, arg GetSaleParams) (Sale, error) 
 }
 
 const getSaleByClientSaleID = `-- name: GetSaleByClientSaleID :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, customer_id, discount_cents, occurred_at, authorized_by FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by FROM sales
 WHERE tenant_id = $1 AND client_sale_id = $2
 `
 
@@ -391,6 +395,7 @@ func (q *Queries) GetSaleByClientSaleID(ctx context.Context, arg GetSaleByClient
 		&i.RegisterID,
 		&i.SessionID,
 		&i.SaleNumber,
+		&i.LineCount,
 		&i.CustomerID,
 		&i.DiscountCents,
 		&i.OccurredAt,

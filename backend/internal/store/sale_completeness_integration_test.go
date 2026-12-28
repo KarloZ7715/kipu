@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/KarloZ7715/kipu/backend/internal/database"
+	"github.com/KarloZ7715/kipu/backend/internal/pos"
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
 
@@ -98,6 +99,7 @@ func newLine(owner seededUser, price int64, taxType string, taxes ...lineTax) sa
 func newSale(owner seededUser, lines ...saleLine) saleDraft {
 	sale := saleParams(owner)
 	sale.SubtotalCents, sale.TaxTotalCents, sale.TotalCents = 0, 0, 0
+	sale.LineCount = int32(len(lines)) //nolint:gosec // G115: a handful of lines.
 	for i := range lines {
 		item := &lines[i].item
 		item.SaleID, item.LineNumber = sale.ID, int32(i+1) //nolint:gosec // G115: a handful of lines.
@@ -518,11 +520,25 @@ func TestSaleKeepsTheTaxTreatmentOfEachLine(t *testing.T) {
 	}
 }
 
+// fractionLine sells 0.375 units with a fixed tax of 333 cents a unit, charged
+// as amount.
+func fractionLine(amount int64) func(seededUser) saleLine {
+	return func(o seededUser) saleLine {
+		line := newLine(o, 30000, "excluido", lineTax{code: "inc_bolsas", fixed: ptr(int64(333)), amount: amount})
+		line.item.ListPriceCents = 80000
+		line.item.Quantity, line.item.BaseQuantity = numeric("0.375"), numeric("0.375")
+		line.item.CogsCents = 46894
+		line.stock = []stockPick{pick(o, nil, "0.375", "1250.5", 46894)}
+		return line
+	}
+}
+
 func TestSaleTaxesMustMatchTheTaxType(t *testing.T) {
 	pool := appPool(t)
 
 	const (
 		sums   = "sale_items_taxes_match"
+		bases  = "sale_items_tax_bases_match"
 		byType = "sale_items_taxes_match_type"
 	)
 	inc := lineTax{code: "inc", base: ptr(int64(92593)), rate: "8", amount: 7407}
@@ -545,6 +561,21 @@ func TestSaleTaxesMustMatchTheTaxType(t *testing.T) {
 		{"inc without INC", collectsIVA, line("inc"), byType},
 		{"iva_19 collected without being responsible", noIVA, line("iva_19", ivaTax(84034, "19", 15966)), byType},
 		{"exento reported without being responsible", noIVA, line("exento", ivaTax(100000, "0", 0)), byType},
+		{"iva_19 on a base of zero", collectsIVA, line("iva_19", ivaTax(0, "19", 0)), bases},
+		{"iva_19 on a base off by one cent", collectsIVA, func(o seededUser) saleLine {
+			l := newLine(o, 100000, "iva_19", ivaTax(84034, "19", 15966))
+			*l.taxes[0].base++
+			return l
+		}, bases},
+		{"exento on a base of zero", collectsIVA, line("exento", ivaTax(0, "0", 0)), bases},
+		{"exento on another base", collectsIVA, line("exento", ivaTax(99999, "0", 0)), bases},
+		{"inc on another base", collectsIVA, func(o seededUser) saleLine {
+			l := newLine(o, 100000, "inc", inc)
+			l.taxes[0].base = ptr(int64(92592))
+			return l
+		}, bases},
+		{"fixed tax on a fraction, rounded", collectsIVA, fractionLine(125), ""}, // 124.875
+		{"fixed tax on a fraction, rounded down", collectsIVA, fractionLine(124), sums},
 		{"line tax off by one cent", collectsIVA, func(o seededUser) saleLine {
 			l := newLine(o, 100000, "iva_19", ivaTax(84034, "19", 15966))
 			l.taxes[0].amount++
@@ -581,10 +612,11 @@ func TestSaleTotalsMatchItsLinesAndPayments(t *testing.T) {
 		constraint string
 	}{
 		{"mixed payment with cash rounding", func(d *saleDraft) {
-			d.sale.CashRoundingCents = 2000
-			d.payments = []store.CreateSalePaymentParams{pay(d, "nequi", 100000), pay(d, "cash", 152000)}
+			d.sale.CashRoundingCents = 1000
+			d.payments = []store.CreateSalePaymentParams{pay(d, "nequi", 101000), pay(d, "cash", 150000)}
 		}, ""},
 		{"no lines", func(d *saleDraft) { d.lines = nil }, items},
+		{"fewer lines than declared", func(d *saleDraft) { d.sale.LineCount = 2 }, items},
 		{"subtotal and tax off by one cent", func(d *saleDraft) {
 			d.sale.SubtotalCents++
 			d.sale.TaxTotalCents--
@@ -633,6 +665,128 @@ func TestSaleTotalsMatchItsLinesAndPayments(t *testing.T) {
 	})
 }
 
+func TestCashRoundingIsToFiftyPesos(t *testing.T) {
+	pool := appPool(t)
+
+	const rejected = "sales_payments_match"
+	tests := []struct {
+		name                     string
+		total, nonCash, rounding int64
+		constraint               string
+	}{
+		{"one cent", 1, 0, 4999, ""},
+		{"below half of the first step", 2499, 0, 2501, ""},
+		{"one cent below the first step", 4999, 0, 1, ""},
+		{"first step", 5000, 0, 0, ""},
+		{"exact", 250000, 0, 0, ""},
+		{"remainder of 1", 250001, 0, -1, ""},
+		{"remainder of 2499", 252499, 0, -2499, ""},
+		{"remainder of 2500", 252500, 0, 2500, ""},
+		{"remainder of 4999", 254999, 0, 1, ""},
+		{"only the cash part", 250000, 97501, -2499, ""},
+		{"one cent left in cash", 250000, 249999, 4999, ""},
+		{"exact total rounded down", 250000, 0, -2499, rejected},
+		{"exact total rounded up", 250000, 0, 4999, rejected},
+		{"remainder of 2499 not rounded", 252499, 0, 0, rejected},
+		{"remainder of 2499 rounded up", 252499, 0, 2501, rejected},
+		{"remainder of 2500 rounded down", 252501, 0, -2499, rejected},
+		{"one cent of cash with 4999 of rounding", 250000, 254998, 4999, rejected},
+		{"cash on top of a paid total", 250000, 250000, 1, rejected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if want := pos.RoundCash50Delta(tt.total - tt.nonCash); (tt.rounding == want) != (tt.constraint == "") {
+				t.Fatalf("pos.RoundCash50Delta() = %d disagrees with this case", want)
+			}
+			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				owner := seedCheckout(ctx, t, tx, "rounding")
+				draft := newSale(owner, newLine(owner, tt.total, "excluido"))
+				draft.sale.CashRoundingCents = tt.rounding
+				draft.payments = []store.CreateSalePaymentParams{
+					paymentParams(owner, draft.sale.ID, "cash", tt.total-tt.nonCash+tt.rounding),
+				}
+				if tt.nonCash > 0 {
+					draft.payments = append(draft.payments, paymentParams(owner, draft.sale.ID, "nequi", tt.nonCash))
+				}
+				requireSale(ctx, t, tx, draft, tt.constraint)
+			})
+		})
+	}
+}
+
+// Stock cannot leave in the name of a sale without being on one of its lines.
+func TestSaleMovementsMustBeAllocated(t *testing.T) {
+	pool := appPool(t)
+
+	for _, movementType := range []string{"sale_out", "adjustment_out"} {
+		t.Run(movementType, func(t *testing.T) {
+			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				owner := seedSaleOwner(ctx, t, tx)
+				params := movementParams(owner, movementType, "-1")
+				params.SourceType, params.SourceID = ptr("sale"), &owner.saleID
+				if _, err := store.New(tx).CreateMovement(ctx, params); err != nil {
+					t.Fatalf("create movement: %v", err)
+				}
+				requireConstraint(t, checkComplete(ctx, tx), "inventory_movements_sale_allocated")
+			})
+		})
+	}
+}
+
+// A free line leaves every total unchanged, so only line_count catches it.
+// Each case commits, so it leaves one test tenant in the database.
+func TestCommittedSaleAcceptsNoFreeLine(t *testing.T) {
+	pool := appPool(t)
+
+	tests := []struct {
+		name         string
+		closeSession bool
+		free         func(item *store.CreateSaleItemParams)
+	}{
+		{"zero price", false, func(i *store.CreateSaleItemParams) { i.ListPriceCents = 0 }},
+		{"full discount", false, func(i *store.CreateSaleItemParams) { i.ListPriceCents, i.DiscountCents = 250000, 250000 }},
+		{"zero price after closing", true, func(i *store.CreateSaleItemParams) { i.ListPriceCents = 0 }},
+		{"full discount after closing", true, func(i *store.CreateSaleItemParams) { i.ListPriceCents, i.DiscountCents = 250000, 250000 }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			owner := commitCheckout(ctx, t, beginAs(ctx, t, pool, uuid.Nil), "free-line")
+			draft := basicSale(owner)
+			tx := beginAs(ctx, t, pool, owner.tenantID)
+			if _, _, err := draft.insert(ctx, store.New(tx)); err != nil {
+				t.Fatalf("insert sale: %v", err)
+			}
+			if tt.closeSession {
+				if _, err := tx.Exec(ctx, closeSessionSQL, owner.tenantID, owner.sessionID); err != nil {
+					t.Fatalf("close session: %v", err)
+				}
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatalf("commit: %v", err)
+			}
+
+			// The line is complete in itself: tax, allocation, and movement.
+			line := newLine(owner, 0, "iva_19", ivaTax(0, "19", 0))
+			line.item.SaleID, line.item.LineNumber = draft.sale.ID, 2
+			tt.free(&line.item)
+			tx = beginAs(ctx, t, pool, owner.tenantID)
+			q := store.New(tx)
+			item, err := q.CreateSaleItem(ctx, line.item)
+			if err != nil {
+				t.Fatalf("create sale item: %v", err)
+			}
+			if _, err := q.CreateSaleItemTax(ctx, line.taxes[0].params(owner, item.ID)); err != nil {
+				t.Fatalf("create tax: %v", err)
+			}
+			if err := insertStock(ctx, q, item, line.stock); err != nil {
+				t.Fatalf("insert stock: %v", err)
+			}
+			requireConstraint(t, tx.Commit(ctx), "sales_items_match")
+		})
+	}
+}
+
 func TestCompletedSaleAcceptsNoMoreRows(t *testing.T) {
 	pool := appPool(t)
 
@@ -666,7 +820,13 @@ func TestCompletedSaleAcceptsNoMoreRows(t *testing.T) {
 				if err := checkComplete(ctx, tx); err != nil {
 					t.Fatalf("error = %v, want a complete sale", err)
 				}
-				requireConstraint(t, tt.insert(ctx, store.New(tx), owner), tt.constraint)
+				if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL DEFERRED"); err != nil {
+					t.Fatalf("defer constraints: %v", err)
+				}
+				if err := tt.insert(ctx, store.New(tx), owner); err != nil {
+					t.Fatalf("insert: %v", err)
+				}
+				requireConstraint(t, checkComplete(ctx, tx), tt.constraint)
 			})
 		})
 	}
