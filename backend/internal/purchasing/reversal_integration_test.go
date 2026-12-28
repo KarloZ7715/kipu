@@ -62,14 +62,21 @@ func number(units int64) pgtype.Numeric { return pgtype.Numeric{Int: big.NewInt(
 
 // shop is a tenant that allows negative stock, with products sold by the unit.
 type shop struct {
-	t             *testing.T
-	db            database.Beginner
-	tenantID      uuid.UUID
-	userID        uuid.UUID
-	locationID    uuid.UUID
-	supplierID    uuid.UUID
-	products      []uuid.UUID
-	presentations []uuid.UUID
+	t               *testing.T
+	db              database.Beginner
+	tenantID        uuid.UUID
+	userID          uuid.UUID
+	locationID      uuid.UUID
+	supplierID      uuid.UUID
+	fiscalProfileID uuid.UUID
+	registerID      uuid.UUID
+	sessionID       uuid.UUID
+	products        []uuid.UUID
+	presentations   []uuid.UUID
+}
+
+func milliNum(v int64) pgtype.Numeric {
+	return pgtype.Numeric{Int: big.NewInt(v), Exp: -3, Valid: true}
 }
 
 func newShop(t *testing.T, db database.Beginner, products int) *shop {
@@ -97,7 +104,30 @@ func newShop(t *testing.T, db database.Beginner, products int) *shop {
 		if err != nil {
 			return err
 		}
+		profile, err := q.CreateFiscalProfile(ctx, store.CreateFiscalProfileParams{
+			TenantID:     s.tenantID,
+			ValidFrom:    pgtype.Date{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+			DocumentType: "nit", DocumentNumber: "900123456", LegalName: "Test Store SAS",
+			TaxRegime: "responsable_iva", RutResponsibilities: []string{}, //nolint:misspell // Colombian DIAN enum value
+			InvoicingObligation: "unknown", IssuanceMode: "internal",
+		})
+		if err != nil {
+			return err
+		}
+		register, err := q.CreateCashRegister(ctx, store.CreateCashRegisterParams{
+			TenantID: s.tenantID, LocationID: location.ID, Code: "CAJA-1", Name: "Main",
+		})
+		if err != nil {
+			return err
+		}
+		session, err := q.CreateCashSession(ctx, store.CreateCashSessionParams{
+			TenantID: s.tenantID, RegisterID: register.ID, OpenedBy: user.ID,
+		})
+		if err != nil {
+			return err
+		}
 		s.userID, s.locationID, s.supplierID = user.ID, location.ID, supplier.ID
+		s.fiscalProfileID, s.registerID, s.sessionID = profile.ID, register.ID, session.ID
 		for i := range products {
 			product, err := q.CreateProduct(ctx, store.CreateProductParams{
 				TenantID: s.tenantID, Name: fmt.Sprintf("Product %d", i), BaseUnit: "unit", MinStock: number(0),
@@ -205,12 +235,68 @@ func (s *shop) receiveLot(product int, lotCode string, days, units, cost int64) 
 	return purchaseID, lotID
 }
 
-func (s *shop) sellIn(db database.Beginner, product int, units int64) error {
+func (s *shop) sellLines(db database.Beginner, lines ...inventory.SaleLine) error {
 	return s.do(db, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := inventory.SellStock(ctx, tx, uuid.New(), []inventory.SaleLine{
-			{LocationID: s.locationID, ProductID: s.products[product], QtyMilli: units * inventory.QtyScale},
-		})
-		return err
+		saleID := uuid.New()
+		allocations, err := inventory.SellStock(ctx, tx, saleID, lines)
+		if err != nil {
+			return err
+		}
+		q := store.New(tx)
+		num, err := q.NextSaleNumber(ctx, s.tenantID)
+		if err != nil {
+			return err
+		}
+		if _, err := q.CreateSale(ctx, store.CreateSaleParams{
+			TenantID: s.tenantID, ID: saleID, ClientSaleID: uuid.New(), RequestHash: make([]byte, 32),
+			SaleNumber: num, LineCount: int32(len(lines)), //nolint:gosec // G115: a handful of lines.
+			LocationID: s.locationID, RegisterID: s.registerID, SessionID: s.sessionID,
+			FiscalProfileID: s.fiscalProfileID, OccurredAt: time.Now(), CreatedBy: s.userID,
+		}); err != nil {
+			return err
+		}
+		presByProd := make(map[uuid.UUID]uuid.UUID, len(s.products))
+		for i, pid := range s.products {
+			presByProd[pid] = s.presentations[i]
+		}
+		for i, sl := range lines {
+			var itemAllocs []store.CreateSaleItemAllocationParams
+			var cogs int64
+			for _, a := range allocations {
+				if a.Line != i {
+					continue
+				}
+				cents := (a.QtyMilli*a.UnitCostMicros + 5_000_000) / 10_000_000
+				cogs += cents
+				itemAllocs = append(itemAllocs, store.CreateSaleItemAllocationParams{
+					TenantID: s.tenantID, ProductID: sl.ProductID, BatchID: a.BatchID, MovementID: a.MovementID,
+					BaseQuantity: milliNum(a.QtyMilli), CogsCents: cents,
+				})
+			}
+			item, err := q.CreateSaleItem(ctx, store.CreateSaleItemParams{
+				TenantID: s.tenantID, SaleID: saleID, LineNumber: int32(i + 1), //nolint:gosec // G115: a handful of lines.
+				ProductID: sl.ProductID, PresentationID: presByProd[sl.ProductID],
+				ProductName: "Product", PresentationName: "Unidad",
+				ConversionFactor: number(1), Quantity: milliNum(sl.QtyMilli), BaseQuantity: milliNum(sl.QtyMilli),
+				TaxType: "excluido", CogsCents: cogs,
+			})
+			if err != nil {
+				return err
+			}
+			for _, alloc := range itemAllocs {
+				alloc.SaleItemID = item.ID
+				if _, err := q.CreateSaleItemAllocation(ctx, alloc); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func (s *shop) sellIn(db database.Beginner, product int, units int64) error {
+	return s.sellLines(db, inventory.SaleLine{
+		LocationID: s.locationID, ProductID: s.products[product], QtyMilli: units * inventory.QtyScale,
 	})
 }
 
@@ -857,13 +943,10 @@ func TestConcurrentStockChangesKeepTheCostChain(t *testing.T) {
 			first := w / 2 % 2
 			for round := range rounds {
 				if w%2 == 0 {
-					errs <- s.do(s.db, func(ctx context.Context, tx pgx.Tx) error {
-						_, err := inventory.SellStock(ctx, tx, uuid.New(), []inventory.SaleLine{
-							{LocationID: s.locationID, ProductID: s.products[first], QtyMilli: 1_500},
-							{LocationID: s.locationID, ProductID: s.products[1-first], QtyMilli: 2_500},
-						})
-						return err
-					})
+					errs <- s.sellLines(s.db,
+						inventory.SaleLine{LocationID: s.locationID, ProductID: s.products[first], QtyMilli: 1_500},
+						inventory.SaleLine{LocationID: s.locationID, ProductID: s.products[1-first], QtyMilli: 2_500},
+					)
 					continue
 				}
 				purchase, err := s.receive("", line{first, 3, int64(100 + 37*w + round)}, line{1 - first, 7, int64(300 - 11*round)})

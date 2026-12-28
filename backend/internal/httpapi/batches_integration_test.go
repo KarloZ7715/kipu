@@ -42,13 +42,13 @@ func (e *catalogTestEnv) adjust(t *testing.T, product, location uuid.UUID, qtyMi
 	t.Helper()
 	ctx := auth.WithPrincipal(e.ctx, auth.Principal{TenantID: e.tenantA, UserID: e.ownerAID, Role: auth.RoleOwner})
 	source := inventory.Source{Type: inventory.SourceAdjustment}
-	m := inventory.Movement{LocationID: location, ProductID: product, QtyMilli: qtyMilli, UnitCostMicros: costMicros}
+	m := inventory.Movement{LocationID: location, ProductID: product, QtyMilli: qtyMilli}
 	reason := "conteo"
 	if qtyMilli < 0 {
 		m.Type, m.Reason = inventory.MovementAdjustmentOut, &reason
 	} else {
 		id := uuid.New()
-		m.Type, source = inventory.MovementPurchaseIn, inventory.Source{Type: inventory.SourcePurchase, ID: &id}
+		m.Type, m.UnitCostMicros, source = inventory.MovementPurchaseIn, &costMicros, inventory.Source{Type: inventory.SourcePurchase, ID: &id}
 	}
 	if err := database.WithTenant(ctx, e.tx, e.tenantA, func(tx pgx.Tx) error {
 		_, err := inventory.ApplyMovements(ctx, tx, source, []inventory.Movement{m})
