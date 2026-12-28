@@ -98,6 +98,26 @@ func (f fixture) stockedLot(t *testing.T, db database.Beginner, product int, cod
 	return id
 }
 
+// writeOffAll empties a lot, expired or not, as DisposeBatch would.
+func (f fixture) writeOffAll(t *testing.T, db database.Beginner, product int, batch uuid.UUID, qtyMilli int64) {
+	t.Helper()
+	const pin = "482159"
+	f.must(t, db, func(ctx context.Context, tx pgx.Tx) error {
+		return auth.AssignPIN(ctx, tx, f.tenantID, f.userID, auth.RoleOwner, pin)
+	})
+	approval, err := auth.ApproveByPIN(f.ctx(t), db, f.tenantID, f.userID, pin)
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if _, err := inventory.DisposeBatch(f.ctx(t), db, approval, inventory.BatchDisposalInput{
+		ID: uuid.New(), LocationID: f.locationID, BatchID: batch,
+		Kind: inventory.DisposalWriteoff, QtyMilli: qtyMilli, Reason: "expired",
+	}); err != nil {
+		t.Fatalf("write off: %v", err)
+	}
+	f.requireBalance(t, db, product, &batch, 0)
+}
+
 func (f fixture) sell(t *testing.T, db database.Beginner, lines ...inventory.SaleLine) ([]inventory.SaleAllocation, error) {
 	t.Helper()
 	var sold []inventory.SaleAllocation
@@ -221,6 +241,12 @@ func TestSellStockWithPicks(t *testing.T) {
 	b := f.stockedLot(t, tx, 0, "B", 60, 10_000, 200*cost)
 	expired := f.stockedLot(t, tx, 0, "OLD", -1, 5_000, 50*cost)
 	empty := f.lot(t, tx, 0, "EMPTY", 90)
+	depleted := f.stockedLot(t, tx, 0, "DEPLETED", 90, 1_000, cost)
+	if _, err := f.sell(t, tx, f.line(0, 1_000, inventory.BatchPick{BatchID: depleted, QtyMilli: 1_000})); err != nil {
+		t.Fatal(err)
+	}
+	depletedExpired := f.stockedLot(t, tx, 0, "DEPLETED-OLD", -1, 1_000, cost)
+	f.writeOffAll(t, tx, 0, depletedExpired, 1_000)
 	foreign := f.stockedLot(t, tx, 1, "X", 10, 10_000, 100*cost)
 	pick := func(id uuid.UUID, qty int64) inventory.BatchPick {
 		return inventory.BatchPick{BatchID: id, QtyMilli: qty}
@@ -234,6 +260,8 @@ func TestSellStockWithPicks(t *testing.T) {
 		"another product":   {f.line(0, 1_000, pick(foreign, 1_000)), inventory.ErrBatchNotFound},
 		"unknown":           {f.line(0, 1_000, pick(uuid.New(), 1_000)), inventory.ErrBatchNotFound},
 		"never stocked":     {f.line(0, 1_000, pick(empty, 1_000)), inventory.ErrInsufficientStock},
+		"depleted":          {f.line(0, 1_000, pick(depleted, 1_000)), inventory.ErrInsufficientStock},
+		"depleted, expired": {f.line(0, 1_000, pick(depletedExpired, 1_000)), inventory.ErrBatchExpired},
 		"too much":          {f.line(0, 11_000, pick(a, 11_000)), inventory.ErrInsufficientStock},
 		"wrong sum":         {f.line(0, 2_000, pick(a, 1_000)), inventory.ErrInvalidMovement},
 		"untracked product": {f.line(2, 1_000, pick(a, 1_000)), inventory.ErrBatchNotAllowed},
@@ -302,6 +330,34 @@ func TestApplyMovementsEnforcesLotTracking(t *testing.T) {
 	}
 }
 
+func TestMovementsRejectLotsThatAreNotTheProducts(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	other := seed(t, tx, true, nil)
+	f := seed(t, tx, true, nil, nil)
+	f.trackLots(t, tx, 0)
+
+	for name, lot := range map[string]uuid.UUID{
+		"unknown":         uuid.New(),
+		"another tenant":  other.lot(t, tx, 0, "A", 10),
+		"another product": f.lot(t, tx, 1, "A", 10),
+	} {
+		if _, err := f.apply(t, tx, f.purchase(0, &lot, 1_000, cost)); !errors.Is(err, inventory.ErrBatchNotFound) {
+			t.Errorf("%s: ApplyMovements error = %v, want ErrBatchNotFound", name, err)
+		}
+		// Without stock, only the balance names the lot.
+		for _, qty := range []int64{0, 1_000} {
+			err := f.do(t, tx, func(ctx context.Context, tx pgx.Tx) error {
+				return inventory.ApplyInitialStock(ctx, tx, inventory.Source{Type: inventory.SourceCatalogImport}, []inventory.InitialStockItem{
+					{LocationID: f.locationID, ProductID: f.products[0], BatchID: &lot, QtyMilli: qty, UnitCostMicros: cost},
+				})
+			})
+			if !errors.Is(err, inventory.ErrBatchNotFound) {
+				t.Errorf("%s: ApplyInitialStock of %d error = %v, want ErrBatchNotFound", name, qty, err)
+			}
+		}
+	}
+}
+
 // TestExpiryBoundaryIsMidnightInBogota checks the instant a lot expires, and
 // that sales and the trigger agree with it today.
 func TestExpiryBoundaryIsMidnightInBogota(t *testing.T) {
@@ -345,6 +401,16 @@ func TestDatabaseBlocksExpiredAndUntrackedStock(t *testing.T) {
 	f.trackLots(t, tx, 0)
 	expired := f.stockedLot(t, tx, 0, "OLD", -1, 9_000, cost)
 	fresh := f.stockedLot(t, tx, 0, "NEW", 0, 9_000, cost)
+	users := make(map[string]*uuid.UUID)
+	for _, role := range []string{"admin", "cashier"} {
+		f.must(t, tx, func(ctx context.Context, tx pgx.Tx) error {
+			user, err := store.New(tx).CreateUser(ctx, store.CreateUserParams{ //nolint:gosec // G101: fixture value, not a credential.
+				TenantID: f.tenantID, FullName: role, Role: role, PasswordHash: "not-a-real-hash",
+			})
+			users[role] = &user.ID
+			return err
+		})
+	}
 
 	insert := func(batch *uuid.UUID, typ, source string, authorizedBy *uuid.UUID) error {
 		var sourceID, reason any
@@ -369,11 +435,14 @@ VALUES ($1, $2, $3, $4, $5, -1, 1, $6, $7, $8, $9, $10, 0, 1)`,
 	requireConstraint(t, insert(&expired, "writeoff", "adjustment", nil), blocked)
 	requireConstraint(t, insert(&expired, "adjustment_out", "adjustment", &f.userID), blocked)
 	requireConstraint(t, insert(&expired, "adjustment_out", "supplier_return", nil), blocked)
+	requireConstraint(t, insert(&expired, "writeoff", "adjustment", users["cashier"]), blocked)
+	requireConstraint(t, insert(&expired, "adjustment_out", "supplier_return", users["cashier"]), blocked)
 	requireConstraint(t, insert(&fresh, "adjustment_out", "supplier_return", nil), "inventory_movements_supplier_return_valid")
 	requireConstraint(t, insert(nil, "sale_out", "sale", nil), "inventory_movements_batch_required")
 	for _, err := range []error{
 		insert(&fresh, "sale_out", "sale", nil),
 		insert(&expired, "writeoff", "adjustment", &f.userID),
+		insert(&expired, "writeoff", "adjustment", users["admin"]),
 		insert(&expired, "adjustment_out", "supplier_return", &f.userID),
 	} {
 		if err != nil {
@@ -709,6 +778,9 @@ func TestConcurrentSalesWhileTurningLotTrackingOn(t *testing.T) {
 		for {
 			_, err := f.configure(t, pool, 0, in)
 			var mismatch *inventory.LotAssignmentMismatchError
+			if errors.Is(err, inventory.ErrProductBusy) {
+				continue
+			}
 			if !errors.As(err, &mismatch) {
 				return err
 			}
@@ -728,6 +800,65 @@ func TestConcurrentSalesWhileTurningLotTrackingOn(t *testing.T) {
 	}
 	f.requireBalance(t, pool, 0, nil, 0)
 	f.requireBalanceAndAvgCost(t, pool, 0, &lot.ID, stock-sellers*rounds*1_000, 100*cost)
+}
+
+// TestConfigureLotTrackingGivesUpOnABusyProduct keeps the product locked as
+// sales do, in one long transaction and in many short ones that overlap.
+func TestConfigureLotTrackingGivesUpOnABusyProduct(t *testing.T) {
+	pool := appPool(t, 8)
+	f := seed(t, pool, true, nil, nil)
+	f.enableLotsModule(t, pool)
+
+	share := func(t *testing.T, product int) pgx.Tx {
+		t.Helper()
+		tx := rolledBack(t, pool)
+		if _, err := tx.Exec(t.Context(), "SELECT set_config('app.current_tenant_id', $1, true)", f.tenantID.String()); err != nil {
+			t.Fatal(err)
+		}
+		tag, err := tx.Exec(t.Context(), "SELECT 1 FROM products WHERE id = $1 FOR SHARE", f.products[product])
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("lock product: %v, %v", tag, err)
+		}
+		return tx
+	}
+	for product, tt := range []struct {
+		name  string
+		renew bool
+	}{{"one long sale", false}, {"overlapping short sales", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			held := share(t, product)
+			configured := make(chan error, 1)
+			ctx := f.ctx(t)
+			go func() {
+				_, err := inventory.ConfigureLotTracking(ctx, pool, f.products[product], inventory.LotTrackingInput{RequiresLot: true})
+				configured <- err
+			}()
+
+			deadline := time.After(20 * time.Second)
+			tick := time.NewTicker(50 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case err := <-configured:
+					if !errors.Is(err, inventory.ErrProductBusy) {
+						t.Errorf("error = %v, want ErrProductBusy", err)
+					}
+					return
+				case <-deadline:
+					t.Fatal("still waiting for the product")
+				case <-tick.C:
+					if tt.renew {
+						next := share(t, product)
+						if err := held.Rollback(t.Context()); err != nil {
+							t.Fatal(err)
+						}
+						held = next
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestConcurrentGetOrCreateBatch(t *testing.T) {

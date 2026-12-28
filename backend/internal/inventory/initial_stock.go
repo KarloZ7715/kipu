@@ -197,7 +197,12 @@ type batchExecer interface {
 func execBatch(what string, br batchExecer) error {
 	var firstErr error
 	br.Exec(func(i int, err error) {
-		if err != nil && firstErr == nil {
+		if err == nil || firstErr != nil {
+			return
+		}
+		if violatesBatchKey(err) {
+			firstErr = fmt.Errorf("%w: %s %d", ErrBatchNotFound, what, i)
+		} else {
 			firstErr = fmt.Errorf("inventory: batch create %s %d: %w", what, i, err)
 		}
 	})

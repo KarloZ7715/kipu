@@ -8,7 +8,47 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/KarloZ7715/kipu/backend/internal/auth"
+	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
+
+func TestExpiresOnMustBeInRange(t *testing.T) {
+	date := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 23, 0, 0, 0, time.UTC) }
+	for _, day := range []time.Time{date(2000, 1, 1), date(2100, 12, 31)} {
+		if problem := checkExpiresOn(day); problem != "" {
+			t.Errorf("checkExpiresOn(%s) = %q, want no problem", day, problem)
+		}
+	}
+
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{TenantID: uuid.New(), UserID: uuid.New()})
+	for _, day := range []time.Time{{}, date(1, 6, 1), date(1999, 12, 31), date(2101, 1, 1), date(12345, 1, 1)} {
+		var invalid *ValidationError
+		// Rejected before the database is used.
+		if _, err := GetOrCreateBatch(ctx, nil, uuid.New(), "A", day); !errors.As(err, &invalid) || invalid.Field != "expires_on" {
+			t.Errorf("GetOrCreateBatch(%s): error = %v, want an expires_on error", day, err)
+		}
+		in := LotTrackingInput{RequiresLot: true, Assignments: []LotAssignment{
+			{LocationID: uuid.New(), LotCode: "A", ExpiresOn: day, QtyMilli: 1},
+		}}
+		if _, err := in.normalize(); !errors.As(err, &invalid) || invalid.Field != "assignments[0].expires_on" {
+			t.Errorf("normalize(%s): error = %v, want an expires_on error", day, err)
+		}
+	}
+}
+
+// TestLotsFromRowsSkipsStockWithoutALot covers lot tracking being turned off
+// between the two reads of SuggestFEFO.
+func TestLotsFromRowsSkipsStockWithoutALot(t *testing.T) {
+	id, createdAt := uuid.New(), time.Now()
+	lots, err := lotsFromRows([]store.ListProductBatchesRow{
+		{Quantity: toNumeric(5_000, qtyExp)},
+		{BatchID: &id, BatchCreatedAt: &createdAt, Quantity: toNumeric(2_000, qtyExp)},
+	})
+	if err != nil || len(lots) != 1 || lots[0].batchID != id || lots[0].availableMilli != 2_000 {
+		t.Fatalf("lotsFromRows() = %+v, %v; want only lot %s", lots, err, id)
+	}
+}
 
 func TestNormalizeLotCode(t *testing.T) {
 	valid := map[string]string{

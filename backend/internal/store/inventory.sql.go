@@ -146,7 +146,8 @@ func (q *Queries) EnsureStockBalance(ctx context.Context, arg EnsureStockBalance
 }
 
 const getInventoryBatch = `-- name: GetInventoryBatch :one
-SELECT tenant_id, id, product_id, lot_code, expires_on, created_by, created_at FROM inventory_batches
+SELECT tenant_id, id, product_id, lot_code, expires_on, created_by, created_at, (expires_on < business_date(now()))::boolean AS is_expired
+FROM inventory_batches
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -155,9 +156,20 @@ type GetInventoryBatchParams struct {
 	ID       uuid.UUID
 }
 
-func (q *Queries) GetInventoryBatch(ctx context.Context, arg GetInventoryBatchParams) (InventoryBatch, error) {
+type GetInventoryBatchRow struct {
+	TenantID  uuid.UUID
+	ID        uuid.UUID
+	ProductID uuid.UUID
+	LotCode   string
+	ExpiresOn pgtype.Date
+	CreatedBy uuid.UUID
+	CreatedAt time.Time
+	IsExpired bool
+}
+
+func (q *Queries) GetInventoryBatch(ctx context.Context, arg GetInventoryBatchParams) (GetInventoryBatchRow, error) {
 	row := q.db.QueryRow(ctx, getInventoryBatch, arg.TenantID, arg.ID)
-	var i InventoryBatch
+	var i GetInventoryBatchRow
 	err := row.Scan(
 		&i.TenantID,
 		&i.ID,
@@ -166,6 +178,7 @@ func (q *Queries) GetInventoryBatch(ctx context.Context, arg GetInventoryBatchPa
 		&i.ExpiresOn,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.IsExpired,
 	)
 	return i, err
 }
@@ -725,6 +738,7 @@ JOIN inventory_batches AS b
 WHERE sb.tenant_id = $1
   AND sb.product_id = $2
   AND sb.location_id = ANY($3::uuid[])
+  AND sb.quantity > 0
 ORDER BY sb.product_id ASC, sb.batch_id ASC NULLS FIRST, sb.location_id ASC
 FOR UPDATE OF sb
 `
@@ -746,7 +760,8 @@ type LockProductLocationBatchesRow struct {
 	IsExpired      bool
 }
 
-// LockProductLocationBatches locks a product's lot balances at some locations.
+// LockProductLocationBatches locks a product's lot balances with stock at some
+// locations. Empty ones are left out, or every sale would lock all past lots.
 // OF sb: kipu_app has no UPDATE on inventory_batches, so it cannot lock it.
 func (q *Queries) LockProductLocationBatches(ctx context.Context, arg LockProductLocationBatchesParams) ([]LockProductLocationBatchesRow, error) {
 	rows, err := q.db.Query(ctx, lockProductLocationBatches, arg.TenantID, arg.ProductID, arg.LocationIds)

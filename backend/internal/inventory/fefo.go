@@ -144,23 +144,36 @@ func SuggestFEFO(ctx context.Context, db database.Beginner, tenantID, productID,
 		if err != nil {
 			return fmt.Errorf("inventory: list product lots: %w", err)
 		}
-		lots := make([]*lot, len(rows))
-		for i, r := range rows {
-			available, err := fromNumeric(r.Quantity, qtyExp)
-			if err != nil {
-				return fmt.Errorf("inventory: read stock of lot %s: %w", r.BatchID, err)
-			}
-			// The query leaves out balances without a lot for this product.
-			lots[i] = &lot{
-				batchID: *r.BatchID, expiresOn: r.ExpiresOn.Time, createdAt: *r.BatchCreatedAt,
-				expired: r.IsExpired, availableMilli: available,
-			}
+		lots, err := lotsFromRows(rows)
+		if err != nil {
+			return err
 		}
-		slices.SortFunc(lots, compareFEFO)
 		suggestion.Picks, suggestion.MissingMilli = allocateFEFO(lots, qtyMilli)
 		return nil
 	})
 	return suggestion, err
+}
+
+// lotsFromRows returns the lots of rows in compareFEFO order. It skips balances
+// without a lot: the query includes them when lot tracking is turned off after
+// the product was read, because each statement sees the latest commit.
+func lotsFromRows(rows []store.ListProductBatchesRow) ([]*lot, error) {
+	lots := make([]*lot, 0, len(rows))
+	for _, r := range rows {
+		if r.BatchID == nil || r.BatchCreatedAt == nil {
+			continue
+		}
+		available, err := fromNumeric(r.Quantity, qtyExp)
+		if err != nil {
+			return nil, fmt.Errorf("inventory: read stock of lot %s: %w", r.BatchID, err)
+		}
+		lots = append(lots, &lot{
+			batchID: *r.BatchID, expiresOn: r.ExpiresOn.Time, createdAt: *r.BatchCreatedAt,
+			expired: r.IsExpired, availableMilli: available,
+		})
+	}
+	slices.SortFunc(lots, compareFEFO)
+	return lots, nil
 }
 
 // SellStock takes the lines of a whole sale out of stock, inside tx, and returns
@@ -262,7 +275,7 @@ func (l ledger) sellUnbatched(ctx context.Context, rules productRules, lines []S
 	return allocations, nil
 }
 
-// sellLots locks every lot of the product at the lines' locations with one
+// sellLots locks every lot with stock of the product at the lines' locations with one
 // query, decides in memory what each line takes, and then writes it.
 func (l ledger) sellLots(ctx context.Context, rules productRules, lines []SaleLine, indexes []int) ([]SaleAllocation, error) {
 	rows, err := l.q.LockProductLocationBatches(ctx, store.LockProductLocationBatchesParams{
@@ -354,8 +367,8 @@ func (l ledger) sell(ctx context.Context, b *balance, line int, qtyMilli int64) 
 	return SaleAllocation{Line: line, BatchID: b.batchID, QtyMilli: qtyMilli, UnitCostMicros: cost, MovementID: row.ID}, nil
 }
 
-// missingLot explains a picked lot with no balance at the location: it is either
-// unknown for the product, or was never stocked there.
+// missingLot explains a picked lot with no stock at the location: it is unknown
+// for the product, expired, or just empty there.
 func (l ledger) missingLot(ctx context.Context, productID, locationID uuid.UUID, p BatchPick) error {
 	batch, err := l.q.GetInventoryBatch(ctx, store.GetInventoryBatchParams{TenantID: l.principal.TenantID, ID: p.BatchID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -363,6 +376,9 @@ func (l ledger) missingLot(ctx context.Context, productID, locationID uuid.UUID,
 	}
 	if err != nil || batch.ProductID != productID {
 		return fmt.Errorf("%w: %s", ErrBatchNotFound, p.BatchID)
+	}
+	if batch.IsExpired {
+		return fmt.Errorf("%w: %s", ErrBatchExpired, p.BatchID)
 	}
 	return insufficientLot(productID, locationID, p, 0)
 }

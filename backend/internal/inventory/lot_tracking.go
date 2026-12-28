@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/KarloZ7715/kipu/backend/internal/database"
 	"github.com/KarloZ7715/kipu/backend/internal/store"
@@ -21,6 +22,10 @@ const (
 
 	// lotAssignmentReason is shown to users in the kardex.
 	lotAssignmentReason = "Activación del control por lotes"
+
+	// lotTrackingLockTimeout bounds how long ConfigureLotTracking waits for the
+	// sales of its product to finish.
+	lotTrackingLockTimeout = "5s"
 )
 
 var (
@@ -30,6 +35,9 @@ var (
 	// ErrActiveBatchStockExists is returned when turning lot tracking off while
 	// lots still have stock.
 	ErrActiveBatchStockExists = errors.New("inventory: product still has stock in lots")
+	// ErrProductBusy is returned when other operations kept the product locked
+	// for too long. Nothing changed, and the caller can try again.
+	ErrProductBusy = errors.New("inventory: product is in use by other operations")
 )
 
 // LocationStock is a product's stock without a lot at one location.
@@ -97,14 +105,15 @@ func (in LotTrackingInput) normalize() ([]LotAssignment, error) {
 		a := &assignments[i]
 		field := fmt.Sprintf("assignments[%d].", i)
 		code, err := NormalizeLotCode(a.LotCode)
+		expiryProblem := checkExpiresOn(a.ExpiresOn)
 		var invalid *ValidationError
 		switch {
 		case errors.As(err, &invalid):
 			return nil, &ValidationError{Field: field + invalid.Field, Message: invalid.Message}
 		case a.LocationID == uuid.Nil:
 			return nil, &ValidationError{Field: field + "location_id", Message: "must not be the nil UUID"}
-		case a.ExpiresOn.IsZero():
-			return nil, &ValidationError{Field: field + "expires_on", Message: "is required"}
+		case expiryProblem != "":
+			return nil, &ValidationError{Field: field + "expires_on", Message: expiryProblem}
 		case a.QtyMilli <= 0 || a.QtyMilli > maxQtyMilli:
 			return nil, &ValidationError{Field: field + "quantity", Message: "must be positive and in range"}
 		}
@@ -120,7 +129,8 @@ func (in LotTrackingInput) normalize() ([]LotAssignment, error) {
 // Turning it on needs the lots module (ErrLotsModuleDisabled) and moves all
 // existing stock into the given lots at its current average cost
 // (*LotAssignmentMismatchError, *NegativeStockBlocksLotTrackingError). Turning
-// it off needs every lot to be empty (ErrActiveBatchStockExists).
+// it off needs every lot to be empty (ErrActiveBatchStockExists). Either way it
+// waits for the product's sales in progress, up to a limit (ErrProductBusy).
 func ConfigureLotTracking(ctx context.Context, db database.Beginner, productID uuid.UUID, in LotTrackingInput) (LotTrackingResult, error) {
 	principal, err := requirePrincipal(ctx)
 	if err != nil {
@@ -133,10 +143,20 @@ func ConfigureLotTracking(ctx context.Context, db database.Beginner, productID u
 
 	var result LotTrackingResult
 	err = database.WithTenant(ctx, db, principal.TenantID, func(tx pgx.Tx) error {
+		// Sales share the product's lock, so a steady stream of them can keep this
+		// waiting forever. lock_timeout only limits the wait for each of them;
+		// statement_timeout limits the total.
+		if _, err := tx.Exec(ctx, "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $1, true)",
+			lotTrackingLockTimeout); err != nil {
+			return fmt.Errorf("inventory: set lock timeout: %w", err)
+		}
 		q := store.New(tx)
 		product, err := q.LockProductForLotTracking(ctx, store.LockProductForLotTrackingParams{TenantID: principal.TenantID, ID: productID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrProductNotFound
+		}
+		if timedOut(err) {
+			return ErrProductBusy
 		}
 		if err != nil {
 			return fmt.Errorf("inventory: lock product: %w", err)
@@ -179,6 +199,13 @@ func ConfigureLotTracking(ctx context.Context, db database.Beginner, productID u
 		return nil
 	})
 	return result, err
+}
+
+// timedOut reports whether err is lock_timeout (lock_not_available) or
+// statement_timeout (query_canceled) ending a statement.
+func timedOut(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "55P03" || pgErr.Code == "57014")
 }
 
 // assignLots moves all stock without a lot into lots. balances are all of the

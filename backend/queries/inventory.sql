@@ -175,7 +175,8 @@ JOIN locations AS l
 WHERE sb.tenant_id = $1 AND sb.product_id = $2
 ORDER BY l.name, sb.location_id, sb.batch_id NULLS FIRST;
 
--- LockProductLocationBatches locks a product's lot balances at some locations.
+-- LockProductLocationBatches locks a product's lot balances with stock at some
+-- locations. Empty ones are left out, or every sale would lock all past lots.
 -- OF sb: kipu_app has no UPDATE on inventory_batches, so it cannot lock it.
 -- name: LockProductLocationBatches :many
 SELECT sb.id,
@@ -192,6 +193,7 @@ JOIN inventory_batches AS b
 WHERE sb.tenant_id = sqlc.arg(tenant_id)
   AND sb.product_id = sqlc.arg(product_id)
   AND sb.location_id = ANY(sqlc.arg(location_ids)::uuid[])
+  AND sb.quantity > 0
 ORDER BY sb.product_id ASC, sb.batch_id ASC NULLS FIRST, sb.location_id ASC
 FOR UPDATE OF sb;
 
@@ -213,7 +215,8 @@ SELECT * FROM inventory_batches
 WHERE tenant_id = $1 AND product_id = $2 AND lot_code = $3;
 
 -- name: GetInventoryBatch :one
-SELECT * FROM inventory_batches
+SELECT *, (expires_on < business_date(now()))::boolean AS is_expired
+FROM inventory_batches
 WHERE tenant_id = $1 AND id = $2;
 
 -- ListProductBatches returns one row per lot and location. A lot-tracked

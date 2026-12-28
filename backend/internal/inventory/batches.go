@@ -21,6 +21,12 @@ import (
 // maxExpiringDays bounds how far ahead ListExpiringBatches looks.
 const maxExpiringDays = 3650
 
+// Expiry dates outside this range are typing mistakes.
+var (
+	minExpiresOn = time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+	maxExpiresOn = time.Date(2100, time.December, 31, 0, 0, 0, 0, time.UTC)
+)
+
 // lotCodePattern matches the lot_code CHECK of inventory_batches.
 var lotCodePattern = regexp.MustCompile(`^[A-Z0-9]([A-Z0-9 ./_-]{0,38}[A-Z0-9])?$`)
 
@@ -67,7 +73,8 @@ func NormalizeLotCode(raw string) (string, error) {
 
 // GetOrCreateBatch returns the product's lot with lotCode, creating it when it
 // does not exist. Only the calendar day of expiresOn counts. It returns a
-// *BatchExpiryConflictError when the lot has another expiry date.
+// *BatchExpiryConflictError when the lot has another expiry date, and a
+// *ValidationError when expiresOn is not between 2000-01-01 and 2100-12-31.
 //
 // tx must come from database.WithTenant for the principal's tenant. To avoid
 // deadlocks, call it before locking balances (ApplyMovements), and in ascending
@@ -81,8 +88,8 @@ func GetOrCreateBatch(ctx context.Context, tx pgx.Tx, productID uuid.UUID, lotCo
 	if err != nil {
 		return Batch{}, err
 	}
-	if expiresOn.IsZero() {
-		return Batch{}, &ValidationError{Field: "expires_on", Message: "is required"}
+	if problem := checkExpiresOn(expiresOn); problem != "" {
+		return Batch{}, &ValidationError{Field: "expires_on", Message: problem}
 	}
 
 	q := store.New(tx)
@@ -111,6 +118,17 @@ func GetOrCreateBatch(ctx context.Context, tx pgx.Tx, productID uuid.UUID, lotCo
 		return Batch{}, &BatchExpiryConflictError{LotCode: code, RegisteredExpiresOn: registered}
 	}
 	return Batch{ID: row.ID, ProductID: row.ProductID, LotCode: row.LotCode, ExpiresOn: day}, nil
+}
+
+// checkExpiresOn describes what is wrong with an expiry date, if anything.
+func checkExpiresOn(t time.Time) (problem string) {
+	if t.IsZero() {
+		return "is required"
+	}
+	if day := calendarDay(t); day.Before(minExpiresOn) || day.After(maxExpiresOn) {
+		return fmt.Sprintf("must be between %s and %s", minExpiresOn.Format(time.DateOnly), maxExpiresOn.Format(time.DateOnly))
+	}
+	return ""
 }
 
 func calendarDay(t time.Time) time.Time {

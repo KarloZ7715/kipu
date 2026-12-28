@@ -11,10 +11,11 @@ ALTER TABLE products
 
 -- The calendar day in Colombia at an instant. A lot is valid through the end
 -- of expires_on there, so it is expired when expires_on < business_date(now()).
+-- STABLE, not IMMUTABLE: a time zone data update can change the result.
 -- +goose StatementBegin
 CREATE FUNCTION business_date(p_at timestamptz) RETURNS date
     LANGUAGE sql
-    IMMUTABLE
+    STABLE
     PARALLEL SAFE
     SET search_path = pg_catalog
 AS $$
@@ -103,7 +104,7 @@ CREATE INDEX inventory_movements_tenant_batch_seq_idx
 
 -- Last line of defense for writes that skip internal/inventory: stock of a
 -- lot-tracked product always names its lot, and stock of an expired lot only
--- leaves as a writeoff or supplier return that a supervisor authorized.
+-- leaves as a writeoff or supplier return authorized by an owner or admin.
 -- +goose StatementBegin
 CREATE FUNCTION enforce_lot_and_expiry_rules() RETURNS trigger
     LANGUAGE plpgsql
@@ -130,9 +131,13 @@ BEGIN
         WHERE b.tenant_id = NEW.tenant_id AND b.product_id = NEW.product_id AND b.id = NEW.batch_id;
 
         IF v_expires_on < public.business_date(now())
-           AND (NEW.authorized_by IS NOT NULL
-                AND (NEW.movement_type = 'writeoff'
-                     OR (NEW.movement_type = 'adjustment_out' AND NEW.source_type = 'supplier_return'))
+           AND ((NEW.movement_type = 'writeoff'
+                 OR (NEW.movement_type = 'adjustment_out' AND NEW.source_type = 'supplier_return'))
+                AND EXISTS (
+                    SELECT 1 FROM public.users AS u
+                    WHERE u.tenant_id = NEW.tenant_id AND u.id = NEW.authorized_by
+                      AND u.role IN ('owner', 'admin')
+                )
                ) IS NOT TRUE THEN
             RAISE EXCEPTION 'lot % expired on %', NEW.batch_id, v_expires_on
                 USING ERRCODE = 'check_violation', CONSTRAINT = 'inventory_movements_expired_batch_blocked';
@@ -182,17 +187,22 @@ CREATE TRIGGER products_enforce_lot_transition
 
 -- +goose Down
 
--- FORCE would hide every lot from this check.
+-- FORCE would hide every row from these checks.
 ALTER TABLE inventory_batches NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE products NO FORCE ROW LEVEL SECURITY;
 -- +goose StatementBegin
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM inventory_batches) THEN
         RAISE EXCEPTION 'inventory_batches has rows; rolling back would lose lots and expiry dates';
     END IF;
+    IF EXISTS (SELECT 1 FROM products WHERE requires_lot OR is_medicine) THEN
+        RAISE EXCEPTION 'some products are tracked by lot or are medicines; rolling back would lose those flags';
+    END IF;
 END;
 $$;
 -- +goose StatementEnd
+ALTER TABLE products FORCE ROW LEVEL SECURITY;
 
 DROP TRIGGER products_enforce_lot_transition ON products;
 DROP FUNCTION enforce_product_lot_transition();

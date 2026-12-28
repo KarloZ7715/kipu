@@ -50,6 +50,9 @@ func (l ledger) ensureAndLock(ctx context.Context, locationID, productID uuid.UU
 		TenantID: l.principal.TenantID, LocationID: locationID, ProductID: productID, BatchID: batchID,
 	}
 	if err := l.q.EnsureStockBalance(ctx, store.EnsureStockBalanceParams(key)); err != nil {
+		if violatesBatchKey(err) {
+			return nil, fmt.Errorf("%w: %s", ErrBatchNotFound, batchID)
+		}
 		return nil, fmt.Errorf("inventory: ensure stock balance: %w", err)
 	}
 	row, err := l.q.LockStockBalance(ctx, key)
@@ -120,6 +123,9 @@ func (l ledger) record(ctx context.Context, b *balance, e entry) (store.Inventor
 		if violates(err, "inventory_movements_expired_batch_blocked") {
 			return store.InventoryMovement{}, fmt.Errorf("%w: %s", ErrBatchExpired, b.batchID)
 		}
+		if violatesBatchKey(err) {
+			return store.InventoryMovement{}, fmt.Errorf("%w: %s", ErrBatchNotFound, b.batchID)
+		}
 		return store.InventoryMovement{}, fmt.Errorf("inventory: create movement: %w", err)
 	}
 	b.qtyMilli, b.avgMicros = next, avg
@@ -136,6 +142,12 @@ func (l ledger) save(ctx context.Context, b *balance) error {
 		return fmt.Errorf("inventory: update stock balance: %w", err)
 	}
 	return nil
+}
+
+// violatesBatchKey reports whether err means that a lot does not exist for the
+// tenant and product of the row that names it.
+func violatesBatchKey(err error) bool {
+	return violates(err, "stock_balances_batch_fkey") || violates(err, "inventory_movements_batch_fkey")
 }
 
 // violates reports whether err breaks the named database constraint.
