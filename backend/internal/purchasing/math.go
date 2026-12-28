@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
 	"github.com/KarloZ7715/kipu/backend/internal/pos"
 )
 
@@ -22,7 +23,7 @@ const (
 	maxCostMicros int64 = 999_999_999_999_999_999
 	// MaxMoneyCents matches JS Number.MAX_SAFE_INTEGER so frontend BigInt/number
 	// consumers never lose precision on document totals.
-	MaxMoneyCents int64 = 9_007_199_254_740_991
+	MaxMoneyCents int64 = inventory.MaxMoneyCents
 )
 
 var (

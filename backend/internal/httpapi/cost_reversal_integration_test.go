@@ -346,11 +346,20 @@ func TestAdjustCostOverHTTP(t *testing.T) {
 		t.Fatalf("problem = %+v", model)
 	}
 
-	// The change in value must stay a safe JavaScript integer.
+	// The change in value must stay a safe JavaScript integer (both signs).
 	bulk := s.product(t, "Azucar")
 	s.adjust(t, bulk.id, s.location, 1_000_000_000, inventory.CostScale)
 	movements := s.count(t, "inventory_movements")
 	model = s.problem(t, http.MethodPost, costPath, adjustment(bulk.id, "1", "999999999999.999999"), s.owner, http.StatusUnprocessableEntity)
+	_ = requireDetail(t, model, "body.new_unit_cost")
+	if got := s.count(t, "inventory_movements"); got != movements {
+		t.Fatalf("movements = %d, want %d", got, movements)
+	}
+
+	bulkDrop := s.product(t, "Sal fina")
+	s.adjust(t, bulkDrop.id, s.location, 1_000_000_000, 999_999_999_999_999_999)
+	movements = s.count(t, "inventory_movements")
+	model = s.problem(t, http.MethodPost, costPath, adjustment(bulkDrop.id, "999999999999.999999", "0"), s.owner, http.StatusUnprocessableEntity)
 	_ = requireDetail(t, model, "body.new_unit_cost")
 	if got := s.count(t, "inventory_movements"); got != movements {
 		t.Fatalf("movements = %d, want %d", got, movements)
@@ -370,7 +379,8 @@ func TestAdjustCostOfOneLot(t *testing.T) {
 	untracked := s.createProduct(t, owner, map[string]any{"name": "Sal"}).ID
 	body = adjustment(untracked, "100", "150")
 	body["batch_id"] = lots.soon
-	s.cash(t, http.MethodPost, costPath, body, owner, http.StatusConflict, nil)
+	model = s.problem(t, http.MethodPost, costPath, body, owner, http.StatusConflict)
+	_ = requireDetail(t, model, "body.batch_id")
 
 	foreign := s.createProduct(t, owner, map[string]any{"name": "Advil", "requires_lot": true}).ID
 	body = adjustment(foreign, "100", "150")
@@ -427,6 +437,9 @@ func TestKardexOfCostCorrections(t *testing.T) {
 	if r := owner.Items[0].Reason; r == nil || *r != "cost was 123 pesos" {
 		t.Fatalf("owner reason = %v", r)
 	}
+	if src := owner.Items[0].Source; src == nil || src.Type != "adjustment" || src.PurchaseID != nil {
+		t.Fatalf("cost adjustment source = %+v, want nil purchase_id", src)
+	}
 
 	page, raw := s.kardex(t, p.id, "", s.cookies[auth.RoleWarehouse])
 	if page.Total != owner.Total || len(page.Items) != len(owner.Items) {
@@ -452,5 +465,66 @@ func TestKardexOfCostCorrections(t *testing.T) {
 			got, _ := json.Marshal(page)
 			t.Fatalf("type=%s: %s", tc.movementType, got)
 		}
+	}
+}
+
+func TestLotReversalPreviewAndBlockerOverHTTP(t *testing.T) {
+	s := newCostShop(t)
+	s.setLots(t, true)
+	created := s.createProduct(t, s.owner, map[string]any{
+		"name":         "Ibuprofeno",
+		"requires_lot": true,
+		"presentations": []map[string]any{
+			{"name": "Unidad", "conversion_factor": "1", "sale_price_cents": 150_000, "tax_type": "exento", "tax_rate": "0"},
+		},
+	})
+	p := costProduct{id: created.ID, presentation: created.Presentations[0].ID}
+	expires := s.businessDay(t, 60)
+
+	// Two lines on the same lot must collapse into one preview balance row.
+	line1 := unitLine(p, 10, 100)
+	line1["lot_code"], line1["expires_on"] = "LOT-A1", expires
+	line2 := unitLine(p, 5, 200)
+	line2["lot_code"], line2["expires_on"] = "LOT-A1", expires
+	purchase := s.buy(t, "FV-LOT-1", line1, line2)
+	if len(purchase.Items) != 2 || purchase.Items[0].BatchID == nil {
+		t.Fatalf("purchase items = %+v", purchase.Items)
+	}
+	batchID := *purchase.Items[0].BatchID
+
+	var plan preview
+	s.cash(t, http.MethodGet, previewPath(purchase.ID), nil, s.owner, http.StatusOK, &plan)
+	if !plan.CanReverse || len(plan.Blockers) != 0 || len(plan.Balances) != 1 {
+		t.Fatalf("lot preview = %+v", plan)
+	}
+	b := plan.Balances[0]
+	if b.BatchID == nil || *b.BatchID != batchID || b.LotCode == nil || *b.LotCode != "LOT-A1" ||
+		b.ProductName != "Ibuprofeno" || b.QuantityBefore != "15.000" || b.QuantityAfter != "0.000" {
+		t.Fatalf("lot preview balance = %+v", b)
+	}
+
+	// Remove 5 units from the lot so the reversal is blocked with batch_id reported.
+	ctx := auth.WithPrincipal(s.ctx, auth.Principal{TenantID: s.tenantA, UserID: s.ownerAID, Role: auth.RoleOwner})
+	reason := "conteo"
+	if err := database.WithTenant(ctx, s.tx, s.tenantA, func(tx pgx.Tx) error {
+		_, err := inventory.ApplyMovements(ctx, tx, inventory.Source{Type: inventory.SourceAdjustment}, []inventory.Movement{{
+			LocationID: s.location, ProductID: p.id, BatchID: &batchID,
+			Type: inventory.MovementAdjustmentOut, QtyMilli: -5_000, Reason: &reason,
+		}})
+		return err
+	}); err != nil {
+		t.Fatalf("adjust lot stock: %v", err)
+	}
+
+	s.cash(t, http.MethodGet, previewPath(purchase.ID), nil, s.owner, http.StatusOK, &plan)
+	if plan.CanReverse || len(plan.Blockers) != 1 || plan.Blockers[0].BatchID == nil || *plan.Blockers[0].BatchID != batchID {
+		t.Fatalf("blocked lot preview = %+v", plan)
+	}
+
+	model := s.problem(t, http.MethodPost, reversalPath(purchase.ID), map[string]any{"reason": "undo"}, s.owner, http.StatusConflict)
+	detail := requireDetail(t, model, "path.id")
+	value, ok := detail.Value.(map[string]any)
+	if !ok || value["code"] != "insufficient_quantity" || value["batch_id"] != batchID.String() {
+		t.Fatalf("blocked lot detail = %+v", detail)
 	}
 }

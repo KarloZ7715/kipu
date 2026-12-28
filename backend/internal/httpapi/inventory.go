@@ -302,7 +302,8 @@ func mapInventoryError(err error, in string) error {
 	case errors.Is(err, inventory.ErrBatchNotFound):
 		return huma.Error404NotFound("lot not found")
 	case errors.Is(err, inventory.ErrBatchNotAllowed):
-		return huma.Error409Conflict("product is not tracked by lot")
+		const msg = "product is not tracked by lot"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.batch_id", Message: msg})
 	case errors.Is(err, inventory.ErrLotsModuleDisabled):
 		return errLotsModuleDisabled()
 	case errors.Is(err, inventory.ErrProductBusy):

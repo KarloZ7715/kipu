@@ -69,7 +69,7 @@ const MAX_PAGE = 100_000
 const ALL_TYPES_VALUE = '__all__'
 
 const TYPE_SELECT_ITEMS = [
-  { value: ALL_TYPES_VALUE, label: 'Entradas y salidas' },
+  { value: ALL_TYPES_VALUE, label: 'Todos los movimientos' },
   ...INBOUND_TYPES.map((t) => ({ value: t.value, label: t.label })),
   ...OUTBOUND_TYPES.map((t) => ({ value: t.value, label: t.label })),
   ...COST_TYPES.map((t) => ({ value: t.value, label: t.label })),
@@ -923,7 +923,7 @@ export function ProductKardexPage() {
               <SelectContent align="end" alignItemWithTrigger={false}>
                 <SelectGroup>
                   <SelectItem value={ALL_TYPES_VALUE}>
-                    Entradas y salidas
+                    Todos los movimientos
                   </SelectItem>
                 </SelectGroup>
                 <SelectGroup>
