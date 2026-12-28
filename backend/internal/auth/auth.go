@@ -111,57 +111,66 @@ func SessionIDs(ctx context.Context, sm *scs.SessionManager) (tenantID, userID u
 }
 
 // Login verifies email and password, checks that the user is active and the
-// tenant is not suspended, and returns the verified Principal.
-func Login(ctx context.Context, db DB, email, password string) (Principal, error) {
-	identity, err := store.New(db).LookupAuthIdentity(ctx, email)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			_, _ = VerifyPassword(password, dummyHash)
-			return Principal{}, ErrInvalidCredentials
-		}
-		return Principal{}, fmt.Errorf("auth: lookup identity: %w", err)
-	}
-
-	var p Principal
-	err = database.WithTenant(ctx, db, identity.TenantID, func(tx pgx.Tx) error {
-		row, err := store.New(tx).GetPrincipal(ctx, store.GetPrincipalParams{
-			TenantID: identity.TenantID,
-			ID:       identity.UserID,
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				_, _ = VerifyPassword(password, dummyHash)
-				return ErrInvalidCredentials
-			}
-			return fmt.Errorf("auth: get principal: %w", err)
-		}
-
-		match, err := VerifyPassword(password, row.PasswordHash)
-		if err != nil {
-			return fmt.Errorf("auth: verify password: %w", err)
-		}
-		if !match || !row.IsActive {
-			return ErrInvalidCredentials
-		}
-		if row.TenantStatus != tenantStatusActive {
-			return ErrTenantSuspended
-		}
-
-		p = Principal{
-			TenantID: row.TenantID,
-			UserID:   row.UserID,
-			FullName: row.FullName,
-			Role:     row.Role,
-
-			SessionVersion: row.SessionVersion,
-		}
-		return nil
-	})
+// tenant is not suspended, and returns the verified Principal. The password is
+// verified through gate, outside any transaction, so that slow hashing never
+// holds a database connection.
+func Login(ctx context.Context, db DB, gate *PasswordGate, email, password string) (Principal, error) {
+	row, found, err := loginCandidate(ctx, db, email)
 	if err != nil {
 		return Principal{}, err
 	}
+	hash := dummyHash
+	if found {
+		hash = row.PasswordHash
+	}
 
-	return p, nil
+	match, err := gate.Verify(ctx, password, hash)
+	if err != nil {
+		return Principal{}, fmt.Errorf("auth: verify password: %w", err)
+	}
+	if !found || !match || !row.IsActive {
+		return Principal{}, ErrInvalidCredentials
+	}
+	if row.TenantStatus != tenantStatusActive {
+		return Principal{}, ErrTenantSuspended
+	}
+
+	return Principal{
+		TenantID: row.TenantID,
+		UserID:   row.UserID,
+		FullName: row.FullName,
+		Role:     row.Role,
+
+		SessionVersion: row.SessionVersion,
+	}, nil
+}
+
+// loginCandidate loads the user that email identifies. found is false when
+// there is none.
+func loginCandidate(ctx context.Context, db DB, email string) (row store.GetPrincipalRow, found bool, err error) {
+	identity, err := store.New(db).LookupAuthIdentity(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, false, nil
+	}
+	if err != nil {
+		return row, false, fmt.Errorf("auth: lookup identity: %w", err)
+	}
+
+	err = database.WithTenant(ctx, db, identity.TenantID, func(tx pgx.Tx) error {
+		row, err = store.New(tx).GetPrincipal(ctx, store.GetPrincipalParams{
+			TenantID: identity.TenantID,
+			ID:       identity.UserID,
+		})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, false, nil
+	}
+	if err != nil {
+		return row, false, fmt.Errorf("auth: get principal: %w", err)
+	}
+
+	return row, true, nil
 }
 
 // Load fetches live user and tenant state for an existing session inside

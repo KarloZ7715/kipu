@@ -3,6 +3,8 @@ package httpapi
 
 import (
 	"net/http"
+	"net/netip"
+	"time"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/danielgtaylor/huma/v2"
@@ -18,15 +20,54 @@ const (
 	sessionSecurityScheme = "session"
 )
 
+// Option changes how New builds the handler.
+type Option func(*options)
+
+type options struct {
+	loginLimits    LoginLimits
+	passwordGate   *auth.PasswordGate
+	trustedProxies []netip.Prefix
+	now            func() time.Time
+}
+
+// WithLoginLimits changes the rate limits of POST /auth/login.
+func WithLoginLimits(limits LoginLimits) Option {
+	return func(o *options) { o.loginLimits = limits }
+}
+
+// WithPasswordGate changes how many logins verify passwords at once.
+func WithPasswordGate(gate *auth.PasswordGate) Option {
+	return func(o *options) { o.passwordGate = gate }
+}
+
+// WithTrustedProxies names the reverse proxies whose X-Forwarded-For header
+// identifies the client. No proxy is trusted by default.
+func WithTrustedProxies(proxies []netip.Prefix) Option {
+	return func(o *options) { o.trustedProxies = proxies }
+}
+
+// WithClock replaces the clock the login rate limits read.
+func WithClock(now func() time.Time) Option {
+	return func(o *options) { o.now = now }
+}
+
 // New returns the root HTTP handler with every API operation registered.
 // Huma also serves the generated spec at /openapi.json and /openapi.yaml,
 // which the frontend consumes through `pnpm api:types`.
-func New(db auth.DB, sessions *scs.SessionManager) http.Handler {
-	_, handler := newAPI(db, sessions)
+func New(db auth.DB, sessions *scs.SessionManager, opts ...Option) http.Handler {
+	_, handler := newAPI(db, sessions, opts...)
 	return handler
 }
 
-func newAPI(db auth.DB, sessions *scs.SessionManager) (huma.API, http.Handler) {
+func newAPI(db auth.DB, sessions *scs.SessionManager, opts ...Option) (huma.API, http.Handler) {
+	o := options{now: time.Now}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if o.passwordGate == nil {
+		o.passwordGate = auth.NewPasswordGate(0, 0, nil)
+	}
+
 	mux := http.NewServeMux()
 
 	cfg := huma.DefaultConfig(apiTitle, apiVersion)
@@ -42,7 +83,7 @@ func newAPI(db auth.DB, sessions *scs.SessionManager) (huma.API, http.Handler) {
 	api.UseMiddleware(requireSession(api, db, sessions))
 
 	registerHealth(api)
-	registerAuth(api, db, sessions)
+	registerAuth(api, db, sessions, o.passwordGate, newLoginLimiter(o.loginLimits, o.now))
 	registerPIN(api, db, sessions)
 	registerCatalog(api, db)
 	registerCatalogImport(api, db)
@@ -52,7 +93,8 @@ func newAPI(db auth.DB, sessions *scs.SessionManager) (huma.API, http.Handler) {
 	registerCash(api, db)
 	registerUsers(api, db)
 
-	return api, http.NewCrossOriginProtection().Handler(sessions.LoadAndSave(cleanupMultipart(mux)))
+	handler := withClientIP(o.trustedProxies, sessions.LoadAndSave(cleanupMultipart(mux)))
+	return api, http.NewCrossOriginProtection().Handler(handler)
 }
 
 // cleanupMultipart removes any spilled multipart temp files from the request

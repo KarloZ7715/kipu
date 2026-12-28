@@ -32,8 +32,20 @@ Go modular monolith that serves the Kipu HTTP API and its OpenAPI spec.
 | `DATABASE_URL` | Yes | | PostgreSQL connection string for the application role. |
 | `HTTP_ADDR` | No | `:8080` | Address the HTTP server listens on. |
 | `COOKIE_SECURE` | No | `true` | Set `Secure` on session cookies (`false` only for local HTTP dev). |
+| `TRUSTED_PROXY_CIDRS` | No | | Comma-separated CIDRs or IPs of the reverse proxies whose `X-Forwarded-For` identifies the client. When empty, the header is ignored. |
 
 The server pings the database on startup and exits if it is unreachable, or if the connected role is a superuser, has `BYPASSRLS`, or owns a table with row-level security (such as `kipu_migrator`), since any of these would skip tenant isolation.
+
+## Login limits
+
+`POST /auth/login` protects a small server from password guessing and from the memory cost of `argon2id` (19 MiB per check):
+
+- 5 failed logins per email, or 20 per client IP, in 15 minutes; and 30 logins, successful or not, per client IP in 5 minutes. Past a limit it returns `429` with `Retry-After`, without touching the database or hashing. A successful login clears the email's count. Attempts still in progress count as failures. IPv6 clients are counted by `/64`.
+- At most 4 password checks run at once (76 MiB at peak). A login that waits 500ms for a free slot returns `503` with `Retry-After: 1`. The database connection is released before hashing, so a burst of logins does not starve the rest of the API.
+
+The counters live in the API process: v1.0 assumes a single instance, and a restart clears them. Running more than one instance needs a shared store. Anyone who knows an email can keep it blocked by failing on purpose.
+
+Behind a reverse proxy such as Caddy, set `TRUSTED_PROXY_CIDRS` to the address the API sees the proxy connect from (for example `127.0.0.1/32`, or the Docker network's subnet). Otherwise every client shares the proxy's address and its limits. Trust only proxies that overwrite or append to `X-Forwarded-For`, as Caddy's `reverse_proxy` does. Caddy has no built-in rate limiting; limiting at the edge needs a plugin such as [`caddy-ratelimit`](https://github.com/mholt/caddy-ratelimit), which is optional on top of these limits.
 
 ## Commands
 
@@ -68,7 +80,7 @@ goose -dir migrations create add_something sql
 sqlc generate
 ```
 
-Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind, except the concurrency tests of the auth, cash, fiscal, inventory, store, and users packages: they need committed rows, so each run leaves a few test tenants in the database. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
+Integration tests must connect as `kipu_app`: superusers and `BYPASSRLS` roles skip row-level security, so tests run as them prove nothing. Each test runs in a rolled-back transaction and leaves no data behind, except the concurrency tests of the auth, cash, fiscal, httpapi, inventory, store, and users packages: they need committed rows, so each run leaves a few test tenants in the database. The `internal/database` tests also use `MIGRATOR_DATABASE_URL`, when set, to check that the API refuses to start as the migration owner.
 
 `internal/store/isolation_integration_test.go` holds the cross-tenant leak matrix. It also fails when any tenant table in `public` lacks `ENABLE` + `FORCE ROW LEVEL SECURITY` or a policy with an explicit `WITH CHECK`; `auth_identities` is the only exception to `FORCE`, and `goose_db_version` and `sessions` (pre-auth opaque tokens for `scs/pgxstore`) are the only non-tenant tables excluded. Every tenant table must also appear in its `tenantTables` matrix, so add each new tenant table there in the same PR that creates it; the test fails on missing or stale entries.
 
@@ -79,7 +91,7 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 ## Endpoints
 
 - `GET /health`: liveness check, returns `{"status":"ok"}`.
-- `POST /auth/login`: verifies email/password, sets the `kipu_session` HTTP-only cookie, and returns the principal.
+- `POST /auth/login`: verifies email/password, sets the `kipu_session` HTTP-only cookie, and returns the principal. Returns `429` or `503` with `Retry-After` under the [login limits](#login-limits).
 - `POST /auth/password-setup`: sets a new user's first password with their one-time access (`204`). It does not log in or reset an existing password; a wrong, used, or expired access returns `403`.
 - `POST /auth/logout`: destroys the current session (`204`).
 - `GET /auth/me`: returns the authenticated principal resolved from the session cookie.

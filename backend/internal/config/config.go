@@ -3,7 +3,10 @@ package config
 
 import (
 	"errors"
+	"fmt"
+	"net/netip"
 	"strconv"
+	"strings"
 )
 
 const defaultHTTPAddr = ":8080"
@@ -13,6 +16,9 @@ var (
 	ErrMissingDatabaseURL = errors.New("config: DATABASE_URL is required")
 	// ErrInvalidCookieSecure is returned when COOKIE_SECURE is not a valid boolean.
 	ErrInvalidCookieSecure = errors.New("config: COOKIE_SECURE must be a boolean")
+	// ErrInvalidTrustedProxies is returned when TRUSTED_PROXY_CIDRS has an entry
+	// that is neither a CIDR nor an IP address.
+	ErrInvalidTrustedProxies = errors.New("config: TRUSTED_PROXY_CIDRS must be comma-separated CIDRs or IP addresses")
 )
 
 // Config holds the settings the API server needs to start.
@@ -23,6 +29,9 @@ type Config struct {
 	DatabaseURL string
 	// CookieSecure sets the Secure attribute on session cookies (COOKIE_SECURE, default true).
 	CookieSecure bool
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For header is
+	// believed (TRUSTED_PROXY_CIDRS, default none).
+	TrustedProxies []netip.Prefix
 }
 
 // Load builds a Config from the variables returned by getenv, applying defaults
@@ -50,5 +59,32 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.CookieSecure = v
 	}
 
+	proxies, err := parsePrefixes(getenv("TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TrustedProxies = proxies
+
 	return cfg, nil
+}
+
+// parsePrefixes reads a comma-separated list of CIDRs and single IP addresses.
+func parsePrefixes(raw string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(entry)
+		if err != nil {
+			addr, addrErr := netip.ParseAddr(entry)
+			if addrErr != nil || addr.Zone() != "" {
+				return nil, fmt.Errorf("%w: %q", ErrInvalidTrustedProxies, entry)
+			}
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	return prefixes, nil
 }
