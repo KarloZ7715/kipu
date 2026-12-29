@@ -196,6 +196,9 @@ function Report({
             <Line label="Ventas en efectivo" cents={cash.sales_cents} />
             <Line label="Entradas" cents={cash.in_cents} />
             <Line label="Retiros" cents={-cash.out_cents} />
+            {cash.refund_cents > 0 && (
+              <Line label="Devoluciones" cents={-cash.refund_cents} />
+            )}
             <Line
               label={isOpen ? 'Debe haber ahora' : 'Debía haber'}
               cents={cash.expected_cents}
@@ -228,6 +231,15 @@ function Report({
           {report.payments.length > 0 && (
             <div className="mt-4 border-t border-border pt-4">
               <PaymentTotals totals={report.payments} />
+            </div>
+          )}
+          {report.refunds.length > 0 && (
+            <div className="mt-4 border-t border-border pt-4">
+              <h3 className="mb-2 text-sm font-bold">Dinero devuelto</h3>
+              <PaymentTotals
+                totals={report.refunds}
+                noun={['devolución', 'devoluciones']}
+              />
             </div>
           )}
         </Block>

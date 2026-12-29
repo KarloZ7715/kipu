@@ -186,6 +186,17 @@ export function CloseSessionDialog({
               <PaymentTotals totals={closing.payments} />
             </section>
           )}
+          {closing.refunds.length > 0 && (
+            <section aria-labelledby="closing-refunds">
+              <h3 id="closing-refunds" className="mb-3 text-sm font-bold">
+                Devoluciones que no fueron en efectivo
+              </h3>
+              <PaymentTotals
+                totals={closing.refunds}
+                noun={['devolución', 'devoluciones']}
+              />
+            </section>
+          )}
           <DialogFooter>
             {canSeeReport && (
               <Button

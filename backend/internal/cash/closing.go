@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -27,7 +28,8 @@ const (
 var ErrSessionNotClosed = errors.New("cash: session is still open")
 
 type (
-	// PaymentTotal is what a session received with one payment method.
+	// PaymentTotal is what a session received, or gave back, with one payment
+	// method.
 	PaymentTotal = store.ListSessionPaymentTotalsRow
 	// Note explains something about a closed session.
 	Note = store.ListCashSessionNotesRow
@@ -45,8 +47,9 @@ type Count struct {
 // sales or cash.
 type Closing struct {
 	Session SessionInfo
-	// Payments has every method except cash.
+	// Payments and Refunds have every method except cash.
 	Payments []PaymentTotal
+	Refunds  []PaymentTotal
 }
 
 // Close ends an open session with the cash counted, without telling the caller
@@ -136,13 +139,16 @@ func loadClosing(ctx context.Context, q *store.Queries, tenantID, sessionID uuid
 	if err != nil {
 		return Closing{}, fmt.Errorf("cash: sum payments: %w", err)
 	}
-	closing := Closing{Session: session.SessionInfo, Payments: []PaymentTotal{}}
-	for _, t := range totals {
-		if t.Method != methodCash {
-			closing.Payments = append(closing.Payments, t)
-		}
+	refunds, err := sumRefunds(ctx, q, tenantID, sessionID)
+	if err != nil {
+		return Closing{}, err
 	}
-	return closing, nil
+	isCash := func(t PaymentTotal) bool { return t.Method == methodCash }
+	return Closing{
+		Session:  session.SessionInfo,
+		Payments: slices.DeleteFunc(totals, isCash),
+		Refunds:  slices.DeleteFunc(refunds, isCash),
+	}, nil
 }
 
 // AddNote explains a closed session, whose count can no longer change.

@@ -78,7 +78,8 @@ RETURNING *;
 
 -- Closing and reports ---------------------------------------------------------
 
--- Everything below but CreateCashSessionNote and ListSessionPaymentTotals
+-- Everything below but CreateCashSessionNote, ListSessionPaymentTotals, and
+-- ListSessionRefundTotals
 -- reveals the expected cash, or lets a cashier work it out: only owners and
 -- admins may read it.
 
@@ -97,7 +98,12 @@ SELECT
      WHERE m.tenant_id = sqlc.arg(tenant_id) AND m.session_id = sqlc.arg(session_id))::bigint AS in_cents,
     (SELECT COALESCE(sum(m.amount_cents) FILTER (WHERE m.movement_type = 'cash_out'), 0)
      FROM cash_movements AS m
-     WHERE m.tenant_id = sqlc.arg(tenant_id) AND m.session_id = sqlc.arg(session_id))::bigint AS out_cents;
+     WHERE m.tenant_id = sqlc.arg(tenant_id) AND m.session_id = sqlc.arg(session_id))::bigint AS out_cents,
+    (SELECT COALESCE(sum(f.amount_cents), 0)
+     FROM sale_returns AS r
+     JOIN sale_return_refunds AS f ON f.tenant_id = r.tenant_id AND f.return_id = r.id
+     WHERE r.tenant_id = sqlc.arg(tenant_id) AND r.session_id = sqlc.arg(session_id)
+       AND f.method = 'cash')::bigint AS refund_cents;
 
 -- CloseCashSession uses the clock instead of now(), which is when the
 -- transaction started: a sale it waited for would look later than the closing.
@@ -154,6 +160,16 @@ JOIN sale_payments AS p ON p.tenant_id = s.tenant_id AND p.sale_id = s.id
 WHERE s.tenant_id = $1 AND s.session_id = $2
 GROUP BY p.method
 ORDER BY p.method;
+
+-- ListSessionRefundTotals adds up what was given back with each method, for sales
+-- of any session. Never send the cash row to a cashier.
+-- name: ListSessionRefundTotals :many
+SELECT f.method, count(*) AS payment_count, sum(f.amount_cents)::bigint AS total_cents
+FROM sale_returns AS r
+JOIN sale_return_refunds AS f ON f.tenant_id = r.tenant_id AND f.return_id = r.id
+WHERE r.tenant_id = $1 AND r.session_id = $2
+GROUP BY f.method
+ORDER BY f.method;
 
 -- ListSessionDigitalPayments returns the payments to check one by one against
 -- the bank or the wallet.

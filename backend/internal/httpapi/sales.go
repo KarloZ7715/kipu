@@ -314,6 +314,8 @@ func registerSales(api huma.API, db database.Beginner) {
 		}, nil
 	})
 
+	registerReturns(api, db)
+
 	huma.Register(api, huma.Operation{
 		OperationID: "list-sales",
 		Method:      http.MethodGet,

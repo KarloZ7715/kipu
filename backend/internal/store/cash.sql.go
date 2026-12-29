@@ -630,6 +630,48 @@ func (q *Queries) ListSessionPaymentTotals(ctx context.Context, arg ListSessionP
 	return items, nil
 }
 
+const listSessionRefundTotals = `-- name: ListSessionRefundTotals :many
+SELECT f.method, count(*) AS payment_count, sum(f.amount_cents)::bigint AS total_cents
+FROM sale_returns AS r
+JOIN sale_return_refunds AS f ON f.tenant_id = r.tenant_id AND f.return_id = r.id
+WHERE r.tenant_id = $1 AND r.session_id = $2
+GROUP BY f.method
+ORDER BY f.method
+`
+
+type ListSessionRefundTotalsParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+}
+
+type ListSessionRefundTotalsRow struct {
+	Method       string
+	PaymentCount int64
+	TotalCents   int64
+}
+
+// ListSessionRefundTotals adds up what was given back with each method, for sales
+// of any session. Never send the cash row to a cashier.
+func (q *Queries) ListSessionRefundTotals(ctx context.Context, arg ListSessionRefundTotalsParams) ([]ListSessionRefundTotalsRow, error) {
+	rows, err := q.db.Query(ctx, listSessionRefundTotals, arg.TenantID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionRefundTotalsRow{}
+	for rows.Next() {
+		var i ListSessionRefundTotalsRow
+		if err := rows.Scan(&i.Method, &i.PaymentCount, &i.TotalCents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCashRegister = `-- name: LockCashRegister :one
 SELECT tenant_id, id, location_id, code, name, is_active, created_at, updated_at FROM cash_registers
 WHERE tenant_id = $1 AND id = $2
@@ -735,7 +777,12 @@ SELECT
      WHERE m.tenant_id = $1 AND m.session_id = $2)::bigint AS in_cents,
     (SELECT COALESCE(sum(m.amount_cents) FILTER (WHERE m.movement_type = 'cash_out'), 0)
      FROM cash_movements AS m
-     WHERE m.tenant_id = $1 AND m.session_id = $2)::bigint AS out_cents
+     WHERE m.tenant_id = $1 AND m.session_id = $2)::bigint AS out_cents,
+    (SELECT COALESCE(sum(f.amount_cents), 0)
+     FROM sale_returns AS r
+     JOIN sale_return_refunds AS f ON f.tenant_id = r.tenant_id AND f.return_id = r.id
+     WHERE r.tenant_id = $1 AND r.session_id = $2
+       AND f.method = 'cash')::bigint AS refund_cents
 `
 
 type SumSessionCashParams struct {
@@ -744,13 +791,15 @@ type SumSessionCashParams struct {
 }
 
 type SumSessionCashRow struct {
-	SalesCents int64
-	InCents    int64
-	OutCents   int64
+	SalesCents  int64
+	InCents     int64
+	OutCents    int64
+	RefundCents int64
 }
 
 // Closing and reports ---------------------------------------------------------
-// Everything below but CreateCashSessionNote and ListSessionPaymentTotals
+// Everything below but CreateCashSessionNote, ListSessionPaymentTotals, and
+// ListSessionRefundTotals
 // reveals the expected cash, or lets a cashier work it out: only owners and
 // admins may read it.
 // SumSessionCash adds up the drawer of a session. sale_payments.amount_cents is
@@ -759,7 +808,12 @@ type SumSessionCashRow struct {
 func (q *Queries) SumSessionCash(ctx context.Context, arg SumSessionCashParams) (SumSessionCashRow, error) {
 	row := q.db.QueryRow(ctx, sumSessionCash, arg.TenantID, arg.SessionID)
 	var i SumSessionCashRow
-	err := row.Scan(&i.SalesCents, &i.InCents, &i.OutCents)
+	err := row.Scan(
+		&i.SalesCents,
+		&i.InCents,
+		&i.OutCents,
+		&i.RefundCents,
+	)
 	return i, err
 }
 

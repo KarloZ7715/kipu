@@ -39,7 +39,7 @@ type CashSessionBody struct {
 type PaymentTotalBody struct {
 	Method       string `json:"method" enum:"cash,nequi,daviplata,bre_b,bank_transfer,debit_card,credit_card,store_credit,on_account" doc:"Payment method."`
 	PaymentCount int64  `json:"payment_count" doc:"Number of payments."`
-	TotalCents   int64  `json:"total_cents" doc:"Amount applied to sales in minor units (cents)."`
+	TotalCents   int64  `json:"total_cents" doc:"Amount in minor units (cents)."`
 }
 
 // CashSessionNoteBody explains a closed session.
@@ -56,7 +56,8 @@ type CashTotalsBody struct {
 	SalesCents    int64 `json:"sales_cents" doc:"Cash received for sales, without the change."`
 	InCents       int64 `json:"in_cents" doc:"Cash added by hand."`
 	OutCents      int64 `json:"out_cents" doc:"Cash withdrawn."`
-	ExpectedCents int64 `json:"expected_cents" doc:"opening + sales + in - out. While the session is open, the cash that should be in the drawer now."`
+	RefundCents   int64 `json:"refund_cents" doc:"Cash given back for returns, also of sales of other sessions."`
+	ExpectedCents int64 `json:"expected_cents" doc:"opening + sales + in - out - refund. While the session is open, the cash that should be in the drawer now."`
 }
 
 // SessionSalesBody adds up the sales of a session.
@@ -104,6 +105,7 @@ type CashSessionReportOutput struct {
 		Cash            CashTotalsBody        `json:"cash" doc:"Where the expected cash comes from, in minor units (cents)."`
 		Sales           SessionSalesBody      `json:"sales" doc:"Sales totals in minor units (cents)."`
 		Payments        []PaymentTotalBody    `json:"payments" nullable:"false" doc:"Totals by payment method, including cash."`
+		Refunds         []PaymentTotalBody    `json:"refunds" nullable:"false" doc:"Money given back in this session by method, including cash."`
 		DigitalPayments []DigitalPaymentBody  `json:"digital_payments" nullable:"false" doc:"Payments to check by reference, by method and sale."`
 		Movements       []SessionMovementBody `json:"movements" nullable:"false" doc:"Cash in and out by hand, oldest first."`
 		Notes           []CashSessionNoteBody `json:"notes" nullable:"false" doc:"Explanations, oldest first."`
@@ -116,6 +118,7 @@ type CashClosingOutput struct {
 	Body struct {
 		CashSessionInfoFields
 		Payments []PaymentTotalBody `json:"payments" nullable:"false" doc:"Totals by payment method, without cash."`
+		Refunds  []PaymentTotalBody `json:"refunds" nullable:"false" doc:"Money given back by method, without cash."`
 	}
 }
 
@@ -192,6 +195,7 @@ func registerCashClosing(api huma.API, db database.Beginner) {
 		out := &CashClosingOutput{}
 		out.Body.CashSessionInfoFields = CashSessionInfoFields(closing.Session)
 		out.Body.Payments = paymentTotals(closing.Payments)
+		out.Body.Refunds = paymentTotals(closing.Refunds)
 		return out, nil
 	})
 
@@ -289,6 +293,7 @@ func cashReportOutput(r cash.Report) *CashSessionReportOutput {
 	out.Body.Cash = CashTotalsBody(r.Cash)
 	out.Body.Sales = SessionSalesBody(r.Sales)
 	out.Body.Payments = paymentTotals(r.Payments)
+	out.Body.Refunds = paymentTotals(r.Refunds)
 	out.Body.DigitalPayments = make([]DigitalPaymentBody, len(r.DigitalPayments))
 	for i, p := range r.DigitalPayments {
 		out.Body.DigitalPayments[i] = DigitalPaymentBody(p)

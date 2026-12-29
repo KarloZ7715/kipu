@@ -45,23 +45,26 @@ type Session struct {
 }
 
 // CashTotals explains the expected cash of a session:
-// opening + sales + in - out. Cash returns will subtract here too. For a closed
+// opening + sales + in - out - refunds. For a closed
 // session, ExpectedCents is the amount stored at closing.
 type CashTotals struct {
 	OpeningCents  int64
 	SalesCents    int64
 	InCents       int64
 	OutCents      int64
+	RefundCents   int64
 	ExpectedCents int64
 }
 
 // Report is everything about a session, also while it is open. Never return it
 // to a cashier.
 type Report struct {
-	Session         Session
-	Cash            CashTotals
-	Sales           SalesTotals
-	Payments        []PaymentTotal
+	Session  Session
+	Cash     CashTotals
+	Sales    SalesTotals
+	Payments []PaymentTotal
+	// Refunds are given back in this session, also for sales of others.
+	Refunds         []PaymentTotal
 	DigitalPayments []DigitalPayment
 	Movements       []SessionMovement
 	Notes           []Note
@@ -113,8 +116,21 @@ func sumCash(ctx context.Context, q *store.Queries, tenantID, sessionID uuid.UUI
 		SalesCents:    sums.SalesCents,
 		InCents:       sums.InCents,
 		OutCents:      sums.OutCents,
-		ExpectedCents: openingCents + sums.SalesCents + sums.InCents - sums.OutCents,
+		RefundCents:   sums.RefundCents,
+		ExpectedCents: openingCents + sums.SalesCents + sums.InCents - sums.OutCents - sums.RefundCents,
 	}, nil
+}
+
+func sumRefunds(ctx context.Context, q *store.Queries, tenantID, sessionID uuid.UUID) ([]PaymentTotal, error) {
+	rows, err := q.ListSessionRefundTotals(ctx, store.ListSessionRefundTotalsParams{TenantID: tenantID, SessionID: sessionID})
+	if err != nil {
+		return nil, fmt.Errorf("cash: sum refunds: %w", err)
+	}
+	totals := make([]PaymentTotal, len(rows))
+	for i, r := range rows {
+		totals[i] = PaymentTotal(r)
+	}
+	return totals, nil
 }
 
 // ListSessions returns the sessions of tenantID, or only those of registerID
@@ -163,6 +179,9 @@ func GetReport(ctx context.Context, db database.Beginner, tenantID, sessionID uu
 		}
 		if report.Payments, err = q.ListSessionPaymentTotals(ctx, store.ListSessionPaymentTotalsParams{TenantID: tenantID, SessionID: sessionID}); err != nil {
 			return fmt.Errorf("cash: sum payments: %w", err)
+		}
+		if report.Refunds, err = sumRefunds(ctx, q, tenantID, sessionID); err != nil {
+			return err
 		}
 		if report.DigitalPayments, err = q.ListSessionDigitalPayments(ctx, store.ListSessionDigitalPaymentsParams{TenantID: tenantID, SessionID: sessionID}); err != nil {
 			return fmt.Errorf("cash: list digital payments: %w", err)

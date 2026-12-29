@@ -307,6 +307,51 @@ type SalePayment struct {
 	ChangeCents   *int64
 }
 
+type SaleReturn struct {
+	TenantID      uuid.UUID
+	ID            uuid.UUID
+	RequestHash   []byte
+	SaleID        uuid.UUID
+	Sequence      int32
+	Kind          string
+	LocationID    uuid.UUID
+	RegisterID    uuid.UUID
+	SessionID     uuid.UUID
+	Reason        string
+	SubtotalCents int64
+	TaxTotalCents int64
+	TotalCents    int64
+	RoundingCents int64
+	CreatedBy     uuid.UUID
+	AuthorizedBy  *uuid.UUID
+	CreatedAt     time.Time
+}
+
+type SaleReturnItem struct {
+	TenantID           uuid.UUID
+	ID                 uuid.UUID
+	ReturnID           uuid.UUID
+	SaleItemID         uuid.UUID
+	AllocationID       uuid.UUID
+	Destination        string
+	BaseQuantity       pgtype.Numeric
+	TaxBaseCents       int64
+	TaxAmountCents     int64
+	TotalCents         int64
+	CogsCents          int64
+	MovementID         uuid.UUID
+	WriteoffMovementID *uuid.UUID
+}
+
+type SaleReturnRefund struct {
+	TenantID      uuid.UUID
+	ID            uuid.UUID
+	ReturnID      uuid.UUID
+	Method        string
+	AmountCents   int64
+	ReferenceCode *string
+}
+
 type Session struct {
 	Token  string
 	Data   []byte

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -182,7 +183,7 @@ func TestClosingAddsUp(t *testing.T) {
 
 // breakdown adds up the parts of c, without its ExpectedCents.
 func breakdown(c cash.CashTotals) int64 {
-	return c.OpeningCents + c.SalesCents + c.InCents - c.OutCents
+	return c.OpeningCents + c.SalesCents + c.InCents - c.OutCents - c.RefundCents
 }
 
 func TestClosedReportKeepsStoredExpectedCash(t *testing.T) {
@@ -207,6 +208,119 @@ func TestClosedReportKeepsStoredExpectedCash(t *testing.T) {
 	}
 	if report.Cash.ExpectedCents != stored || *report.Session.ExpectedCashCents != stored {
 		t.Errorf("expected cash = %d and %d, want the stored %d", report.Cash.ExpectedCents, *report.Session.ExpectedCashCents, stored)
+	}
+}
+
+// opening + cash sales + cash in - cash out - cash returns, to the peso.
+func TestClosingWithReturnsAddsUp(t *testing.T) {
+	s := newShop(t)
+	inCash := int64(1_200_000)
+	sale, _, err := sales.CreateSale(s.ctx, s.pool, sales.CreateSaleInput{
+		ClientSaleID: uuid.New(), SessionID: s.sessionID,
+		Items: []sales.SaleItemInput{{PresentationID: s.presentationID, Quantity: "1"}},
+		Payments: []sales.PaymentInput{
+			{Method: pos.PaymentNequi, AmountCents: 800_000},
+			{Method: pos.PaymentCash, AmountCents: inCash, TenderedCents: &inCash},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cash.PutIn(s.ctx, s.pool, s.sessionID, cash.Deposit{ID: uuid.New(), AmountCents: 300_000, Reason: "Change"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cash.Withdraw(s.ctx, s.pool, s.sessionID, cash.Withdrawal{ID: uuid.New(), AmountCents: 150_000, Reason: "Bank"}); err != nil {
+		t.Fatal(err)
+	}
+	// A third of $ 20.000 is $ 6.660, and $ 6.650 in cash.
+	if _, _, err := sales.CreateReturn(s.ctx, s.pool, sales.CreateReturnInput{
+		ID: uuid.New(), SaleID: sale.ID, SessionID: s.sessionID, Kind: sales.ReturnPartial, Reason: "Damaged",
+		Items:   []sales.ReturnItemInput{{AllocationID: sale.Items[0].Allocations[0].ID, Quantity: "0.333", Destination: sales.DestinationRestock}},
+		Refunds: []sales.RefundInput{{Method: pos.PaymentCash, AmountCents: 665_000}},
+	}); err != nil {
+		t.Fatalf("CreateReturn() error = %v", err)
+	}
+
+	const expected = openingCents + 1_200_000 + 300_000 - 150_000 - 665_000
+	if _, err := cash.Close(s.ctx, s.pool, s.sessionID, cash.Count{CashCents: expected}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := cash.GetReport(s.ctx, s.pool, s.tenantID, s.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := cash.CashTotals{
+		OpeningCents: openingCents, SalesCents: 1_200_000, InCents: 300_000, OutCents: 150_000, RefundCents: 665_000, ExpectedCents: expected,
+	}
+	if report.Cash != want || *report.Session.ExpectedCashCents != expected || *report.Session.DiscrepancyCents != 0 {
+		t.Errorf("report = %+v, %+v; want %+v without a discrepancy", report.Session, report.Cash, want)
+	}
+}
+
+// Yesterday's closing never changes: the money leaves today's session.
+func TestReturnTakesCashFromTheOpenSession(t *testing.T) {
+	s := newShop(t)
+	sell := func() sales.SaleDetail {
+		tendered := int64(2_000_000)
+		sale, _, err := sales.CreateSale(s.ctx, s.pool, sales.CreateSaleInput{
+			ClientSaleID: uuid.New(), SessionID: s.sessionID,
+			Items:    []sales.SaleItemInput{{PresentationID: s.presentationID, Quantity: "1"}},
+			Payments: []sales.PaymentInput{{Method: pos.PaymentCash, AmountCents: 2_000_000, TenderedCents: &tendered}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sale
+	}
+	sale, voided := sell(), sell()
+	yesterday := s.sessionID
+	if _, err := cash.Close(s.ctx, s.pool, yesterday, cash.Count{CashCents: openingCents + 3_990_000}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := cash.GetReport(s.ctx, s.pool, s.tenantID, yesterday)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.sessionID = s.open(t)
+	// Voids follow the same rule as returns.
+	if _, _, err := sales.CreateReturn(s.ctx, s.pool, sales.CreateReturnInput{
+		ID: uuid.New(), SaleID: voided.ID, SessionID: s.sessionID, Kind: sales.ReturnVoid, Reason: "Wrong sale",
+		Items:   []sales.ReturnItemInput{{AllocationID: voided.Items[0].Allocations[0].ID, Quantity: "1", Destination: sales.DestinationRestock}},
+		Refunds: []sales.RefundInput{{Method: pos.PaymentCash, AmountCents: 2_000_000}},
+	}); err != nil {
+		t.Fatalf("void error = %v", err)
+	}
+	giveBack := func(quantity string, method pos.PaymentMethod, cents int64) {
+		t.Helper()
+		if _, _, err := sales.CreateReturn(s.ctx, s.pool, sales.CreateReturnInput{
+			ID: uuid.New(), SaleID: sale.ID, SessionID: s.sessionID, Kind: sales.ReturnPartial, Reason: "Damaged",
+			Items:   []sales.ReturnItemInput{{AllocationID: sale.Items[0].Allocations[0].ID, Quantity: quantity, Destination: sales.DestinationWriteoff}},
+			Refunds: []sales.RefundInput{{Method: method, AmountCents: cents}},
+		}); err != nil {
+			t.Fatalf("CreateReturn() error = %v", err)
+		}
+	}
+	giveBack("0.75", pos.PaymentCash, 1_500_000)
+	giveBack("0.25", pos.PaymentNequi, 500_000)
+
+	closing, err := cash.Close(s.ctx, s.pool, s.sessionID, cash.Count{CashCents: openingCents - 3_500_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(closing.Payments) != 0 || len(closing.Refunds) != 1 || closing.Refunds[0] != (cash.PaymentTotal{Method: "nequi", PaymentCount: 1, TotalCents: 500_000}) {
+		t.Errorf("closing = %+v, want only the Nequi refund: the cash one reveals the expected cash", closing)
+	}
+	today, err := cash.GetReport(s.ctx, s.pool, s.tenantID, s.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if today.Cash.RefundCents != 3_500_000 || *today.Session.ExpectedCashCents != openingCents-3_500_000 || *today.Session.DiscrepancyCents != 0 || len(today.Refunds) != 2 {
+		t.Errorf("report = %+v, want 35,000 less in the drawer", today)
+	}
+	after, err := cash.GetReport(s.ctx, s.pool, s.tenantID, yesterday)
+	if err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("yesterday's report = %+v, %v; want %+v", after, err, before)
 	}
 }
 

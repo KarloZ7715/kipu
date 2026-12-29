@@ -16,7 +16,7 @@ import (
 
 // KardexSourceBody identifies the document or operation that caused a movement.
 type KardexSourceBody struct {
-	Type      string     `json:"type" enum:"catalog_import,purchase,sale,adjustment,lot_assignment,supplier_return,purchase_reversal,count" doc:"Document or operation kind."`
+	Type      string     `json:"type" enum:"catalog_import,purchase,sale,adjustment,lot_assignment,supplier_return,purchase_reversal,count,sale_return" doc:"Document or operation kind."`
 	ID        *uuid.UUID `json:"id" doc:"Origin document ID, or null when the source has no document table."`
 	Number    *string    `json:"number" doc:"Document number when available (such as supplier invoice number)."`
 	PartyName *string    `json:"party_name" doc:"Counterparty name when available (such as supplier name)."`
