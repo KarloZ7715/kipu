@@ -7,6 +7,7 @@ import {
 } from '@/providers/data-provider'
 
 export type User = components['schemas']['UserBody']
+export type Supervisor = components['schemas']['PINUserBody']
 export type UserAccess = NonNullable<components['schemas']['UserAccessBody']>
 export type NewUser = components['schemas']['UserCreateInputBody']
 export type UserChange = components['schemas']['UserUpdateInputBody']
@@ -27,6 +28,19 @@ export async function getUsers(): Promise<UserList> {
     )
   }
   return data
+}
+
+/** Who can approve with a PIN: active owners and admins that have one. */
+export async function getSupervisors(): Promise<Supervisor[]> {
+  const { data, error, response } = await apiClient.GET('/auth/supervisors')
+  if (!response.ok || !data) {
+    throw toHttpError(
+      response.status,
+      error,
+      'No pudimos cargar los supervisores.',
+    )
+  }
+  return data.users
 }
 
 export async function createUser(body: NewUser): Promise<UserSaved> {

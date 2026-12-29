@@ -124,3 +124,99 @@ export async function reversePurchase(
   }
   return data
 }
+
+export type StockAlerts = components['schemas']['StockAlertsOutputBody']
+export type NegativeStockList = components['schemas']['NegativeStockOutputBody']
+export type LowStockList = components['schemas']['LowStockOutputBody']
+export type StockCountList = components['schemas']['StockCountsOutputBody']
+export type ListedStockCount = components['schemas']['ListedStockCountBody']
+export type AdjustStockPayload = components['schemas']['AdjustStockInputBody']
+export type DisposeBatchPayload = components['schemas']['DisposeBatchInputBody']
+export type CountStockPayload = components['schemas']['CountStockInputBody']
+export type StockCount = components['schemas']['StockCountBody']
+
+// A write without an answer in this time is treated as unconfirmed.
+const WRITE_TIMEOUT_MS = 20_000
+const ALERTS_FAILED = 'No pudimos cargar las alertas.'
+
+export async function getStockAlerts(): Promise<StockAlerts> {
+  const { data, error, response } = await apiClient.GET(
+    '/inventory/stock-alerts',
+  )
+  if (!response.ok || !data) {
+    throw toHttpError(response.status, error, ALERTS_FAILED)
+  }
+  return data
+}
+
+export async function getNegativeStock(query: {
+  limit: number
+  offset: number
+}): Promise<NegativeStockList> {
+  const { data, error, response } = await apiClient.GET(
+    '/inventory/negative-stock',
+    { params: { query } },
+  )
+  if (!response.ok || !data) {
+    throw toHttpError(response.status, error, ALERTS_FAILED)
+  }
+  return data
+}
+
+export async function getLowStock(query: {
+  limit: number
+  offset: number
+}): Promise<LowStockList> {
+  const { data, error, response } = await apiClient.GET(
+    '/inventory/low-stock',
+    { params: { query } },
+  )
+  if (!response.ok || !data) {
+    throw toHttpError(response.status, error, ALERTS_FAILED)
+  }
+  return data
+}
+
+export async function getStockCounts(query: {
+  only_differences: boolean
+  limit: number
+}): Promise<StockCountList> {
+  const { data, error, response } = await apiClient.GET('/inventory/counts', {
+    params: { query },
+  })
+  if (!response.ok || !data) {
+    throw toHttpError(response.status, error, 'No pudimos cargar los conteos.')
+  }
+  return data
+}
+
+export async function countStock(body: CountStockPayload): Promise<StockCount> {
+  const { data, error, response } = await apiClient.POST('/inventory/counts', {
+    body,
+    signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
+  })
+  if (!response.ok || !data) {
+    throw toHttpError(response.status, error, 'No pudimos guardar el conteo.')
+  }
+  return data
+}
+
+export async function adjustStock(body: AdjustStockPayload): Promise<void> {
+  const { error, response } = await apiClient.POST('/inventory/adjustments', {
+    body,
+    signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
+  })
+  if (!response.ok) {
+    throw toHttpError(response.status, error, 'No pudimos guardar el ajuste.')
+  }
+}
+
+export async function disposeBatch(body: DisposeBatchPayload): Promise<void> {
+  const { error, response } = await apiClient.POST(
+    '/inventory/batch-disposals',
+    { body, signal: AbortSignal.timeout(WRITE_TIMEOUT_MS) },
+  )
+  if (!response.ok) {
+    throw toHttpError(response.status, error, 'No pudimos registrar la baja.')
+  }
+}

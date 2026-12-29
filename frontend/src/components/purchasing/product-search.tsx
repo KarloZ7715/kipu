@@ -27,7 +27,11 @@ function groupByProduct(results: LookupResult[]): Group[] {
 export function ProductSearch({
   ref,
   onPick,
+  label = 'Agregar producto por nombre o código de barras',
+  placeholder = 'Agregar producto por nombre o código…',
 }: {
+  label?: string
+  placeholder?: string
   ref: Ref<ProductSearchHandle>
   onPick: (result: LookupResult) => void
 }) {
@@ -85,8 +89,8 @@ export function ProductSearch({
         />
         <Combobox.Input
           ref={inputRef}
-          aria-label="Agregar producto por nombre o código de barras"
-          placeholder="Agregar producto por nombre o código…"
+          aria-label={label}
+          placeholder={placeholder}
           autoComplete="off"
           spellCheck={false}
           className="h-11 w-full rounded-lg border border-input bg-card pr-12 pl-9 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm"

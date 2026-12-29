@@ -23,7 +23,11 @@ export function ReasonField({
   placeholder,
   error,
   ref,
+  label = 'Motivo',
+  autoFocus = false,
 }: {
+  label?: string
+  autoFocus?: boolean
   value: string
   onChange: (value: string) => void
   placeholder: string
@@ -33,11 +37,12 @@ export function ReasonField({
   const id = useId()
   return (
     <Field data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={id}>Motivo</FieldLabel>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Input
         id={id}
         ref={ref}
         name="reason"
+        autoFocus={autoFocus}
         autoComplete="off"
         maxLength={500}
         value={value}

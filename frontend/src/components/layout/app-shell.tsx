@@ -1,24 +1,48 @@
 import { useGetIdentity, useLogout } from '@refinedev/core'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LogOutIcon } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import {
+  AlertsIcon,
+  CountIcon,
   DrawerCabinetIcon,
+  FiscalIcon,
   KipuLogo,
   NavCord,
   PurchasesBoxIcon,
   ShelfIcon,
   SuppliersBookIcon,
   TapeStrip,
+  UsersIcon,
 } from '@/components/brand/kipu-svgs'
 import { Button } from '@/components/ui/button'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
 import { clearAllDrafts } from '@/lib/purchase-draft'
-import { ROLE_LABELS } from '@/lib/roles'
+import { type Role, ROLE_LABELS } from '@/lib/roles'
 import type { Principal } from '@/providers/auth-provider'
+import { getStockAlerts } from '@/providers/inventory-provider'
 
-const SECTIONS = [
+const STOCK_ROLES: Role[] = ['owner', 'admin', 'warehouse']
+const MANAGER_ROLES: Role[] = ['owner', 'admin']
+
+type Section = {
+  prefix: string
+  title: string
+  navLabel: string
+  /** Null lets every role see the section. */
+  roles: Role[] | null
+  items: {
+    to: string
+    label: string
+    icon: (props: { active?: boolean }) => React.ReactNode
+    end?: boolean
+    roles?: Role[]
+  }[]
+}
+
+const SECTIONS: Section[] = [
   {
+    roles: null,
     prefix: '/catalogo',
     title: 'Catálogo',
     navLabel: 'Secciones del catálogo',
@@ -32,6 +56,32 @@ const SECTIONS = [
     ],
   },
   {
+    prefix: '/inventario',
+    title: 'Inventario',
+    navLabel: 'Secciones de inventario',
+    roles: STOCK_ROLES,
+    items: [
+      { to: '/inventario/alertas', label: 'Alertas', icon: AlertsIcon },
+      { to: '/inventario/conteo', label: 'Conteo', icon: CountIcon },
+    ],
+  },
+  {
+    prefix: '/negocio',
+    title: 'Negocio',
+    navLabel: 'Secciones del negocio',
+    roles: MANAGER_ROLES,
+    items: [
+      {
+        to: '/negocio/fiscal',
+        label: 'Perfil fiscal',
+        icon: FiscalIcon,
+        roles: ['owner'],
+      },
+      { to: '/negocio/usuarios', label: 'Usuarios', icon: UsersIcon },
+    ],
+  },
+  {
+    roles: STOCK_ROLES,
     prefix: '/compras',
     title: 'Compras',
     navLabel: 'Secciones de compras',
@@ -84,28 +134,54 @@ export function AppShell() {
   const isCatalogSection = pathname.startsWith('/catalogo')
   const isPurchasingSection = pathname.startsWith('/compras')
   const isSuppliersRoute = pathname.startsWith('/compras/proveedores')
-  const canPurchase = Boolean(user && user.role !== 'cashier')
+  const allows = (roles?: Role[] | null) =>
+    !roles || Boolean(user && roles.includes(user.role))
   // Receiving a purchase takes the whole screen.
   const section =
-    pathname === '/compras/nueva' || (isPurchasingSection && !canPurchase)
+    pathname === '/compras/nueva'
       ? undefined
-      : SECTIONS.find((item) => pathname.startsWith(item.prefix))
+      : SECTIONS.find(
+          (item) => pathname.startsWith(item.prefix) && allows(item.roles),
+        )
+  const items = section?.items.filter((item) => allows(item.roles)) ?? []
+
+  // Read once per visit and after stock writes; never polled.
+  const alerts = useQuery({
+    queryKey: ['stock-alerts'],
+    queryFn: getStockAlerts,
+    enabled: allows(STOCK_ROLES),
+    retry: false,
+  })
+  const negative = alerts.data?.negative_count ?? 0
+  const badge = (to: string) =>
+    to === '/inventario/alertas' && negative > 0 ? (
+      <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-[11px] font-bold text-destructive-foreground tabular-nums">
+        {negative}
+        <span className="sr-only"> en negativo</span>
+      </span>
+    ) : null
   const isKardexRoute = pathname.endsWith('/kardex')
   const isReadOnly = user?.role === 'cashier' || user?.role === 'warehouse'
 
-  const tipText = isPurchasingSection
-    ? isSuppliersRoute
-      ? isReadOnly
-        ? 'Puedes consultar proveedores y registrar compras. Solo propietario o administrador puede crear o editar proveedores.'
-        : 'Al desactivar un proveedor ya no aparece en Nueva compra, pero conserva todo su historial de facturas.'
-      : 'En Nueva compra escanea códigos con tu lector USB en cualquier campo y usa Ctrl+Enter para registrar.'
-    : isKardexRoute
-      ? '¿El conteo no te cuadra? Empieza por las bajas y los ajustes.'
-      : isReadOnly
-        ? 'Puedes consultar precios, presentaciones y escanear códigos. Solo propietario o administrador puede editar.'
-        : pathname.startsWith('/catalogo/categorias')
-          ? 'Al eliminar una categoría tus productos no se borran: solo quedan sin categoría asignada.'
-          : 'Usa F2 para buscar al instante o escanea un código de barras con tu lector USB desde la lista de Productos.'
+  const tipText = pathname.startsWith('/inventario')
+    ? 'Escanea productos en Conteo para cuadrar existencias sin esperar al cierre.'
+    : pathname.startsWith('/negocio')
+      ? user?.role === 'admin'
+        ? 'Configura un PIN de supervisor de 6 dígitos para autorizar ajustes y bajas de lote.'
+        : 'Los cambios fiscales quedan en historial y aplican a las ventas desde su fecha.'
+      : isPurchasingSection
+        ? isSuppliersRoute
+          ? isReadOnly
+            ? 'Puedes consultar proveedores y registrar compras. Solo propietario o administrador puede crear o editar proveedores.'
+            : 'Al desactivar un proveedor ya no aparece en Nueva compra, pero conserva todo su historial de facturas.'
+          : 'En Nueva compra escanea códigos con tu lector USB en cualquier campo y usa Ctrl+Enter para registrar.'
+        : isKardexRoute
+          ? '¿El conteo no te cuadra? Empieza por las bajas y los ajustes.'
+          : isReadOnly
+            ? 'Puedes consultar precios, presentaciones y escanear códigos. Solo propietario o administrador puede editar.'
+            : pathname.startsWith('/catalogo/categorias')
+              ? 'Al eliminar una categoría tus productos no se borran: solo quedan sin categoría asignada.'
+              : 'Usa F2 para buscar al instante o escanea un código de barras con tu lector USB desde la lista de Productos.'
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
@@ -145,21 +221,27 @@ export function AppShell() {
               Catálogo
               <Underline />
             </Link>
-            {canPurchase && (
-              <NavLink to="/compras" className="top-link">
-                Compras
-                <Underline />
-              </NavLink>
+            {allows(STOCK_ROLES) && (
+              <>
+                <Link
+                  to="/inventario/alertas"
+                  className="top-link"
+                  aria-current={
+                    pathname.startsWith('/inventario') ? 'page' : undefined
+                  }
+                >
+                  Inventario
+                  <Underline />
+                </Link>
+                <NavLink to="/compras" className="top-link">
+                  Compras
+                  <Underline />
+                </NavLink>
+              </>
             )}
-            {user?.role === 'owner' && (
-              <NavLink to="/negocio/perfil-fiscal" className="top-link">
+            {allows(MANAGER_ROLES) && (
+              <NavLink to="/negocio" className="top-link">
                 Negocio
-                <Underline />
-              </NavLink>
-            )}
-            {(user?.role === 'owner' || user?.role === 'admin') && (
-              <NavLink to="/negocio/usuarios" className="top-link">
-                Usuarios
                 <Underline />
               </NavLink>
             )}
@@ -205,13 +287,14 @@ export function AppShell() {
                 aria-label={section.navLabel}
                 className="flex w-44 flex-col gap-1"
               >
-                {section.items.map(({ icon: Icon, label, ...link }) => (
-                  <NavLink key={link.to} {...link} className="nav-item">
+                {items.map(({ icon: Icon, label, to, end }) => (
+                  <NavLink key={to} to={to} end={end} className="nav-item">
                     {({ isActive }) => (
                       <>
                         <NavCord />
                         <Icon active={isActive} />
                         <span>{label}</span>
+                        {badge(to)}
                       </>
                     )}
                   </NavLink>
@@ -241,18 +324,19 @@ export function AppShell() {
           {/* Mobile section sub-nav */}
           {section && (
             <div className="flex items-center gap-2 border-b border-border bg-sidebar px-4 py-1 md:hidden">
-              {section.items.map(({ to, label, ...item }) => (
+              {items.map(({ to, label, end }) => (
                 <NavLink
                   key={to}
                   to={to}
-                  end={'end' in item}
+                  end={end}
                   className={({ isActive }) =>
                     isActive
-                      ? 'inline-flex min-h-11 items-center rounded-md bg-monte-tint px-3 text-xs font-bold text-monte'
-                      : 'inline-flex min-h-11 items-center rounded-md px-3 text-xs font-medium text-muted-foreground'
+                      ? 'inline-flex min-h-11 items-center gap-1.5 rounded-md bg-monte-tint px-3 text-xs font-bold text-monte'
+                      : 'inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-medium text-muted-foreground'
                   }
                 >
                   {label}
+                  {badge(to)}
                 </NavLink>
               ))}
             </div>

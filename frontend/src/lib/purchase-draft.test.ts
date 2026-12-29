@@ -3,16 +3,21 @@ import {
   buildPurchaseBody,
   type DraftLine,
   draftTotals,
+  emptyDraft,
   formatNit,
   hasUnsavedData,
   hasWrongCheckDigit,
   incrementQuantity,
   isTaxOverride,
   loadDraft,
+  lineFromProduct,
   lookUpSubmission,
   matchesPurchase,
+  MAX_LINES,
   normalizeLotCode,
   normalizeNit,
+  planProductLink,
+  purchaseRefusal,
   type PurchaseDraft,
   saveDraft,
   syncConversionFactors,
@@ -366,5 +371,88 @@ describe('unconfirmed draft', () => {
         error,
       })
     }
+  })
+})
+
+describe('/compras/nueva?producto=', () => {
+  const draft = (patch: Partial<PurchaseDraft> = {}): PurchaseDraft => ({
+    ...emptyDraft(TODAY),
+    lines: [line()],
+    ...patch,
+  })
+
+  it('leaves an unconfirmed draft alone, even for a product it holds', () => {
+    expect(planProductLink(draft({ unconfirmed: true }), 'p1')).toBe(
+      'unconfirmed',
+    )
+    expect(planProductLink(draft({ unconfirmed: true }), 'p2')).toBe(
+      'unconfirmed',
+    )
+  })
+
+  it('never duplicates a product and respects the line limit', () => {
+    expect(planProductLink(draft(), 'p1')).toBe('duplicate')
+    expect(planProductLink(draft(), 'p2')).toBe('append')
+    const full = draft({ lines: Array.from({ length: MAX_LINES }, () => line()) })
+    expect(planProductLink(full, 'p2')).toBe('full')
+  })
+
+  const presentation = (
+    id: string,
+    conversion_factor: string,
+    is_active = true,
+  ) => ({
+    id,
+    name: id,
+    conversion_factor,
+    is_active,
+    tax_type: 'iva_19' as const,
+    tax_rate: '19.00',
+  })
+  const product = (presentations: ReturnType<typeof presentation>[]) =>
+    ({
+      id: 'p2',
+      name: 'Gaseosa',
+      base_unit: 'unit',
+      requires_lot: false,
+      is_active: true,
+      presentations,
+    }) as unknown as Parameters<typeof lineFromProduct>[0]
+
+  it('uses the largest active presentation', () => {
+    const found = lineFromProduct(
+      product([
+        presentation('unidad', '1.000'),
+        presentation('paca', '24.000', false),
+        presentation('six', '6.000'),
+      ]),
+    )
+    expect(found).toMatchObject({
+      productId: 'p2',
+      presentationId: 'six',
+      conversionFactor: '6.000',
+      quantity: '',
+      cost: '',
+    })
+  })
+
+  it('adds nothing when no presentation is active', () => {
+    expect(
+      lineFromProduct(product([presentation('unidad', '1.000', false)])),
+    ).toBeNull()
+  })
+})
+
+describe('a product that cannot be bought', () => {
+  it('says it is inactive before looking at presentations', () => {
+    expect(purchaseRefusal({ name: 'Jarabe', is_active: false })).toBe(
+      'Jarabe está inactivo y no se puede incluir en una compra.',
+    )
+  })
+
+  it('otherwise blames the missing presentation', () => {
+    expect(purchaseRefusal({ name: 'Jarabe', is_active: true })).toBe(
+      'Jarabe no tiene una presentación activa para comprar.',
+    )
   })
 })

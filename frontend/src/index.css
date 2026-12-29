@@ -369,6 +369,7 @@
   /* Room for every section at 360px. */
   .top-link {
     padding-inline: 0;
+    font-size: 0.78125rem;
   }
 }
 .top-link:hover {
@@ -739,6 +740,15 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease-out;
+}
+@media (max-width: 639px) {
+  .kx-tab {
+    gap: 6px;
+    padding-inline: 9px;
+  }
+}
+.kx-tab > * {
+  white-space: nowrap;
 }
 .kx-tab b {
   font-weight: 700;
@@ -1786,6 +1796,110 @@
   }
   100% {
     transform: none;
+  }
+}
+
+/* Inventory empty states: healthy stock, no minimums and first count.
+   They reuse .kx-ill (with --spring-knot
+   and --spring-paper), .kx-ill-put, .kx-ill-word, .pc-swing and their keyframes.
+   Opt-in motion that settles in under 3.5s and never loops; the still pose is the markup itself. */
+@media (prefers-reduced-motion: no-preference) {
+  /* Healthy stock: labels are checked one by one, then the tinto steams (settles at 3.3s) */
+  .iv-tick {
+    stroke-dasharray: 1 2;
+    animation: kx-ill-draw 300ms var(--ease-stroke)
+      calc(700ms + var(--i) * 220ms) backwards;
+  }
+  .iv-steam {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    animation: iv-steam 1700ms cubic-bezier(0.33, 0, 0.3, 1)
+      calc(1240ms + var(--i) * 180ms) backwards;
+  }
+
+  /* No minimums: the line and the pencil share duration, delay and easing, so the tip is always
+     on the last dash (settles at 2.8s) */
+  .iv-level {
+    animation: iv-level 1400ms var(--ease-tie) 560ms backwards;
+  }
+  .iv-mark {
+    transform-box: view-box;
+    transform-origin: 196px 67.2px;
+    animation:
+      iv-mark 1400ms var(--ease-tie) 560ms backwards,
+      iv-rest 700ms var(--spring-knot) 1960ms,
+      kx-ill-fade 200ms ease-out 360ms backwards;
+  }
+  .pc-swing.iv-tag {
+    --a: 4deg;
+    transform-origin: 136px 114.7px;
+    animation-duration: 2400ms;
+    animation-delay: 400ms;
+  }
+
+  /* First count: the pita comes down, its knot tightens and the count opens (settles at 2.7s) */
+  .iv-cord {
+    stroke-dasharray: 1 2;
+    animation: kx-ill-draw 800ms var(--ease-tie) 480ms backwards;
+  }
+  .iv-fray {
+    animation: kx-ill-fade 160ms ease-out 1220ms backwards;
+  }
+  .iv-knot {
+    transform-box: view-box;
+    transform-origin: 138.8px 65px;
+    animation:
+      iv-knot 800ms var(--spring-knot) 1280ms backwards,
+      kx-ill-fade 120ms ease-out 1280ms backwards;
+  }
+  .iv-count {
+    animation: kx-ill-fade 320ms ease-out 1620ms backwards;
+  }
+  .iv-lean {
+    transform-box: view-box;
+    transform-origin: 0 0;
+    animation:
+      iv-lean 900ms var(--spring-paper) 1800ms backwards,
+      kx-ill-fade 180ms ease-out 1800ms backwards;
+  }
+}
+@keyframes iv-steam {
+  from {
+    opacity: 0;
+    transform: translateY(9px) scaleY(0.45);
+  }
+}
+/* Pixel insets above and below: the line is almost flat, so percentages would clip it */
+@keyframes iv-level {
+  from {
+    clip-path: inset(-6px 100% -6px -2px);
+  }
+  to {
+    clip-path: inset(-6px 0 -6px -2px);
+  }
+}
+/* Ends tilted, exactly where iv-rest picks it up */
+@keyframes iv-mark {
+  from {
+    transform: translateX(-165px) rotate(-7deg);
+  }
+  to {
+    transform: rotate(-7deg);
+  }
+}
+@keyframes iv-rest {
+  from {
+    transform: rotate(-7deg);
+  }
+}
+@keyframes iv-knot {
+  from {
+    transform: scale(0.4);
+  }
+}
+@keyframes iv-lean {
+  from {
+    transform: rotate(13deg);
   }
 }
 
