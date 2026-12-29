@@ -9,12 +9,13 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createTenant = `-- name: CreateTenant :one
 INSERT INTO tenants (id)
 VALUES ($1)
-RETURNING id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit
+RETURNING id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit, cashier_discount_percent
 `
 
 // CreateTenant creates the tenant row only. Callers must also create its first
@@ -31,12 +32,13 @@ func (q *Queries) CreateTenant(ctx context.Context, id uuid.UUID) (Tenant, error
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AdminUserLimit,
+		&i.CashierDiscountPercent,
 	)
 	return i, err
 }
 
 const getTenant = `-- name: GetTenant :one
-SELECT id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit FROM tenants
+SELECT id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit, cashier_discount_percent FROM tenants
 WHERE id = $1
 `
 
@@ -52,6 +54,7 @@ func (q *Queries) GetTenant(ctx context.Context, id uuid.UUID) (Tenant, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AdminUserLimit,
+		&i.CashierDiscountPercent,
 	)
 	return i, err
 }
@@ -69,6 +72,22 @@ func (q *Queries) LockTenant(ctx context.Context, id uuid.UUID) (uuid.UUID, erro
 	var id_2 uuid.UUID
 	err := row.Scan(&id_2)
 	return id_2, err
+}
+
+const setCashierDiscountPercent = `-- name: SetCashierDiscountPercent :exec
+UPDATE tenants
+SET cashier_discount_percent = $1
+WHERE id = $2
+`
+
+type SetCashierDiscountPercentParams struct {
+	Percent pgtype.Numeric
+	ID      uuid.UUID
+}
+
+func (q *Queries) SetCashierDiscountPercent(ctx context.Context, arg SetCashierDiscountPercentParams) error {
+	_, err := q.db.Exec(ctx, setCashierDiscountPercent, arg.Percent, arg.ID)
+	return err
 }
 
 const setTenantModule = `-- name: SetTenantModule :one

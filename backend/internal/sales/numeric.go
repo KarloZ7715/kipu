@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/KarloZ7715/kipu/backend/internal/pos"
 )
 
 const (
@@ -69,6 +71,31 @@ func parseQtyMilli(raw string) (int64, error) {
 		return 0, errors.New("must be greater than zero")
 	}
 	return scaled, nil
+}
+
+// parsePercentBps parses a percentage from 0 to 100 with up to 2 decimals into
+// basis points.
+func parsePercentBps(raw string) (int64, error) {
+	invalid := errors.New("must be a percentage from 0 to 100 with at most 2 decimals")
+	intPart, fracPart, hasDot := strings.Cut(raw, ".")
+	if intPart == "" || len(intPart) > 3 || len(fracPart) > 2 || hasDot && fracPart == "" {
+		return 0, invalid
+	}
+	var bps int64
+	for _, c := range []byte(intPart + (fracPart + "00")[:2]) {
+		if c < '0' || c > '9' {
+			return 0, invalid
+		}
+		bps = bps*10 + int64(c-'0')
+	}
+	if bps > pos.RateScale {
+		return 0, invalid
+	}
+	return bps, nil
+}
+
+func formatPercentBps(bps int64) string {
+	return fmt.Sprintf("%d.%02d", bps/100, bps%100)
 }
 
 // fromNumeric returns n * 10^exp as an exact int64 without rounding.

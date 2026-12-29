@@ -164,6 +164,53 @@ func CalculateDiscountedSale(regime TaxRegime, lines []LineInput, saleDiscountCe
 	return out, nil
 }
 
+// PercentCents returns bps of amountCents, rounded half up to a cent.
+func PercentCents(amountCents, bps int64) (int64, error) {
+	return mulDivHalfUp(amountCents, bps, RateScale)
+}
+
+// SalePercentCents returns bps of what lines cost after their own discounts:
+// the discount to give CalculateDiscountedSale for a percentage off the sale.
+func SalePercentCents(lines []LineInput, bps int64) (int64, error) {
+	var total int64
+	for i, line := range lines {
+		gross, err := checkLine(line)
+		if err != nil {
+			return 0, fmt.Errorf("line %d: %w", i, err)
+		}
+		if total, err = addChecked(total, gross-line.DiscountCents); err != nil {
+			return 0, err
+		}
+	}
+	return PercentCents(total, bps)
+}
+
+// WithinDiscountLimit reports whether no line of totals has more than limitBps
+// off its list price, between its own discount and its share of the sale's. It
+// looks at each line because giving one product away is a small discount on a
+// large sale. With a limit, less than one and a half cents over it is fine: a
+// percentage off the sale rounds up by up to half a cent, and splitting it
+// rounds a share up by less than one more.
+func WithinDiscountLimit(lines []LineInput, totals SaleTotals, limitBps int64) bool {
+	twice := big.NewInt(2 * RateScale)
+	tolerance := big.NewInt(3 * RateScale)
+	for i, lt := range totals.Lines {
+		discount := new(big.Int).Add(big.NewInt(lines[i].DiscountCents), big.NewInt(lt.SaleDiscountCents))
+		if limitBps == 0 {
+			if discount.Sign() > 0 {
+				return false
+			}
+			continue
+		}
+		// discount < gross * limitBps / RateScale + 1.5, without rounding.
+		allowed := new(big.Int).Mul(big.NewInt(lt.GrossCents), big.NewInt(2*limitBps))
+		if discount.Mul(discount, twice).Cmp(allowed.Add(allowed, tolerance)) >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // LineAmountCents returns quantity times unit price, rounded half up to a
 // cent, as PostgreSQL rounds round(quantity * price).
 func LineAmountCents(qtyMilli, unitPriceCents int64) (int64, error) {

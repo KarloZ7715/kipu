@@ -16,6 +16,11 @@ SELECT id FROM tenants
 WHERE id = $1
 FOR NO KEY UPDATE;
 
+-- name: SetCashierDiscountPercent :exec
+UPDATE tenants
+SET cashier_discount_percent = sqlc.arg(percent)
+WHERE id = sqlc.arg(id);
+
 -- SetTenantModule adds or removes one module and returns the enabled ones.
 -- name: SetTenantModule :one
 UPDATE tenants
