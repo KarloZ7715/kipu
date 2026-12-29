@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -171,8 +172,41 @@ func TestClosingAddsUp(t *testing.T) {
 	if got := closed.Session; got.ClosedAt == nil || *got.ExpectedCashCents != expected || *got.CountedCashCents != expected-50_000 || *got.DiscrepancyCents != -50_000 {
 		t.Errorf("closed session = %+v, want $500 missing from %d", got, expected)
 	}
+	if got := breakdown(closed.Cash); got != *closed.Session.ExpectedCashCents || closed.Cash.ExpectedCents != got {
+		t.Errorf("closed cash = %+v adding up to %d, want the stored %d", closed.Cash, got, *closed.Session.ExpectedCashCents)
+	}
 	if closed.Cash != open.Cash || len(closed.Notes) != 1 || closed.Notes[0].Note != "Short because of a wrong change" {
 		t.Errorf("closed report = %+v, want the same cash and the note", closed)
+	}
+}
+
+// breakdown adds up the parts of c, without its ExpectedCents.
+func breakdown(c cash.CashTotals) int64 {
+	return c.OpeningCents + c.SalesCents + c.InCents - c.OutCents
+}
+
+func TestClosedReportKeepsStoredExpectedCash(t *testing.T) {
+	s := newShop(t)
+	if err := s.sale(s.pool, 0, 0, cashPayment(2_000_000, 2_000_000)); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	// A closed session cannot change, so close it with a result that its sales
+	// do not add up to, as one computed by an earlier formula would be.
+	const stored = openingCents + 2_000_000 + 777
+	if err := database.WithTenant(s.ctx, s.pool, s.tenantID, func(tx pgx.Tx) error {
+		return store.New(tx).CloseCashSession(s.ctx, store.CloseCashSessionParams{
+			TenantID: s.tenantID, ID: s.sessionID, ExpectedCashCents: stored, CountedCashCents: stored, ClosedBy: s.ownerID,
+		})
+	}); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	report, err := cash.GetReport(s.ctx, s.pool, s.tenantID, s.sessionID)
+	if err != nil {
+		t.Fatalf("GetReport() error = %v", err)
+	}
+	if report.Cash.ExpectedCents != stored || *report.Session.ExpectedCashCents != stored {
+		t.Errorf("expected cash = %d and %d, want the stored %d", report.Cash.ExpectedCents, *report.Session.ExpectedCashCents, stored)
 	}
 }
 
@@ -188,8 +222,10 @@ func TestClosingIsFinal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Close() error = %v", err)
 	}
-	// A retry after a lost answer gets the same closing and adds nothing.
-	again, err := cash.Close(s.ctx, s.pool, s.sessionID, count)
+	// A retry after a lost answer gets the same closing and adds nothing, not
+	// even a different note.
+	retried := "Changed on retry"
+	again, err := cash.Close(s.ctx, s.pool, s.sessionID, cash.Count{CashCents: openingCents, Note: &retried})
 	if err != nil || !again.Session.ClosedAt.Equal(*first.Session.ClosedAt) {
 		t.Errorf("repeated Close() = %+v, %v; want the first closing", again, err)
 	}
@@ -239,9 +275,9 @@ func TestSimultaneousClosings(t *testing.T) {
 		if report.Session.ExpectedCashCents == nil {
 			t.Fatal("the session is still open")
 		}
-		if *report.Session.ExpectedCashCents != report.Cash.ExpectedCents {
+		if sum := breakdown(report.Cash); *report.Session.ExpectedCashCents != sum {
 			t.Errorf("stored expected cash = %d, but its sales and movements add up to %d",
-				*report.Session.ExpectedCashCents, report.Cash.ExpectedCents)
+				*report.Session.ExpectedCashCents, sum)
 		}
 		return *report.Session.ExpectedCashCents
 	}
@@ -254,6 +290,38 @@ func TestSimultaneousClosings(t *testing.T) {
 		}
 		if got := expected(t); got != openingCents+2_000_000 {
 			t.Errorf("expected cash = %d, want it to include the sale", got)
+		}
+	})
+
+	s.sessionID = s.open(t)
+	t.Run("the closing is not dated before a sale it waited for", func(t *testing.T) {
+		// The closing transaction starts before the sale's, so now() would date
+		// the closing before the sale.
+		closeTx, err := s.pool.Begin(s.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = closeTx.Rollback(context.WithoutCancel(s.ctx)) }()
+		if err := simultaneously(s.ctx, t, s.pool,
+			func(tx pgx.Tx) error { return s.sale(tx, 0, 0, cashPayment(2_000_000, 2_000_000)) },
+			func() error { return closeWith(closeTx, 0) }); err != nil {
+			t.Fatalf("Close() error = %v", err)
+		}
+		if err := closeTx.Commit(s.ctx); err != nil {
+			t.Fatal(err)
+		}
+		var soldAt, closedAt time.Time
+		if err := database.WithTenant(s.ctx, s.pool, s.tenantID, func(tx pgx.Tx) error {
+			return tx.QueryRow(s.ctx, `
+				SELECT sa.received_at, cs.closed_at
+				FROM sales AS sa
+				JOIN cash_register_sessions AS cs ON cs.tenant_id = sa.tenant_id AND cs.id = sa.session_id
+				WHERE sa.tenant_id = $1 AND sa.session_id = $2`, s.tenantID, s.sessionID).Scan(&soldAt, &closedAt)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if closedAt.Before(soldAt) {
+			t.Errorf("closed_at = %v, before the sale's received_at %v", closedAt, soldAt)
 		}
 	})
 

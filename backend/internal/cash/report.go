@@ -45,7 +45,8 @@ type Session struct {
 }
 
 // CashTotals explains the expected cash of a session:
-// opening + sales + in - out. Cash returns will subtract here too.
+// opening + sales + in - out. Cash returns will subtract here too. For a closed
+// session, ExpectedCents is the amount stored at closing.
 type CashTotals struct {
 	OpeningCents  int64
 	SalesCents    int64
@@ -152,6 +153,10 @@ func GetReport(ctx context.Context, db database.Beginner, tenantID, sessionID uu
 		}
 		if report.Cash, err = sumCash(ctx, q, tenantID, sessionID, report.Session.OpeningCashCents); err != nil {
 			return err
+		}
+		// A closed session keeps its result, even if the way of adding it up changes.
+		if stored := report.Session.ExpectedCashCents; stored != nil {
+			report.Cash.ExpectedCents = *stored
 		}
 		if report.Sales, err = q.SumSessionSales(ctx, store.SumSessionSalesParams{TenantID: tenantID, SessionID: sessionID}); err != nil {
 			return fmt.Errorf("cash: sum sales: %w", err)

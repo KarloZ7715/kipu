@@ -51,7 +51,9 @@ type Closing struct {
 
 // Close ends an open session with the cash counted, without telling the caller
 // how much was expected. The count is final: repeating the same request returns
-// the same closing, and any other count fails with ErrSessionClosed.
+// the same closing, and any other count fails with ErrSessionClosed. The note is
+// saved only by the request that closes: a repeated one ignores its note, even a
+// different one. Use AddNote to add another.
 func Close(ctx context.Context, db database.Beginner, sessionID uuid.UUID, in Count) (Closing, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok {
