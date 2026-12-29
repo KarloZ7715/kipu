@@ -1,6 +1,6 @@
 import { useOnError } from '@refinedev/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
 import { Button } from '@/components/ui/button'
 import {
@@ -141,18 +141,28 @@ function SupplierForm({
   const queryClient = useQueryClient()
   const { mutate: checkError } = useOnError()
   const { showSuccess, showError } = useKipuToast()
-  const [values, setValues] = useState({
+  const [initial] = useState(() => ({
     name: supplier?.name ?? initialName ?? '',
     nit: supplier?.nit ? formatNit(supplier.nit) : '',
     contact_name: supplier?.contact_name ?? '',
     phone: supplier?.phone ?? '',
     email: supplier?.email ?? '',
     address: supplier?.address ?? '',
-  })
+  }))
+  const [values, setValues] = useState(initial)
+  const dirty = (Object.keys(initial) as (keyof typeof initial)[]).some(
+    (name) => values[name] !== initial[name],
+  )
   const [errors, setErrors] = useState<{ name?: string; nit?: string }>({})
   const [confirmingOff, setConfirmingOff] = useState(false)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
+  const confirmTitleRef = useRef<HTMLParagraphElement>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (confirmingOff) confirmTitleRef.current?.focus()
+  }, [confirmingOff])
 
   const set = (name: keyof typeof values, value: string) => {
     setValues((prev) => ({ ...prev, [name]: value }))
@@ -312,18 +322,34 @@ function SupplierForm({
       {confirmingOff && supplier ? (
         <div
           role="group"
-          aria-label="Confirmar desactivación"
+          aria-labelledby="supplier-off-title"
           className="flex flex-col gap-3 rounded-lg bg-paper-note p-3"
         >
+          <p
+            ref={confirmTitleRef}
+            id="supplier-off-title"
+            tabIndex={-1}
+            className="font-bold outline-none"
+          >
+            ¿Desactivar este proveedor?
+          </p>
           <p className="text-pretty">
             No aparecerá al registrar compras. Su historial se conserva.
           </p>
+          {dirty && (
+            <p className="text-pretty text-maiz-ink">
+              Los cambios que no has guardado se perderán.
+            </p>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button
               type="button"
               variant="outline"
               size="lg"
-              onClick={() => setConfirmingOff(false)}
+              onClick={() => {
+                setConfirmingOff(false)
+                requestAnimationFrame(() => toggleRef.current?.focus())
+              }}
             >
               Cancelar
             </Button>
@@ -342,6 +368,7 @@ function SupplierForm({
         <div className="flex flex-wrap items-center justify-end gap-2">
           {supplier && !readOnly && (
             <Button
+              ref={toggleRef}
               type="button"
               variant="ghost"
               size="lg"

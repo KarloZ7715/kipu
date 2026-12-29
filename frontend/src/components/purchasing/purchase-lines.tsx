@@ -53,6 +53,7 @@ function lineParts(line: DraftLine, props: Props) {
   const errors = props.errors[line.key] ?? {}
   const patch = (change: Partial<DraftLine>) => onPatch(line.key, change)
   const result = computeDraftLine(line, costsIncludeTax)
+  const taxName = line.taxType === 'inc' ? 'INC' : 'IVA'
 
   const problem = (field: LineField): ReactNode =>
     errors[field] && (
@@ -156,7 +157,9 @@ function lineParts(line: DraftLine, props: Props) {
       </p>
       {isTaxOverride(line, costsIncludeTax) && (
         <span className="mt-1 inline-block rounded-full bg-paper-note px-2 text-[11px] font-semibold text-maiz-ink">
-          {lineIncludesTax(line, costsIncludeTax) ? 'Ya trae IVA' : 'Sin IVA'}
+          {lineIncludesTax(line, costsIncludeTax)
+            ? `Ya trae ${taxName}`
+            : `Sin ${taxName}`}
         </span>
       )}
       {problem('cost')}
@@ -218,7 +221,7 @@ function lineParts(line: DraftLine, props: Props) {
       </p>
       {result?.ok && lineIncludesTax(line, costsIncludeTax) && (
         <p className="text-xs text-muted-foreground tabular-nums">
-          con IVA {formatCopBigInt(result.totalCents)}
+          con {taxName} {formatCopBigInt(result.totalCents)}
         </p>
       )}
     </>

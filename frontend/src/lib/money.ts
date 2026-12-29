@@ -230,16 +230,18 @@ export function formatCopInput(cents: number): string {
  * into exact integer minor units (cents). Never uses floats.
  * Dots are accepted ONLY as valid thousands separators (groups of 3 digits),
  * so "12500.50" or "12.50" is rejected instead of being multiplied by 100.
+ * Anything else is rejected rather than cleaned up: one leading "$", no inner
+ * spaces, no sign, and no invisible format characters.
  */
 export function parseCopInputToCents(raw: string): number | null {
-  const trimmed = raw.replace(/\$/g, '').replace(/\s+/g, '').trim()
-  if (!trimmed) return null
+  if (/\p{Cf}/u.test(raw)) return null
+  const trimmed = raw.trim().replace(/^\$\s*/, '')
 
   const parts = trimmed.split(',')
   if (parts.length > 2) return null
 
   const intPart = parts[0]
-  if (!/^(\d+|\d{1,3}(\.\d{3})+)$/.test(intPart)) return null
+  if (!/^(\d+|[1-9]\d{0,2}(\.\d{3})+)$/.test(intPart)) return null
   const intDigits = intPart.replace(/\./g, '')
 
   let fracCents = 0n

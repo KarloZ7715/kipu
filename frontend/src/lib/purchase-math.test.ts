@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { formatCop, formatCopBigInt, mulDivHalfUp } from '@/lib/money'
+import {
+  formatCop,
+  formatCopBigInt,
+  mulDivHalfUp,
+  parseCopInputToCents,
+} from '@/lib/money'
 import {
   computeLine,
   type LineInput,
@@ -136,5 +141,44 @@ describe('computeLine', () => {
       '$ 180.143.985.094.819,82',
     )
     expect(formatCop(Number.MAX_SAFE_INTEGER + 2)).toBe('$ 0')
+  })
+})
+
+describe('parseCopInputToCents', () => {
+  it.each([
+    ['0', 0],
+    ['$ 1.850', 185_000],
+    ['$12500', 1_250_000],
+    ['  1850,50 ', 185_050],
+    ['52.800', 5_280_000],
+    ['12.500,25', 1_250_025],
+    ['$\u00a01.000.000', 100_000_000],
+  ])('reads %j', (raw, cents) => {
+    expect(parseCopInputToCents(raw)).toBe(cents)
+  })
+
+  it.each([
+    '',
+    '$',
+    '0.500',
+    '00.500',
+    '12.50',
+    '1$2',
+    '$$5',
+    '5$',
+    '5 00',
+    '1 .000',
+    '-500',
+    '$-500',
+    '+500',
+    '1,234',
+    '1,2,3',
+    '1e3',
+    '\u202e500',
+    '5\u200b00',
+    '\ufeff500',
+    '50\u00000',
+  ])('rejects %j', (raw) => {
+    expect(parseCopInputToCents(raw)).toBeNull()
   })
 })

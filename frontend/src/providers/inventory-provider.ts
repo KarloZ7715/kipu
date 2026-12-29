@@ -50,11 +50,13 @@ export async function getProductMovements(
 
 export async function getPurchaseDetail(
   purchaseId: string,
+  signal?: AbortSignal,
 ): Promise<PurchaseDetail> {
   const { data, error, response } = await apiClient.GET('/purchases/{id}', {
     params: {
       path: { id: purchaseId },
     },
+    signal,
   })
   if (!response.ok || !data) {
     throw toHttpError(

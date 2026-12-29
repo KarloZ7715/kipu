@@ -365,6 +365,12 @@
   color: var(--foreground-secondary);
   transition: color 140ms ease-out;
 }
+@media (max-width: 639px) {
+  /* Room for every section at 360px. */
+  .top-link {
+    padding-inline: 0;
+  }
+}
 .top-link:hover {
   color: var(--foreground);
 }
@@ -647,6 +653,11 @@
   color: var(--foreground);
   cursor: pointer;
   transition: border-color 120ms ease-out;
+}
+@media (max-width: 767px) {
+  .kx-pick-btn {
+    height: 44px;
+  }
 }
 .kx-pick-btn:hover {
   border-color: var(--border-strong);

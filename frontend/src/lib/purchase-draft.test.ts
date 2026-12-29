@@ -1,16 +1,21 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildPurchaseBody,
   type DraftLine,
   draftTotals,
   formatNit,
+  hasUnsavedData,
   hasWrongCheckDigit,
   incrementQuantity,
   isTaxOverride,
+  loadDraft,
+  lookUpSubmission,
   matchesPurchase,
   normalizeLotCode,
   normalizeNit,
   type PurchaseDraft,
+  saveDraft,
+  syncConversionFactors,
   validateDraft,
 } from '@/lib/purchase-draft'
 
@@ -279,6 +284,87 @@ describe('matchesPurchase', () => {
       { items: [...posted.items, ...posted.items] },
     ]) {
       expect(matchesPurchase(local, { ...posted, ...patch })).toBe(false)
+    }
+  })
+})
+
+describe('syncConversionFactors', () => {
+  const catalog = (factor: string, id = 'pr1') =>
+    new Map([
+      [
+        'p1',
+        { presentations: [{ id, name: 'Caja', conversion_factor: factor }] },
+      ],
+    ]) as unknown as Parameters<typeof syncConversionFactors>[1]
+
+  it('keeps the draft when the factor is the same number', () => {
+    const current = draft()
+    const result = syncConversionFactors(current, catalog('100'))
+    expect(result.changed).toEqual([])
+    expect(result.draft).toBe(current)
+  })
+
+  it('takes the new factor, names the product once, and keeps the id', () => {
+    const current = draft({ lines: [line(), line({ key: 'b' })] })
+    const result = syncConversionFactors(current, catalog('120.000'))
+    expect(result.changed).toEqual(['Acetaminofén'])
+    expect(result.draft.id).toBe(current.id)
+    expect(result.draft.lines.map((l) => l.conversionFactor)).toEqual([
+      '120.000',
+      '120.000',
+    ])
+    expect(result.draft.lines[0].quantity).toBe('2')
+    expect(current.lines[0].conversionFactor).toBe('100.000')
+  })
+
+  it('leaves a missing presentation for the server to reject', () => {
+    expect(
+      syncConversionFactors(draft(), catalog('5.000', 'other')).changed,
+    ).toEqual([])
+  })
+})
+
+describe('unconfirmed draft', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('survives a reload, even when emptied', () => {
+    const stored = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    })
+    const emptied = draft({
+      unconfirmed: true,
+      supplierId: '',
+      invoiceNumber: '',
+      lines: [],
+    })
+    expect(hasUnsavedData(emptied)).toBe(true)
+    expect(hasUnsavedData({ ...emptied, unconfirmed: false })).toBe(false)
+    saveDraft('k', emptied)
+    expect(loadDraft('k')?.unconfirmed).toBe(true)
+  })
+
+  it('is confirmed when the purchase is found', async () => {
+    await expect(lookUpSubmission(async () => 'purchase')).resolves.toEqual({
+      kind: 'found',
+      purchase: 'purchase',
+    })
+  })
+
+  it('is safe to discard only on a 404', async () => {
+    const fail = (error: unknown) =>
+      lookUpSubmission(() => Promise.reject(error))
+    await expect(fail({ statusCode: 404 })).resolves.toEqual({ kind: 'absent' })
+    for (const error of [
+      { statusCode: 401 },
+      { statusCode: 500 },
+      new TypeError('Failed to fetch'),
+    ]) {
+      await expect(fail(error)).resolves.toEqual({
+        kind: 'unreachable',
+        error,
+      })
     }
   })
 })

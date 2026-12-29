@@ -77,7 +77,7 @@ function Suppliers({ canEdit }: { canEdit: boolean }) {
           Proveedores
         </h1>
         {canEdit ? (
-          <Button onClick={create} className="h-10">
+          <Button onClick={create} className="h-10 max-md:h-11">
             <PlusIcon data-icon="inline-start" />
             Nuevo proveedor
           </Button>
@@ -103,7 +103,7 @@ function Suppliers({ canEdit }: { canEdit: boolean }) {
             spellCheck={false}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            className="h-10 pl-9"
+            className="h-10 pl-9 max-md:h-11"
           />
         </div>
         <ToggleGroup
@@ -121,7 +121,7 @@ function Suppliers({ canEdit }: { canEdit: boolean }) {
           spacing={1}
         >
           {STATUSES.map((s) => (
-            <ToggleGroupItem key={s.value} value={s.value} className="h-10">
+            <ToggleGroupItem key={s.value} value={s.value} className="h-10 max-md:h-11">
               {s.label}
             </ToggleGroupItem>
           ))}

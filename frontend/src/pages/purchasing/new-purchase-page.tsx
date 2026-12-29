@@ -86,6 +86,8 @@ export function NewPurchasePage() {
 
 type ScanNotice =
   | { kind: 'unknown'; code: string }
+  | { kind: 'failed'; code: string }
+  | { kind: 'busy' }
   | { kind: 'inactive'; name: string }
 
 const productKey = (id: string) => ['purchase-product', id]
@@ -117,7 +119,10 @@ function Reception({
     open: false,
   })
   const [drawer, setDrawer] = useState<ProductDrawerState>({ open: false })
-  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  /** Why discarding is being asked: the second may duplicate a purchase. */
+  const [confirmDiscard, setConfirmDiscard] = useState<
+    'safe' | 'unverified' | null
+  >(null)
 
   const productIds = [...new Set(draft.lines.map((l) => l.productId))]
   const products = useQueries({
@@ -152,11 +157,19 @@ function Reception({
     setErrors(next)
     const firstLine = getDraft().lines.find((l) => next.lines[l.key])
     if (firstLine) setExpandedKey(firstLine.key)
-    requestAnimationFrame(() => inRoot('[aria-invalid="true"]')?.focus())
+    // Two frames: the form stops being inert before the field can take focus.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => inRoot('[aria-invalid="true"]')?.focus()),
+    )
+  }
+
+  /** A change by the user, ignored while the draft is being posted. */
+  const edit = (change: (current: PurchaseDraft) => PurchaseDraft) => {
+    if (!submission.isBusy()) update(change)
   }
 
   const patchDraft = (patch: Partial<PurchaseDraft>) =>
-    update((current) => ({ ...current, ...patch }))
+    edit((current) => ({ ...current, ...patch }))
 
   const patchHeader = (
     patch: Partial<PurchaseDraft>,
@@ -172,7 +185,7 @@ function Reception({
   }
 
   const patchLine = (key: string, patch: Partial<DraftLine>) => {
-    update((current) => ({
+    edit((current) => ({
       ...current,
       lines: current.lines.map((l) =>
         l.key === key ? { ...l, ...patch } : l,
@@ -191,6 +204,7 @@ function Reception({
   }
 
   const appendLine = (line: DraftLine) => {
+    if (submission.isBusy()) return false
     if (getDraft().lines.length >= MAX_LINES) {
       setErrors((prev) => ({
         ...prev,
@@ -201,7 +215,7 @@ function Reception({
       }))
       return false
     }
-    update((current) => ({ ...current, lines: [...current.lines, line] }))
+    edit((current) => ({ ...current, lines: [...current.lines, line] }))
     setErrors((prev) => ({
       ...prev,
       header: { ...prev.header, lines: undefined },
@@ -227,6 +241,11 @@ function Reception({
 
   /** From a scan: every read of a presentation counts one more. */
   const count = (found: LookupResult) => {
+    // The lookup may answer after the user started posting.
+    if (submission.isBusy()) {
+      setScanNotice({ kind: 'busy' })
+      return
+    }
     if (!found.product_is_active || !found.presentation_is_active) {
       setScanNotice({
         kind: 'inactive',
@@ -260,17 +279,23 @@ function Reception({
 
   const handleScan = async (code: string) => {
     searchRef.current?.close()
+    if (submission.isBusy()) {
+      setScanNotice({ kind: 'busy' })
+      return
+    }
     try {
       const found = await lookupBarcode(code)
       if (found) count(found)
       else setScanNotice({ kind: 'unknown', code })
     } catch (err) {
       checkError(err)
+      setScanNotice({ kind: 'failed', code })
       setAnnouncement('No pudimos consultar el código escaneado.')
     }
   }
 
-  const overlayOpen = drawer.open || supplierDialog.open || confirmDiscard
+  const overlayOpen =
+    drawer.open || supplierDialog.open || confirmDiscard !== null
   useScanQueue({ enabled: !overlayOpen, onScan: handleScan })
 
   const changePresentation = (key: string, presentationId: string) => {
@@ -344,12 +369,26 @@ function Reception({
     }))
   }
 
+  const loadProducts = async (ids: string[]) => {
+    // Not fetchQuery: it would pause instead of failing while offline.
+    const loaded = await Promise.all(ids.map((id) => getProduct(id)))
+    for (const product of loaded) {
+      queryClient.setQueryData(productKey(product.id), product)
+    }
+    return new Map(loaded.map((product) => [product.id, product]))
+  }
+
   const submission = usePurchaseSubmission({
     store,
     onErrors: showErrors,
     refreshProducts,
+    loadProducts,
   })
-  const { notice, isSubmitting } = submission
+  const { notice, isSubmitting, isChecking } = submission
+  const busy = isSubmitting || isChecking
+  const unconfirmed = draft.unconfirmed && !isSubmitting
+  const footerNotice =
+    notice && notice.kind !== 'duplicate_invoice' ? notice : null
 
   const invoice = draft.invoiceNumber.trim()
   const typedInvoice = useDebouncedValue(invoice, 400)
@@ -413,11 +452,24 @@ function Reception({
   }
 
   const discard = () => {
-    update(() => emptyDraft(today))
+    edit(() => emptyDraft(today))
     setErrors(NO_ERRORS)
     setScanNotice(null)
     submission.setNotice(null)
-    setConfirmDiscard(false)
+    setConfirmDiscard(null)
+  }
+
+  const verifyThenDiscard = async () => {
+    const outcome = await submission.checkUnconfirmed()
+    if (outcome === 'absent') setConfirmDiscard('safe')
+    else if (outcome === 'unreachable') setConfirmDiscard('unverified')
+    else if (outcome === 'found') setConfirmDiscard(null)
+  }
+
+  const requestDiscard = () => {
+    if (draft.unconfirmed) void verifyThenDiscard()
+    else if (draft.lines.length) setConfirmDiscard('safe')
+    else discard()
   }
 
   const totals = draftTotals(draft)
@@ -448,7 +500,10 @@ function Reception({
           </h1>
         </div>
 
-        <div className="grid items-start gap-3 rounded-xl border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_14rem_11rem]">
+        <div
+          inert={busy}
+          className="grid items-start gap-3 rounded-xl border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_14rem_11rem]"
+        >
           <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="purchase-supplier" className="text-xs font-semibold">
               Proveedor
@@ -508,7 +563,7 @@ function Reception({
               }
               aria-invalid={Boolean(invoiceError)}
               aria-describedby="purchase-invoice-hint"
-              className="h-10 font-mono"
+              className="h-10 font-mono max-md:h-11"
             />
             <div
               id="purchase-invoice-hint"
@@ -539,7 +594,7 @@ function Reception({
               }
               aria-invalid={Boolean(errors.header.date)}
               aria-describedby="purchase-date-error"
-              className="h-10 tabular-nums"
+              className="h-10 tabular-nums max-md:h-11"
             />
             <p
               id="purchase-date-error"
@@ -550,7 +605,7 @@ function Reception({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div inert={busy} className="flex flex-wrap items-center gap-3">
           <ProductSearch ref={searchRef} onPick={pick} />
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-semibold">Costos</span>
@@ -584,7 +639,7 @@ function Reception({
                   variant="outline"
                   className="h-11"
                   onClick={() =>
-                    update((current) => ({
+                    edit((current) => ({
                       ...current,
                       lines: current.lines.map((l) => ({
                         ...l,
@@ -600,22 +655,31 @@ function Reception({
           </div>
         </div>
 
-        {scanNotice && (
+        {scanNotice && (scanNotice.kind !== 'busy' || busy) && (
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-paper-note px-3 py-2 text-sm"
           >
-            {scanNotice.kind === 'unknown' ? (
-              <p className="min-w-0 break-words">
-                El código{' '}
-                <span className="font-mono">{scanNotice.code}</span> no está en
-                tu catálogo.
-              </p>
-            ) : (
-              <p className="min-w-0 break-words">
-                {scanNotice.name} está inactivo y no se agregó.
-              </p>
-            )}
+            <p className="min-w-0 break-words">
+              {scanNotice.kind === 'unknown' && (
+                <>
+                  El código{' '}
+                  <span className="font-mono">{scanNotice.code}</span> no está en
+                  tu catálogo.
+                </>
+              )}
+              {scanNotice.kind === 'failed' && (
+                <>
+                  No pudimos consultar el código{' '}
+                  <span className="font-mono">{scanNotice.code}</span>. Vuelve a
+                  escanearlo.
+                </>
+              )}
+              {scanNotice.kind === 'inactive' &&
+                `${scanNotice.name} está inactivo y no se agregó.`}
+              {scanNotice.kind === 'busy' &&
+                'Espera a que termine el registro antes de escanear.'}
+            </p>
             <span className="flex gap-2">
               {scanNotice.kind === 'unknown' && canManage && (
                 <Button
@@ -642,38 +706,40 @@ function Reception({
           </div>
         )}
 
-        {draft.lines.length > 0 ? (
-          <PurchaseLines
-            lines={draft.lines}
-            costsIncludeTax={draft.costsIncludeTax}
-            errors={errors.lines}
-            products={products}
-            today={today}
-            compact={compact}
-            expandedKey={expandedKey}
-            onExpand={setExpandedKey}
-            onPatch={patchLine}
-            onPresentation={changePresentation}
-            onLotBlur={(line) => void fillExpiry(line)}
-            onRemove={(key) => {
-              update((current) => ({
-                ...current,
-                lines: current.lines.filter((l) => l.key !== key),
-              }))
-              if (
-                notice?.kind === 'lot_conflict' &&
-                notice.lineKey === key
-              ) {
-                submission.setNotice(null)
-              }
-              searchRef.current?.focus()
-            }}
-          />
-        ) : (
-          <p className="rounded-xl border border-dashed border-border-strong/50 px-4 py-10 text-center text-sm text-muted-foreground">
-            Busca un producto o pasa su código por el lector.
-          </p>
-        )}
+        <div inert={busy}>
+          {draft.lines.length > 0 ? (
+            <PurchaseLines
+              lines={draft.lines}
+              costsIncludeTax={draft.costsIncludeTax}
+              errors={errors.lines}
+              products={products}
+              today={today}
+              compact={compact}
+              expandedKey={expandedKey}
+              onExpand={setExpandedKey}
+              onPatch={patchLine}
+              onPresentation={changePresentation}
+              onLotBlur={(line) => void fillExpiry(line)}
+              onRemove={(key) => {
+                edit((current) => ({
+                  ...current,
+                  lines: current.lines.filter((l) => l.key !== key),
+                }))
+                if (
+                  notice?.kind === 'lot_conflict' &&
+                  notice.lineKey === key
+                ) {
+                  submission.setNotice(null)
+                }
+                searchRef.current?.focus()
+              }}
+            />
+          ) : (
+            <p className="rounded-xl border border-dashed border-border-strong/50 px-4 py-10 text-center text-sm text-muted-foreground">
+              Busca un producto o pasa su código por el lector.
+            </p>
+          )}
+        </div>
         {errors.header.lines && (
           <p role="alert" className="text-sm text-destructive">
             {errors.header.lines}
@@ -686,25 +752,35 @@ function Reception({
 
       <div className="sticky bottom-0 z-20 border-t border-border bg-card">
         <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-2 px-3 py-3 sm:px-5">
-          {notice && notice.kind !== 'duplicate_invoice' && (
+          {(footerNotice || unconfirmed) && (
             <div
               role="alert"
               className="flex flex-wrap items-center gap-3 rounded-lg bg-destructive-tint px-3 py-2 text-sm"
             >
-              <p className="min-w-0 break-words">
-                {notice.kind === 'message' && notice.text}
-                {notice.kind === 'unknown' &&
-                  'No pudimos confirmar si quedó registrada. Reintenta: no se duplicará.'}
-                {notice.kind === 'lot_conflict' &&
-                  `El lote ${notice.lotCode} ya está registrado con vencimiento ${formatShortDate(notice.expiresOn)}`}
-              </p>
-              {notice.kind === 'lot_conflict' && (
+              <div className="min-w-0 break-words">
+                {unconfirmed && (
+                  <p>
+                    No pudimos confirmar si quedó registrada. Reintenta: no se
+                    duplicará.
+                  </p>
+                )}
+                {footerNotice?.kind === 'message' && <p>{footerNotice.text}</p>}
+                {footerNotice?.kind === 'lot_conflict' && (
+                  <p>
+                    {`El lote ${footerNotice.lotCode} ya está registrado con vencimiento ${formatShortDate(footerNotice.expiresOn)}`}
+                  </p>
+                )}
+              </div>
+              {footerNotice?.kind === 'lot_conflict' && (
                 <Button
                   variant="outline"
                   className="h-11"
+                  disabled={busy}
                   onClick={() => {
-                    patchLine(notice.lineKey, { expiresOn: notice.expiresOn })
-                    focusLine(notice.lineKey, 'expiresOn')
+                    patchLine(footerNotice.lineKey, {
+                      expiresOn: footerNotice.expiresOn,
+                    })
+                    focusLine(footerNotice.lineKey, 'expiresOn')
                   }}
                 >
                   Usar esa fecha
@@ -737,16 +813,15 @@ function Reception({
               <Button
                 variant="ghost"
                 className="h-11"
-                disabled={isSubmitting}
-                onClick={() =>
-                  draft.lines.length ? setConfirmDiscard(true) : discard()
-                }
+                disabled={busy}
+                onClick={requestDiscard}
               >
+                {isChecking && <Spinner data-icon="inline-start" />}
                 Descartar
               </Button>
               <Button
                 className="h-11 px-4"
-                disabled={isSubmitting}
+                disabled={busy}
                 onClick={() => void submission.submit()}
               >
                 {isSubmitting && <Spinner data-icon="inline-start" />}
@@ -757,18 +832,45 @@ function Reception({
         </div>
       </div>
 
-      <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+      <AlertDialog
+        open={confirmDiscard !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDiscard(null)
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>¿Descartar esta compra?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {confirmDiscard === 'unverified'
+                ? 'Esta compra puede estar ya guardada'
+                : '¿Descartar esta compra?'}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Se borra todo lo que escribiste. No se puede deshacer.
+              {confirmDiscard === 'unverified'
+                ? 'No pudimos verificar si ya entró a tu inventario. Si la descartas y la registras de nuevo, puede quedar duplicada.'
+                : 'Se borra todo lo que escribiste. No se puede deshacer.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Seguir editando</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={discard}>
-              Descartar compra
+            {confirmDiscard === 'unverified' && (
+              <Button
+                variant="outline"
+                disabled={isChecking}
+                onClick={() => void verifyThenDiscard()}
+              >
+                {isChecking && <Spinner data-icon="inline-start" />}
+                Verificar estado
+              </Button>
+            )}
+            <AlertDialogAction
+              variant="destructive"
+              disabled={isChecking}
+              onClick={discard}
+            >
+              {confirmDiscard === 'unverified'
+                ? 'Descartar de todas formas'
+                : 'Descartar compra'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

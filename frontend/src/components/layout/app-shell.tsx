@@ -110,8 +110,8 @@ export function AppShell() {
       </a>
 
       {/* Hybrid TopBar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-3 sm:px-5 backdrop-blur-xs">
-        <div className="flex min-w-0 items-center gap-3 sm:gap-8">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-2 sm:px-5 backdrop-blur-xs">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-8">
           <NavLink
             to="/"
             className="brand-link flex items-center gap-2.5 text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-monte"
@@ -124,7 +124,7 @@ export function AppShell() {
 
           <nav
             aria-label="Principal"
-            className="flex min-w-0 items-center gap-3 overflow-x-auto py-2.5 sm:gap-6"
+            className="flex min-w-0 items-center gap-2.5 overflow-x-auto py-2.5 sm:gap-6"
           >
             <NavLink to="/" end className="top-link max-sm:hidden!">
               Inicio
@@ -178,6 +178,7 @@ export function AppShell() {
             disabled={isLoggingOut}
             onClick={handleLogout}
             aria-label="Cerrar sesión"
+            className="max-sm:relative max-sm:px-1.5 max-sm:after:absolute max-sm:after:-inset-2"
           >
             <LogOutIcon data-icon="inline-start" />
             <span className="hidden sm:inline">Salir</span>
@@ -234,7 +235,7 @@ export function AppShell() {
         >
           {/* Mobile section sub-nav */}
           {section && (
-            <div className="flex items-center gap-2 border-b border-border bg-sidebar px-4 py-2 md:hidden">
+            <div className="flex items-center gap-2 border-b border-border bg-sidebar px-4 py-1 md:hidden">
               {section.items.map(({ to, label, ...item }) => (
                 <NavLink
                   key={to}
@@ -242,8 +243,8 @@ export function AppShell() {
                   end={'end' in item}
                   className={({ isActive }) =>
                     isActive
-                      ? 'rounded-md bg-monte-tint px-3 py-1.5 text-xs font-bold text-monte'
-                      : 'rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground'
+                      ? 'inline-flex min-h-11 items-center rounded-md bg-monte-tint px-3 text-xs font-bold text-monte'
+                      : 'inline-flex min-h-11 items-center rounded-md px-3 text-xs font-medium text-muted-foreground'
                   }
                 >
                   {label}

@@ -27,6 +27,7 @@ export type CreatePurchaseBody =
   components['schemas']['CreatePurchaseInputBody']
 type CreatedPurchase = components['schemas']['PurchaseDetailBody']
 type LookupResult = components['schemas']['LookupResultBody']
+type CatalogProduct = components['schemas']['ProductDetailBody']
 
 export const MAX_LINES = 200
 
@@ -107,8 +108,62 @@ export function incrementQuantity(raw: string): string {
 
 export function hasUnsavedData(draft: PurchaseDraft): boolean {
   return Boolean(
-    draft.lines.length || draft.supplierId || draft.invoiceNumber.trim(),
+    draft.unconfirmed ||
+      draft.lines.length ||
+      draft.supplierId ||
+      draft.invoiceNumber.trim(),
   )
+}
+
+/**
+ * Updates the lines whose presentation now holds a different number of base
+ * units, and names their products. The quantities typed against the old factor
+ * must be reviewed before posting.
+ */
+export function syncConversionFactors(
+  draft: PurchaseDraft,
+  products: ReadonlyMap<string, CatalogProduct>,
+): { draft: PurchaseDraft; changed: string[] } {
+  const changed = new Set<string>()
+  const lines = draft.lines.map((line) => {
+    const current = products
+      .get(line.productId)
+      ?.presentations?.find((p) => p.id === line.presentationId)
+    if (
+      !current ||
+      parseDecimalToMilli(current.conversion_factor) ===
+        parseDecimalToMilli(line.conversionFactor)
+    ) {
+      return line
+    }
+    changed.add(line.productName)
+    return {
+      ...line,
+      presentationName: current.name,
+      conversionFactor: current.conversion_factor,
+    }
+  })
+  return changed.size
+    ? { draft: { ...draft, lines }, changed: [...changed] }
+    : { draft, changed: [] }
+}
+
+export type PurchaseLookup<T> =
+  | { kind: 'found'; purchase: T }
+  | { kind: 'absent' }
+  | { kind: 'unreachable'; error: unknown }
+
+/** Finds out whether an unconfirmed submission posted. Only a 404 says no. */
+export async function lookUpSubmission<T>(
+  get: () => Promise<T>,
+): Promise<PurchaseLookup<T>> {
+  try {
+    return { kind: 'found', purchase: await get() }
+  } catch (error) {
+    return (error as { statusCode?: number } | null)?.statusCode === 404
+      ? { kind: 'absent' }
+      : { kind: 'unreachable', error }
+  }
 }
 
 export function lineIncludesTax(

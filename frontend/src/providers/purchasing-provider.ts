@@ -19,6 +19,8 @@ export type PurchaseQuery = NonNullable<
 >
 
 const CREATE_TIMEOUT_MS = 20_000
+// The purchase form stays locked while these reads are pending.
+const READ_TIMEOUT_MS = 15_000
 
 export type SupplierQuery = {
   search?: string
@@ -104,7 +106,8 @@ export async function listPurchases(query: PurchaseQuery) {
   return data
 }
 
-export const getPurchase = getPurchaseDetail
+export const getPurchase = (id: string) =>
+  getPurchaseDetail(id, AbortSignal.timeout(READ_TIMEOUT_MS))
 
 /**
  * The received purchase of this supplier that carries the invoice number,
@@ -166,6 +169,7 @@ export async function searchCatalog(
 export async function getProduct(id: string): Promise<ProductDetail> {
   const { data, error, response } = await apiClient.GET('/products/{id}', {
     params: { path: { id } },
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
   })
   if (!response.ok || !data) {
     throw toHttpError(response.status, error, 'No pudimos cargar el producto.')

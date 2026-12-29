@@ -10,12 +10,17 @@ import {
   buildPurchaseBody,
   type DraftErrors,
   hasErrors,
+  lookUpSubmission,
   matchesPurchase,
   NO_ERRORS,
   type PurchaseDraft,
+  syncConversionFactors,
   validateDraft,
 } from '@/lib/purchase-draft'
-import { getCatalogErrorStatus } from '@/providers/data-provider'
+import {
+  getCatalogErrorStatus,
+  type ProductDetail,
+} from '@/providers/data-provider'
 import type { PurchaseDetail } from '@/providers/inventory-provider'
 import {
   createPurchase,
@@ -26,7 +31,6 @@ import {
 
 export type SubmissionNotice =
   | { kind: 'message'; text: string }
-  | { kind: 'unknown' }
   | { kind: 'duplicate_invoice'; invoice: string }
   | { kind: 'lot_conflict'; lineKey: string; lotCode: string; expiresOn: string }
 
@@ -34,6 +38,8 @@ const GENERIC = 'No pudimos registrar la compra. Revisa los datos.'
 const MANY_LOCATIONS =
   'Este negocio tiene varias sedes y Kipu aún no permite elegir una aquí.'
 const CATALOG_CHANGED = 'El catálogo cambió. Revisa y vuelve a registrar.'
+const UNCHECKED_PRESENTATIONS =
+  'No pudimos revisar las presentaciones. Revisa tu conexión y vuelve a registrar.'
 
 const LINE_PROBLEMS = {
   presentation_id: [
@@ -90,10 +96,13 @@ export function usePurchaseSubmission({
   store,
   onErrors,
   refreshProducts,
+  loadProducts,
 }: {
   store: ReturnType<typeof usePurchaseDraft>
   onErrors: (errors: DraftErrors) => void
   refreshProducts: () => Promise<void>
+  /** Reads the catalog as it is now, rejecting when it cannot. */
+  loadProducts: (ids: string[]) => Promise<Map<string, ProductDetail>>
 }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -102,6 +111,8 @@ export function usePurchaseSubmission({
   const { showSuccess, showError } = useKipuToast()
   const [notice, setNotice] = useState<SubmissionNotice | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isChecking, setIsChecking] = useState(false)
+  // Covers both posting and looking up: the draft must not change meanwhile.
   const isSubmittingRef = useRef(false)
   const mounted = useRef(true)
 
@@ -153,7 +164,6 @@ export function usePurchaseSubmission({
         resolveExisting(posted, await getPurchase(posted.id))
       } catch {
         setUnconfirmed(true)
-        setNotice({ kind: 'unknown' })
       }
       return
     }
@@ -189,11 +199,9 @@ export function usePurchaseSubmission({
 
   const handleFailure = async (err: unknown, posted: PurchaseDraft) => {
     const status = getCatalogErrorStatus(err)
-    // No answer, or the server failed midway: the purchase may have posted.
-    if (status === undefined || status >= 500 || status === 408) {
-      setNotice({ kind: 'unknown' })
-      return
-    }
+    // No answer, or the server failed midway: the purchase may have posted,
+    // so the draft stays unconfirmed.
+    if (status === undefined || status >= 500 || status === 408) return
     setUnconfirmed(false)
     if (status === 401) {
       checkError(err)
@@ -218,6 +226,27 @@ export function usePurchaseSubmission({
     }
   }
 
+  /** False when the posting must not go ahead. */
+  const presentationsUnchanged = async (posted: PurchaseDraft) => {
+    let products: Map<string, ProductDetail>
+    try {
+      products = await loadProducts([
+        ...new Set(posted.lines.map((l) => l.productId)),
+      ])
+    } catch (err) {
+      if (getCatalogErrorStatus(err) === 401) checkError(err)
+      else message(UNCHECKED_PRESENTATIONS)
+      return false
+    }
+    const { changed } = syncConversionFactors(posted, products)
+    if (changed.length === 0) return true
+    store.update((draft) => syncConversionFactors(draft, products).draft)
+    message(
+      `Cambió la presentación de ${changed.join(', ')}. Revisa las cantidades y vuelve a registrar.`,
+    )
+    return false
+  }
+
   const submit = async () => {
     if (isSubmittingRef.current) return
     const posted = store.getDraft()
@@ -234,18 +263,25 @@ export function usePurchaseSubmission({
     onErrors(NO_ERRORS)
     try {
       if (posted.unconfirmed) {
-        try {
-          resolveExisting(posted, await getPurchase(posted.id))
+        const lookup = await lookUpSubmission(() => getPurchase(posted.id))
+        if (lookup.kind === 'found') {
+          resolveExisting(posted, lookup.purchase)
           return
-        } catch (err) {
-          if (getCatalogErrorStatus(err) !== 404) throw err
         }
+        if (lookup.kind === 'unreachable') {
+          // Still unconfirmed, whatever the reason the lookup failed.
+          if (getCatalogErrorStatus(lookup.error) === 401) {
+            checkError(lookup.error)
+          }
+          return
+        }
+        setUnconfirmed(false)
         if (hasErrors(errors)) {
-          setUnconfirmed(false)
           onErrors(errors)
           return
         }
       }
+      if (!(await presentationsUnchanged(posted))) return
       // Saved before the request, so a reload mid-flight still checks first.
       setUnconfirmed(true)
       const created = await createPurchase(buildPurchaseBody(posted))
@@ -258,5 +294,42 @@ export function usePurchaseSubmission({
     }
   }
 
-  return { submit, isSubmitting, notice, setNotice }
+  /**
+   * Before discarding an unconfirmed draft. A purchase that did post is opened;
+   * otherwise the answer says how safe discarding is.
+   */
+  const checkUnconfirmed = async () => {
+    if (isSubmittingRef.current) return null
+    isSubmittingRef.current = true
+    setIsChecking(true)
+    try {
+      const { id } = store.getDraft()
+      const lookup = await lookUpSubmission(() => getPurchase(id))
+      if (lookup.kind === 'found') {
+        openPurchase(id)
+        showSuccess('La compra sí había quedado registrada')
+      } else if (lookup.kind === 'absent') {
+        setUnconfirmed(false)
+      } else if (getCatalogErrorStatus(lookup.error) === 401) {
+        checkError(lookup.error)
+      }
+      return lookup.kind
+    } finally {
+      isSubmittingRef.current = false
+      if (mounted.current) setIsChecking(false)
+    }
+  }
+
+  /** As of now, for events that arrive before the next render. */
+  const isBusy = () => isSubmittingRef.current
+
+  return {
+    submit,
+    checkUnconfirmed,
+    isBusy,
+    isSubmitting,
+    isChecking,
+    notice,
+    setNotice,
+  }
 }

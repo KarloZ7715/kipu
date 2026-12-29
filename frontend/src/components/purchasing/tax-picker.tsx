@@ -32,7 +32,7 @@ export function TaxPicker({
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={`IVA de ${line.productName}: ${label}`}
+        aria-label={`Impuesto de ${line.productName}: ${label}`}
         aria-invalid={invalid}
         className="flex h-10 w-full items-center justify-between gap-1 rounded-lg border border-input bg-card px-2.5 text-sm tabular-nums outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive max-md:h-11"
       >
@@ -82,7 +82,9 @@ export function TaxPicker({
         )}
         {taxTypeAllowsIncludesTax(line.taxType) && (
           <label className="flex min-h-11 cursor-pointer items-center justify-between gap-2 border-t border-border px-2">
-            Este costo ya trae el IVA
+            {line.taxType === 'inc'
+              ? 'Este costo ya trae el impoconsumo'
+              : 'Este costo ya trae el IVA'}
             <Switch
               checked={lineIncludesTax(line, costsIncludeTax)}
               onCheckedChange={(checked) =>

@@ -73,6 +73,9 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
     retry: false,
   })
 
+  // Only a hand-edited URL gets here: the date filter keeps the range in order.
+  const badRange = Boolean(from && to && from > to)
+
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: ['purchases', search, supplierId, from, to, page],
     queryFn: () =>
@@ -84,6 +87,7 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
         limit: PAGE_SIZE,
         offset: (page - 1) * PAGE_SIZE,
       }),
+    enabled: !badRange,
     retry: false,
   })
   useEffect(() => {
@@ -91,6 +95,8 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
   }, [error, checkError])
 
   const items = data?.items ?? []
+  const pastLastPage =
+    page > 1 && Boolean(data?.total) && page > Math.ceil(data!.total / PAGE_SIZE)
   const filtered = Boolean(search || supplierId || from || to)
   const open = (id: string) => update({ compra: id }, { replace: false })
   const clear = () => {
@@ -113,7 +119,7 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
         <Button
           nativeButton={false}
           render={<Link to="/compras/nueva" />}
-          className="h-10"
+          className="h-10 max-md:h-11"
         >
           <PlusIcon data-icon="inline-start" />
           Nueva compra
@@ -136,7 +142,7 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
             maxLength={64}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            className="h-10 pl-9 font-mono"
+            className="h-10 pl-9 font-mono max-md:h-11"
           />
         </div>
         <label htmlFor="purchases-supplier" className="sr-only">
@@ -170,7 +176,23 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
       </search>
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-2xs">
-        {isError ? (
+        {badRange || pastLastPage ? (
+          <div className="kx-blank" role="alert">
+            <h2 className="text-base font-bold text-foreground">
+              {badRange
+                ? 'La fecha inicial es posterior a la final'
+                : 'Esa página no existe'}
+            </h2>
+            <Button
+              variant="outline"
+              size="lg"
+              className="mt-4"
+              onClick={badRange ? clear : () => update({ page: null })}
+            >
+              {badRange ? 'Limpiar filtros' : 'Ir a la página 1'}
+            </Button>
+          </div>
+        ) : isError ? (
           <ListError
             message="No pudimos cargar las compras."
             onRetry={() => refetch()}
@@ -329,14 +351,16 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
             </ul>
           </>
         )}
-        <Pager
-          page={page}
-          total={data?.total ?? 0}
-          pageSize={PAGE_SIZE}
-          onPageChange={(next) =>
-            update({ page: next > 1 ? String(next) : null })
-          }
-        />
+        {!badRange && !pastLastPage && (
+          <Pager
+            page={page}
+            total={data?.total ?? 0}
+            pageSize={PAGE_SIZE}
+            onPageChange={(next) =>
+              update({ page: next > 1 ? String(next) : null })
+            }
+          />
+        )}
       </div>
 
       <PurchaseDetailSheet

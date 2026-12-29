@@ -42,7 +42,7 @@ export function ProductSearch({
     close: () => setOpen(false),
   }))
 
-  const { data, isError } = useQuery({
+  const { data, isError, fetchStatus } = useQuery({
     queryKey: ['catalog-search', search],
     queryFn: ({ signal }) => searchCatalog(search, signal),
     enabled: Boolean(search),
@@ -106,7 +106,9 @@ export function ProductSearch({
                 ? 'No pudimos buscar. Intenta de nuevo.'
                 : current
                   ? 'No hay productos con ese nombre o código.'
-                  : 'Buscando…'}
+                  : fetchStatus === 'paused'
+                    ? 'Sin conexión. No podemos buscar productos ahora.'
+                    : 'Buscando…'}
             </Combobox.Empty>
             <Combobox.List className="max-h-[min(22rem,var(--available-height))] overflow-y-auto overscroll-contain">
               {(group: Group) => (

@@ -8,6 +8,7 @@ import {
   PurchaseReversalView,
 } from '@/components/inventory/purchase-reversal-view'
 import { PurchaseSheetHeader } from '@/components/inventory/purchase-sheet-header'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -28,6 +29,7 @@ import { cn } from '@/lib/utils'
 import type { Principal } from '@/providers/auth-provider'
 import {
   getPurchaseDetail,
+  type PurchaseDetail,
   type ReversalBalance,
 } from '@/providers/inventory-provider'
 
@@ -263,90 +265,14 @@ function PurchaseViews({
                 </div>
               )}
 
-              <div className="-mx-3 overflow-x-auto">
-                <table className="kx-purchase-lines w-full border-separate border-spacing-0 text-sm">
-                  <thead>
-                    <tr>
-                      <th scope="col">Producto</th>
-                      <th scope="col" className="kx-r">
-                        Cantidad
-                      </th>
-                      <th scope="col" className="kx-r">
-                        Costo
-                      </th>
-                      <th scope="col" className="kx-r">
-                        Total
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.items.map((item) => {
-                      const isHere = hasMovementLine
-                        ? item.movement_id === movementId
-                        : item.product_id === currentProductId
-                      const presQty = formatQuantityParts(item.quantity).text
-                      const baseQty = formatQuantityParts(
-                        item.base_quantity,
-                      ).text
-                      const unitShort = getBaseUnitShortLabel(
-                        item.base_unit as BaseUnit,
-                      )
-                      const multiUnit = isMultiUnitFactor(
-                        item.conversion_factor,
-                      )
-                      const baseUnitCost = multiUnit
-                        ? formatUnitCostParts(item.base_unit_cost)
-                        : null
-
-                      return (
-                        <tr key={item.id} data-here={isHere ? '' : undefined}>
-                          <td>
-                            {isHere && (
-                              <span className="kx-here">Este producto</span>
-                            )}
-                            <span className="font-semibold text-foreground">
-                              {item.product_name}
-                            </span>
-                            <small>{item.presentation_name}</small>
-                            {item.lot_code && (
-                              <small>
-                                Lote{' '}
-                                <span className="font-mono">{item.lot_code}</span>
-                                {item.expires_on &&
-                                  `, vence ${formatShortDate(item.expires_on)}`}
-                              </small>
-                            )}
-                            <small>{taxTag(item.tax_type, item.tax_rate)}</small>
-                          </td>
-                          <td className="kx-r">
-                            {presQty}
-                            {multiUnit && (
-                              <small>
-                                son {baseQty}&nbsp;{unitShort}
-                              </small>
-                            )}
-                          </td>
-                          <td className="kx-r">
-                            {formatCop(item.unit_cost_cents)}
-                            {baseUnitCost && (
-                              <small>
-                                {baseUnitCost.whole}
-                                <span className="text-muted-foreground">
-                                  {baseUnitCost.cents}
-                                </span>{' '}
-                                por&nbsp;{unitShort}
-                              </small>
-                            )}
-                          </td>
-                          <td className="kx-r font-semibold text-foreground">
-                            {formatCop(item.line_total_cents)}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <PurchaseItems
+                items={data.items}
+                isHere={(item) =>
+                  hasMovementLine
+                    ? item.movement_id === movementId
+                    : item.product_id === currentProductId
+                }
+              />
 
               <dl className="flex flex-col gap-1 border-t border-border pt-3.5 text-sm tabular-nums">
                 {[
@@ -388,5 +314,147 @@ function PurchaseViews({
         </>
       )}
     </div>
+  )
+}
+
+type Item = PurchaseDetail['items'][number]
+
+/** The wording and figures of a line, shared by the cards and the table. */
+function describeItem(item: Item) {
+  const unitShort = getBaseUnitShortLabel(item.base_unit as BaseUnit)
+  const multiUnit = isMultiUnitFactor(item.conversion_factor)
+  return {
+    quantity: formatQuantityParts(item.quantity).text,
+    baseQuantity: multiUnit
+      ? `son ${formatQuantityParts(item.base_quantity).text}\u00a0${unitShort}`
+      : null,
+    baseUnitCost: multiUnit ? formatUnitCostParts(item.base_unit_cost) : null,
+    unitShort,
+    lot: item.lot_code && (
+      <>
+        Lote <span className="font-mono">{item.lot_code}</span>
+        {item.expires_on && `, vence ${formatShortDate(item.expires_on)}`}
+      </>
+    ),
+    tax: taxTag(item.tax_type, item.tax_rate),
+  }
+}
+
+/** Stacked cards on a phone, a four-column table from sm up. */
+function PurchaseItems({
+  items,
+  isHere,
+}: {
+  items: Item[]
+  isHere: (item: Item) => boolean
+}) {
+  return (
+    <>
+      <ul className="flex flex-col gap-2.5 sm:hidden">
+        {items.map((item) => {
+          const line = describeItem(item)
+          const here = isHere(item)
+          return (
+            <li
+              key={item.id}
+              className={cn(
+                'rounded-lg border border-border p-3 text-sm tabular-nums',
+                here ? 'bg-paper-note' : 'bg-card',
+              )}
+            >
+              {here && <span className="kx-here">Este producto</span>}
+              <p className="font-semibold break-words text-foreground">
+                {item.product_name}
+              </p>
+              <p className="text-xs break-words text-muted-foreground">
+                {item.presentation_name}
+              </p>
+              {line.lot && (
+                <p className="text-xs break-words text-muted-foreground">
+                  {line.lot}
+                </p>
+              )}
+              <Badge variant="outline" className="mt-1">
+                {line.tax}
+              </Badge>
+              <div className="mt-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1 border-t border-border/60 pt-2">
+                <div className="min-w-0">
+                  <p>
+                    {line.quantity} × {formatCop(item.unit_cost_cents)}
+                  </p>
+                  {line.baseQuantity && line.baseUnitCost && (
+                    <p className="text-xs text-muted-foreground">
+                      {line.baseQuantity} a {line.baseUnitCost.whole}
+                      {line.baseUnitCost.cents} por&nbsp;{line.unitShort}
+                    </p>
+                  )}
+                </div>
+                <p className="ml-auto font-bold text-foreground">
+                  <span className="sr-only">Total </span>
+                  {formatCop(item.line_total_cents)}
+                </p>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+
+      <div className="-mx-3 hidden overflow-x-auto sm:block">
+        <table className="kx-purchase-lines w-full border-separate border-spacing-0 text-sm">
+          <thead>
+            <tr>
+              <th scope="col">Producto</th>
+              <th scope="col" className="kx-r">
+                Cantidad
+              </th>
+              <th scope="col" className="kx-r">
+                Costo
+              </th>
+              <th scope="col" className="kx-r">
+                Total
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => {
+              const line = describeItem(item)
+              const here = isHere(item)
+              return (
+                <tr key={item.id} data-here={here ? '' : undefined}>
+                  <td>
+                    {here && <span className="kx-here">Este producto</span>}
+                    <span className="font-semibold text-foreground">
+                      {item.product_name}
+                    </span>
+                    <small>{item.presentation_name}</small>
+                    {line.lot && <small>{line.lot}</small>}
+                    <small>{line.tax}</small>
+                  </td>
+                  <td className="kx-r">
+                    {line.quantity}
+                    {line.baseQuantity && <small>{line.baseQuantity}</small>}
+                  </td>
+                  <td className="kx-r">
+                    {formatCop(item.unit_cost_cents)}
+                    {line.baseUnitCost && (
+                      <small>
+                        {line.baseUnitCost.whole}
+                        <span className="text-muted-foreground">
+                          {line.baseUnitCost.cents}
+                        </span>{' '}
+                        por&nbsp;{line.unitShort}
+                      </small>
+                    )}
+                  </td>
+                  <td className="kx-r font-semibold text-foreground">
+                    {formatCop(item.line_total_cents)}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   )
 }
