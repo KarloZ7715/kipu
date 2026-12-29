@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { PaperNote, ReasonField } from '@/components/inventory/form-parts'
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
@@ -124,6 +124,14 @@ function BalanceForm({
   const costRef = useRef<HTMLInputElement | null>(null)
   const reasonRef = useRef<HTMLInputElement | null>(null)
   const balanceRef = useRef<HTMLButtonElement | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const { batches, requires_lot: byLot } = stock
   const unit = getBaseUnitShortLabel(stock.base_unit)
@@ -219,7 +227,7 @@ function BalanceForm({
       )
       showPriceUpdated({ title: 'Costo corregido', ...pair })
       refreshStock()
-      onSaved(pair.after)
+      if (mountedRef.current) onSaved(pair.after)
     } catch (err) {
       const { statusCode, problemErrors } = err as Partial<CatalogHttpError>
       const conflict = statusCode === 409 ? problemErrors?.[0] : undefined
@@ -240,8 +248,10 @@ function BalanceForm({
               ),
             },
         )
+        refreshStock()
+        if (!mountedRef.current) return
         const latestMicros = parseApiDecimalToMicros(latest)
-        const formatted = formatCostMicros(latestMicros)
+        const formatted = formatCostPair(currentRaw, latest).after
         if (latestMicros === next) {
           setAlreadySaved(formatted)
           setNotice(
@@ -253,21 +263,26 @@ function BalanceForm({
           )
         }
       } else if (conflict?.location === 'body.batch_id') {
+        refreshStock()
         await reload()
+        if (!mountedRef.current) return
         pickBalance(null)
         setSubmitted(false)
         setNotice(
           'Cambió el control por lotes de este producto. Elige de nuevo qué corregir.',
         )
       } else if (!statusCode || statusCode >= 500) {
+        refreshStock()
+        if (!mountedRef.current) return
         setNotice(
           'No pudimos confirmar si se guardó. Intenta de nuevo: la corrección no se aplicará dos veces.',
         )
       } else {
+        if (!mountedRef.current) return
         setNotice('No pudimos corregir el costo. Intenta de nuevo.')
       }
     } finally {
-      setPending(false)
+      if (mountedRef.current) setPending(false)
     }
   }
 
@@ -407,16 +422,21 @@ function BalanceForm({
         )}
 
         <div className="rounded-lg border border-border bg-background p-4">
-          <div className="grid grid-cols-[1fr_auto_1.3fr] items-end gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto_1.3fr] sm:items-end">
             <div>
               <p className="text-xs text-muted-foreground">Hoy</p>
-              <p className="flex h-11 items-center text-[22px] font-medium text-foreground tabular-nums">
-                {current !== null ? formatCostMicros(current) : '—'}
+              <p className="flex items-center text-[22px] font-medium text-foreground tabular-nums sm:h-11">
+                {current !== null && currentRaw
+                  ? next !== null && !unchanged
+                    ? formatCostPair(currentRaw, formatMicrosToApiDecimal(next))
+                        .before
+                    : formatCostMicros(current)
+                  : '—'}
               </p>
             </div>
             <span
               aria-hidden="true"
-              className="flex h-11 items-center text-muted-foreground"
+              className="hidden h-11 items-center text-muted-foreground sm:flex"
             >
               →
             </span>
@@ -453,7 +473,7 @@ function BalanceForm({
             </Field>
           </div>
           {costError && (
-            <FieldError id={`${costId}-error`} className="mt-2 text-right">
+            <FieldError id={`${costId}-error`} className="mt-2 sm:text-right">
               {costError}
             </FieldError>
           )}
@@ -475,7 +495,12 @@ function BalanceForm({
       </div>
 
       <div className={cn(footerClass, footerClassName)}>
-        <Button variant="outline" size="lg" onClick={onCancel}>
+        <Button
+          variant="outline"
+          size="lg"
+          disabled={pending}
+          onClick={onCancel}
+        >
           Cancelar
         </Button>
         {alreadySaved ? (

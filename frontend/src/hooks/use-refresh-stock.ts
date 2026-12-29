@@ -7,14 +7,14 @@ export function useRefreshStock() {
   const invalidate = useInvalidate()
 
   return () => {
-    for (const key of [
-      'product-kardex',
-      'product-batches',
-      'purchase-detail',
-      'purchase-reversal-preview',
-    ]) {
+    for (const key of ['product-kardex', 'product-batches', 'purchase-detail']) {
       void queryClient.invalidateQueries({ queryKey: [key] })
     }
+    // Avoid refetching an active preview right before it unmounts (which would 409).
+    void queryClient.invalidateQueries({
+      queryKey: ['purchase-reversal-preview'],
+      refetchType: 'none',
+    })
     void invalidate({ resource: 'products', invalidates: ['all'] })
   }
 }

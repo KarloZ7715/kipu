@@ -8,17 +8,19 @@ export function PurchaseSheetHeader({
   description,
   back,
   focusTitle,
+  focusKey,
 }: {
   title: ReactNode
   description: ReactNode
   back?: { label: string; onClick: () => void }
   focusTitle: boolean
+  focusKey?: string
 }) {
   const titleRef = useRef<HTMLHeadingElement | null>(null)
 
   useEffect(() => {
     if (focusTitle) titleRef.current?.focus()
-  }, [focusTitle])
+  }, [focusTitle, focusKey])
 
   return (
     <SheetHeader className="shrink-0 gap-1 border-b border-border bg-card px-5 py-4 pr-12">

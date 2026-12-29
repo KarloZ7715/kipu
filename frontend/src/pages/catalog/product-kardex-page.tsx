@@ -571,7 +571,7 @@ export function ProductKardexPage() {
   const batchesQuery = useQuery({
     queryKey: ['product-batches', productId],
     queryFn: () => getProductBatches(productId!),
-    enabled: Boolean(canSeeCosts && productId && !isNotFound),
+    enabled: Boolean(canAccess && productId && !isNotFound),
     retry: false,
   })
   const lotCodes = new Map(
@@ -755,9 +755,8 @@ export function ProductKardexPage() {
     !typeFilter &&
     !showingAllSedes &&
     page === 1 &&
-    // Each lot has its own average, so one figure would mislead.
-    !batchesQuery.isLoading &&
-    !batchesQuery.data?.requires_lot &&
+    // Each lot has its own average, so require a confirmed non-lot product.
+    Boolean(batchesQuery.data && !batchesQuery.data.requires_lot) &&
     data.items[0]?.cost?.avg_cost_after
       ? data.items[0].cost.avg_cost_after
       : null

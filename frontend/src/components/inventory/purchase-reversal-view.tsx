@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PaperNote, ReasonField } from '@/components/inventory/form-parts'
 import { PurchaseSheetHeader } from '@/components/inventory/purchase-sheet-header'
 import { Button } from '@/components/ui/button'
@@ -52,16 +52,58 @@ export function PurchaseReversalView({
   const [reason, setReason] = useState('')
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [resolvedConflict, setResolvedConflict] = useState<unknown>(null)
+  const mountedRef = useRef(true)
+  const onAlreadyReversedRef = useRef(onAlreadyReversed)
+
+  useEffect(() => {
+    onAlreadyReversedRef.current = onAlreadyReversed
+  }, [onAlreadyReversed])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const {
     data: plan,
     isError,
+    error: previewError,
     refetch,
   } = useQuery({
     queryKey: ['purchase-reversal-preview', purchase.id],
     queryFn: () => getPurchaseReversalPreview(purchase.id),
     retry: false,
   })
+
+  // If the purchase was reversed elsewhere before opening this view, sync the detail.
+  const previewConflict =
+    isError && (previewError as Partial<CatalogHttpError>)?.statusCode === 409
+  const checkingAlreadyReversed =
+    previewConflict && resolvedConflict !== previewError
+
+  useEffect(() => {
+    if (!previewConflict) return
+    let active = true
+    void getPurchaseDetail(purchase.id)
+      .then((fresh) => {
+        if (!active || !mountedRef.current) return
+        if (fresh.status === 'reversed') {
+          queryClient.setQueryData(['purchase-detail', purchase.id], fresh)
+          refreshStock()
+          onAlreadyReversedRef.current()
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active && mountedRef.current) setResolvedConflict(previewError)
+      })
+    return () => {
+      active = false
+    }
+  }, [previewConflict, previewError, purchase.id, queryClient, refreshStock])
 
   const blocked = plan?.can_reverse === false
   const invoice = purchase.supplier_invoice_number
@@ -70,6 +112,7 @@ export function PurchaseReversalView({
     const { statusCode, problemErrors } = err as Partial<CatalogHttpError>
     if (statusCode === 409 && problemErrors?.length) {
       const { data: fresh } = await refetch()
+      if (!mountedRef.current) return
       setNotice(
         fresh?.can_reverse
           ? 'El inventario cambió. Revisa los valores antes de confirmar.'
@@ -79,6 +122,7 @@ export function PurchaseReversalView({
     }
     if (statusCode === 409) {
       const fresh = await getPurchaseDetail(purchase.id).catch(() => null)
+      if (!mountedRef.current) return
       if (fresh?.status === 'reversed') {
         queryClient.setQueryData(['purchase-detail', purchase.id], fresh)
         refreshStock()
@@ -86,6 +130,7 @@ export function PurchaseReversalView({
         return
       }
     }
+    if (!mountedRef.current) return
     setNotice(
       !statusCode || statusCode >= 500
         ? 'No pudimos confirmar si se reversó. Intenta de nuevo: la compra no se reversará dos veces.'
@@ -103,11 +148,11 @@ export function PurchaseReversalView({
       queryClient.setQueryData(['purchase-detail', purchase.id], reversed)
       refreshStock()
       showSuccess('Compra reversada')
-      onReversed()
+      if (mountedRef.current) onReversed()
     } catch (err) {
       await recover(err)
     } finally {
-      setPending(false)
+      if (mountedRef.current) setPending(false)
     }
   }
 
@@ -115,6 +160,7 @@ export function PurchaseReversalView({
     <form noValidate onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
       <PurchaseSheetHeader
         focusTitle
+        focusKey={blocked ? 'blocked' : 'reversible'}
         back={{ label: 'Volver a la compra', onClick: onBack }}
         title={
           blocked ? 'Esta compra no se puede reversar' : 'Reversar compra'
@@ -137,7 +183,7 @@ export function PurchaseReversalView({
         {notice && <PaperNote>{notice}</PaperNote>}
 
         {!plan ? (
-          isError ? (
+          isError && !checkingAlreadyReversed ? (
             <div role="alert" className="flex flex-col items-start gap-3">
               <p className="text-sm text-foreground">
                 No pudimos revisar si esta compra se puede reversar.
@@ -192,7 +238,12 @@ export function PurchaseReversalView({
           </Button>
         ) : (
           <>
-            <Button variant="outline" size="lg" onClick={onBack}>
+            <Button
+              variant="outline"
+              size="lg"
+              disabled={pending}
+              onClick={onBack}
+            >
               Cancelar
             </Button>
             <Button
@@ -219,74 +270,125 @@ function LotCode({ code }: { code: string }) {
 
 function BeforeAfterTable({ balances }: { balances: ReversalBalance[] }) {
   return (
-    <table className="w-full border-collapse text-sm tabular-nums">
-      <thead className="text-[13px]">
-        <tr>
-          <th scope="colgroup" colSpan={2} className="pb-1 font-bold">
-            Stock
-          </th>
-          <th aria-hidden="true" className="w-3" />
-          <th scope="colgroup" colSpan={2} className="pb-1 font-bold">
-            Costo promedio
-          </th>
-        </tr>
-        <tr className="border-b border-border text-xs text-muted-foreground">
-          <th scope="col" className="px-2 py-1 text-right font-normal">
-            Hoy
-          </th>
-          <th
-            scope="col"
-            className="bg-background px-2 py-1 text-right font-semibold text-foreground"
-          >
-            Queda
-          </th>
-          <th aria-hidden="true" />
-          <th scope="col" className="px-2 py-1 text-right font-normal">
-            Hoy
-          </th>
-          <th
-            scope="col"
-            className="bg-background px-2 py-1 text-right font-semibold text-foreground"
-          >
-            Queda
-          </th>
-        </tr>
-      </thead>
-      {balances.map((b) => {
-        const unit = getBaseUnitShortLabel(b.base_unit)
-        const cost = formatCostPair(
-          b.avg_cost_before,
-          b.avg_cost_after ?? b.avg_cost_before,
-        )
-        return (
-          <tbody key={reversalKey(b)} className="border-b border-border">
-            <tr>
-              <th scope="rowgroup" colSpan={5} className="pt-2.5 text-left">
-                <span className="mr-2 font-bold break-words">
-                  {b.product_name}
-                </span>
+    <>
+      <ul className="flex flex-col gap-2.5 sm:hidden">
+        {balances.map((b) => {
+          const unit = getBaseUnitShortLabel(b.base_unit)
+          const cost = formatCostPair(
+            b.avg_cost_before,
+            b.avg_cost_after ?? b.avg_cost_before,
+          )
+          return (
+            <li
+              key={reversalKey(b)}
+              className="rounded-lg border border-border bg-card p-3 text-sm tabular-nums"
+            >
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <span className="font-bold break-words">{b.product_name}</span>
                 {b.lot_code && <LotCode code={b.lot_code} />}
-              </th>
-            </tr>
-            <tr className="whitespace-nowrap">
-              <td className="px-2 py-1.5 text-right text-muted-foreground">
-                {qtyText(b.quantity_before)} {unit}
-              </td>
-              <td className="bg-background px-2 py-1.5 text-right font-bold">
-                {qtyText(b.quantity_after)} {unit}
-              </td>
-              <td />
-              <td className="px-2 py-1.5 text-right text-muted-foreground">
-                {cost.before}
-              </td>
-              <td className="bg-background px-2 py-1.5 text-right font-bold">
-                {cost.after}
-              </td>
-            </tr>
-          </tbody>
-        )
-      })}
-    </table>
+              </div>
+              <dl className="grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded bg-background/60 px-2.5 py-1.5">
+                  <dt className="text-muted-foreground">Stock</dt>
+                  <dd className="mt-0.5 flex flex-wrap items-baseline gap-1 text-sm">
+                    <span className="text-muted-foreground">
+                      {qtyText(b.quantity_before)} {unit}
+                    </span>
+                    <span aria-hidden="true" className="text-muted-foreground">
+                      →
+                    </span>
+                    <span className="font-bold text-foreground">
+                      {qtyText(b.quantity_after)} {unit}
+                    </span>
+                  </dd>
+                </div>
+                <div className="rounded bg-background/60 px-2.5 py-1.5">
+                  <dt className="text-muted-foreground">Costo promedio</dt>
+                  <dd className="mt-0.5 flex flex-wrap items-baseline gap-1 text-sm">
+                    <span className="text-muted-foreground">{cost.before}</span>
+                    <span aria-hidden="true" className="text-muted-foreground">
+                      →
+                    </span>
+                    <span className="font-bold text-foreground">
+                      {cost.after}
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+            </li>
+          )
+        })}
+      </ul>
+
+      <table className="hidden w-full border-collapse text-sm tabular-nums sm:table">
+        <thead className="text-[13px]">
+          <tr>
+            <th scope="colgroup" colSpan={2} className="pb-1 font-bold">
+              Stock
+            </th>
+            <th aria-hidden="true" className="w-3" />
+            <th scope="colgroup" colSpan={2} className="pb-1 font-bold">
+              Costo promedio
+            </th>
+          </tr>
+          <tr className="border-b border-border text-xs text-muted-foreground">
+            <th scope="col" className="px-2 py-1 text-right font-normal">
+              Hoy
+            </th>
+            <th
+              scope="col"
+              className="bg-background px-2 py-1 text-right font-semibold text-foreground"
+            >
+              Queda
+            </th>
+            <th aria-hidden="true" />
+            <th scope="col" className="px-2 py-1 text-right font-normal">
+              Hoy
+            </th>
+            <th
+              scope="col"
+              className="bg-background px-2 py-1 text-right font-semibold text-foreground"
+            >
+              Queda
+            </th>
+          </tr>
+        </thead>
+        {balances.map((b) => {
+          const unit = getBaseUnitShortLabel(b.base_unit)
+          const cost = formatCostPair(
+            b.avg_cost_before,
+            b.avg_cost_after ?? b.avg_cost_before,
+          )
+          return (
+            <tbody key={reversalKey(b)} className="border-b border-border">
+              <tr>
+                <th scope="rowgroup" colSpan={5} className="pt-2.5 text-left">
+                  <span className="mr-2 font-bold break-words">
+                    {b.product_name}
+                  </span>
+                  {b.lot_code && <LotCode code={b.lot_code} />}
+                </th>
+              </tr>
+              <tr className="whitespace-nowrap">
+                <td className="px-2 py-1.5 text-right text-muted-foreground">
+                  {qtyText(b.quantity_before)} {unit}
+                </td>
+                <td className="bg-background px-2 py-1.5 text-right font-bold">
+                  {qtyText(b.quantity_after)} {unit}
+                </td>
+                <td />
+                <td className="px-2 py-1.5 text-right text-muted-foreground">
+                  {cost.before}
+                </td>
+                <td className="bg-background px-2 py-1.5 text-right font-bold">
+                  {cost.after}
+                </td>
+              </tr>
+            </tbody>
+          )
+        })}
+      </table>
+    </>
   )
 }
 

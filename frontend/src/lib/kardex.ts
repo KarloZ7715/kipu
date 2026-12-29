@@ -242,8 +242,11 @@ export const MAX_COST_MICROS = 999_999_999_999_999_999n
  * Dots are only thousands separators, so "1850.50" is rejected.
  */
 export function parseCostInputToMicros(raw: string): bigint | null {
-  const [intPart = '', fracPart, ...rest] = raw.replace(/[$\s]/g, '').split(',')
-  if (rest.length > 0 || !/^(\d+|\d{1,3}(\.\d{3})+)$/.test(intPart)) return null
+  const trimmed = raw.trim().replace(/^\$\s*/, '')
+  const [intPart = '', fracPart, ...rest] = trimmed.split(',')
+  if (rest.length > 0 || !/^(\d+|[1-9]\d{0,2}(\.\d{3})+)$/.test(intPart)) {
+    return null
+  }
   if (fracPart !== undefined && !/^\d{1,6}$/.test(fracPart)) return null
   const digits = intPart.replace(/\./g, '')
   if (digits.length > 12) return null
@@ -314,9 +317,9 @@ export function formatCostPair(
   }
 }
 
-/** Control characters are rejected by the API, so pasted ones become spaces. */
+/** Control and invisible format characters are rejected or misleading, so replace them. */
 export function sanitizeReason(raw: string): string {
-  return raw.replace(/\p{Cc}/gu, ' ')
+  return raw.replace(/[\p{Cc}\p{Cf}]/gu, ' ')
 }
 
 /** One stock balance of a purchase: a product, or one of its lots, at a location. */
