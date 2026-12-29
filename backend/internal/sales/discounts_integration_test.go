@@ -86,6 +86,27 @@ func TestPercentDiscounts(t *testing.T) {
 	}
 }
 
+// The sale is free, so only its discount is over what JSON numbers can hold.
+func TestDiscountCannotExceedMaxMoney(t *testing.T) {
+	f := seedSalesFixture(t, openTestPool(t), string(pos.TaxRegimeNoResponsable), false)
+	_, luxury := f.createProductAndPresentation(t, "Luxury", sales.MaxMoneyCents, true, "excluido", num(0, -2), num(1000, -3), false)
+	all := "100"
+	one := sales.SaleItemInput{PresentationID: luxury, Quantity: "1"}
+	free := func(in *sales.CreateSaleInput) { in.DiscountPercent = &all }
+
+	if sale, _, err := f.sell(free, one); err != nil || sale.DiscountCents != sales.MaxMoneyCents {
+		t.Fatalf("CreateSale() at the maximum = %d, %v; want %d off", sale.DiscountCents, err, sales.MaxMoneyCents)
+	}
+	_, _, saleErr := f.sell(free, one, one)
+	_, _, lineErr := f.sell(func(*sales.CreateSaleInput) {}, sales.SaleItemInput{PresentationID: luxury, Quantity: "2", DiscountPercent: &all})
+	for field, err := range map[string]error{"items": saleErr, "items[0].quantity": lineErr} {
+		var ve *sales.ValidationError
+		if !errors.As(err, &ve) || ve.Field != field {
+			t.Errorf("CreateSale() error = %v, want a ValidationError at %s", err, field)
+		}
+	}
+}
+
 func TestExpectedTotal(t *testing.T) {
 	f := seedSalesFixture(t, openTestPool(t), string(pos.TaxRegimeNoResponsable), false)
 	_, rice := f.createProductAndPresentation(t, "Rice", 100_100, true, "excluido", num(0, -2), num(1000, -3), false)
@@ -157,7 +178,7 @@ func TestCashierDiscountLimit(t *testing.T) {
 		allowed(t, cashier, func(in *sales.CreateSaleInput) { in.DiscountPercent, in.Payments = &ten, pay(909_000) }, line(rice, 0), line(candy, 0))
 	})
 	t.Run("over the limit", func(t *testing.T) {
-		needsApproval(t, paid(899_998), line(rice, 100_002))
+		needsApproval(t, paid(899_999), line(rice, 100_001))
 		needsApproval(t, func(in *sales.CreateSaleInput) { in.DiscountPercent, in.Payments = &more, pay(899_900) }, line(rice, 0))
 		// The candy is 1% of the sale, but it is free.
 		needsApproval(t, paid(1_000_000), line(rice, 0), line(candy, 10_000))
@@ -173,6 +194,49 @@ func TestCashierDiscountLimit(t *testing.T) {
 		sale, created, err := sales.CreateSale(cashier.ctx, cashier.pool, in)
 		if err != nil || !created || sale.AuthorizedBy == nil || *sale.AuthorizedBy != owner.ownerID {
 			t.Fatalf("CreateSale() = %t, authorized by %v, %v; want the owner", created, sale.AuthorizedBy, err)
+		}
+	})
+	t.Run("an invalid discount is not a PIN attempt", func(t *testing.T) {
+		attempts := func() (n int32) {
+			t.Helper()
+			if err := database.WithTenant(owner.ctx, owner.pool, owner.tenantID, func(tx pgx.Tx) error {
+				return tx.QueryRow(owner.ctx, "SELECT pin_failed_attempts FROM users WHERE tenant_id = $1 AND id = $2", owner.tenantID, owner.ownerID).Scan(&n)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		sellWrongPIN := func(change func(*sales.CreateSaleInput), item sales.SaleItemInput) error {
+			_, _, err := cashier.sell(func(in *sales.CreateSaleInput) {
+				in.Payments = pay(500_000)
+				in.Approval = &sales.SupervisorPIN{UserID: owner.ownerID, PIN: "111222"}
+				change(in)
+			}, item)
+			return err
+		}
+		none := func(*sales.CreateSaleInput) {}
+		tooMuch := "100.01"
+		before := attempts()
+		for field, err := range map[string]error{
+			"discount_percent":          sellWrongPIN(func(in *sales.CreateSaleInput) { in.DiscountPercent = &tooMuch }, line(rice, 0)),
+			"discount_cents":            sellWrongPIN(func(in *sales.CreateSaleInput) { in.DiscountCents = -1 }, line(rice, 0)),
+			"items[0].discount_percent": sellWrongPIN(none, sales.SaleItemInput{PresentationID: rice, Quantity: "1", DiscountCents: 1, DiscountPercent: &ten}),
+			"items[0].discount_cents":   sellWrongPIN(none, line(rice, sales.MaxMoneyCents+1)),
+		} {
+			var ve *sales.ValidationError
+			if !errors.As(err, &ve) || ve.Field != field {
+				t.Errorf("CreateSale() error = %v, want a ValidationError at %s", err, field)
+			}
+		}
+		if got := attempts(); got != before {
+			t.Errorf("failed PIN attempts = %d after invalid discounts, want %d", got, before)
+		}
+		// The same PIN does count once the sale is valid.
+		if err := sellWrongPIN(none, line(rice, 500_000)); !errors.Is(err, auth.ErrInvalidPIN) {
+			t.Fatalf("CreateSale() with a wrong PIN error = %v, want ErrInvalidPIN", err)
+		}
+		if got := attempts(); got != before+1 {
+			t.Errorf("failed PIN attempts = %d, want %d", got, before+1)
 		}
 	})
 	t.Run("an admin has no limit", func(t *testing.T) {

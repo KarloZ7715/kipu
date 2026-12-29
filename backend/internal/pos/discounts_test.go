@@ -49,7 +49,15 @@ func TestWithinDiscountLimit(t *testing.T) {
 		"no discount without a limit": {[]LineInput{excluded(1000, 100_000, 0)}, 0, 0, true},
 		"one cent without a limit":    {[]LineInput{excluded(1000, 100_000, 1)}, 0, 0, false},
 		"line at the limit":           {[]LineInput{excluded(1000, 100_000, 10_000)}, 0, 1_000, true},
-		"line over the limit":         {[]LineInput{excluded(1000, 100_000, 10_002)}, 0, 1_000, false},
+		"line one cent over":          {[]LineInput{excluded(1000, 100_000, 10_001)}, 0, 1_000, false},
+		// 10% of 5 cents is half a cent, which a percentage rounds up to one.
+		"line percentage rounded up":     {[]LineInput{excluded(1000, 5, 1)}, 0, 1_000, true},
+		"line over that rounding":        {[]LineInput{excluded(1000, 5, 2)}, 0, 1_000, false},
+		"free line of one cent":          {[]LineInput{excluded(1000, 1, 1)}, 0, 1_000, false},
+		"free cent in a discounted sale": {[]LineInput{excluded(1000, 1, 1), excluded(1000, 100_000, 0)}, 10_000, 1_000, false},
+		// The share may go under one and a half cents over the half allowed here.
+		"share under the tolerance": {[]LineInput{excluded(1000, 5, 0)}, 1, 1_000, true},
+		"share at the tolerance":    {[]LineInput{excluded(1000, 5, 0)}, 2, 1_000, false},
 		// 5% of this sale is 85,975.5. It rounds up, and so does the share of the
 		// third line: 67,501 for a line of 1,350,000.
 		"sale at the limit, rounded twice": {[]LineInput{excluded(33, 1_645_000, 0), excluded(1401, 225_000, 0), excluded(3000, 450_000, 0)}, 85_976, 500, true},

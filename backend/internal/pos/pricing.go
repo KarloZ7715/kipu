@@ -188,20 +188,25 @@ func SalePercentCents(lines []LineInput, bps int64) (int64, error) {
 // WithinDiscountLimit reports whether no line of totals has more than limitBps
 // off its list price, between its own discount and its share of the sale's. It
 // looks at each line because giving one product away is a small discount on a
-// large sale. With a limit, less than one and a half cents over it is fine: a
-// percentage off the sale rounds up by up to half a cent, and splitting it
-// rounds a share up by less than one more.
+// large sale. A line's own discount may reach the limit rounded to a cent, as a
+// percentage does. Only a share of the sale's discount may take the line less
+// than one and a half cents over: a percentage off the sale rounds up by up to
+// half a cent, and splitting it rounds a share up by less than one more.
 func WithinDiscountLimit(lines []LineInput, totals SaleTotals, limitBps int64) bool {
 	twice := big.NewInt(2 * RateScale)
 	tolerance := big.NewInt(3 * RateScale)
 	for i, lt := range totals.Lines {
-		discount := new(big.Int).Add(big.NewInt(lines[i].DiscountCents), big.NewInt(lt.SaleDiscountCents))
-		if limitBps == 0 {
-			if discount.Sign() > 0 {
-				return false
-			}
+		own, err := PercentCents(lt.GrossCents, limitBps)
+		if err != nil || lines[i].DiscountCents > own {
+			return false
+		}
+		if lt.SaleDiscountCents == 0 {
 			continue
 		}
+		if limitBps == 0 {
+			return false
+		}
+		discount := new(big.Int).Add(big.NewInt(lines[i].DiscountCents), big.NewInt(lt.SaleDiscountCents))
 		// discount < gross * limitBps / RateScale + 1.5, without rounding.
 		allowed := new(big.Int).Mul(big.NewInt(lt.GrossCents), big.NewInt(2*limitBps))
 		if discount.Mul(discount, twice).Cmp(allowed.Add(allowed, tolerance)) >= 0 {
