@@ -756,7 +756,7 @@
     gap: 2px;
   }
   .kx-tabs-tight .kx-tab {
-    gap: 4px;
+    column-gap: 4px;
     padding-inline: 7px;
   }
 }

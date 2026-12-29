@@ -69,14 +69,18 @@ export type AlertsTab = 'negativo' | 'bajo' | 'vencer'
 export function resolveAlertsTab(
   param: string | null,
   counts: { negative_count: number; expired_count: number } | undefined,
-  lotsEnabled: boolean,
+  showExpiring: boolean,
 ): AlertsTab | null {
   if (param === 'negativo' || param === 'bajo') return param
-  if (param === 'vencer' && lotsEnabled) return param
+  if (param === 'vencer') {
+    if (showExpiring) return 'vencer'
+    if (!counts) return null
+    return 'negativo'
+  }
   if (param) return 'negativo'
   if (!counts) return null
   if (counts.negative_count > 0) return 'negativo'
-  if (lotsEnabled && counts.expired_count > 0) return 'vencer'
+  if (showExpiring && counts.expired_count > 0) return 'vencer'
   return 'negativo'
 }
 

@@ -263,7 +263,10 @@ function Reception({
       return
     }
     const line = lineFromLookup(found)
-    if (appendLine(line)) focusLine(line.key)
+    if (appendLine(line)) {
+      setLotSplit(null)
+      focusLine(line.key)
+    }
   }
 
   /** From a scan: every read of a presentation counts one more. */

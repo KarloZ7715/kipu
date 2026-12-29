@@ -94,7 +94,8 @@ function Alerts({
     retry: false,
   })
   const counts = alerts.data
-  const tab = resolveAlertsTab(params.get('tab'), counts, lotsEnabled)
+  const showExpiring = lotsEnabled || (counts?.expired_count ?? 0) > 0
+  const tab = resolveAlertsTab(params.get('tab'), counts, showExpiring)
   const negative = useQuery({
     queryKey: ['negative-stock', page],
     queryFn: () => getNegativeStock(paging),
@@ -118,7 +119,7 @@ function Alerts({
         limit: PAGE_SIZE,
         offset: (expiringPage - 1) * PAGE_SIZE,
       }),
-    enabled: lotsEnabled,
+    enabled: showExpiring,
     retry: false,
   })
   const list =
@@ -273,7 +274,7 @@ function Alerts({
         Alertas de stock
       </h1>
       <div
-        className={cn('kx-tabs', lotsEnabled && 'kx-tabs-tight')}
+        className={cn('kx-tabs', showExpiring && 'kx-tabs-tight')}
         role="group"
         aria-label="Tipo de alerta"
       >
@@ -301,7 +302,7 @@ function Alerts({
           <span>Stock bajo</span>
           <b>{counts?.low_count ?? ''}</b>
         </button>
-        {lotsEnabled && (
+        {showExpiring && (
           <>
             <button
               type="button"

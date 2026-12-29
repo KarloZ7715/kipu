@@ -328,7 +328,7 @@ function Lots({
         preferredLocationId={target?.location_id}
         preferredBatchId={target?.batch_id ?? undefined}
         preferredReason={target?.is_expired ? 'expired' : undefined}
-        preferredQuantity={target?.quantity}
+        preferredQuantity={target?.is_expired ? target.quantity : undefined}
       />
     </>
   )

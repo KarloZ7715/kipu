@@ -96,7 +96,12 @@ describe('stock alerts', () => {
   it('follows the address, without a lots tab for a business without lots', () => {
     expect(resolveAlertsTab('bajo', counts(3, 3), true)).toBe('bajo')
     expect(resolveAlertsTab('vencer', undefined, true)).toBe('vencer')
-    expect(resolveAlertsTab('vencer', counts(0, 2), false)).toBe('negativo')
+    expect(resolveAlertsTab('vencer', undefined, false)).toBeNull()
+    expect(resolveAlertsTab('vencer', counts(0, 0), false)).toBe('negativo')
+    // When the lots module was turned off while expired stock remains, the
+    // caller passes showExpiring = true once counts arrive.
+    expect(resolveAlertsTab('vencer', counts(0, 2), true)).toBe('vencer')
+    expect(resolveAlertsTab(null, counts(0, 2), true)).toBe('vencer')
   })
 
   it('looks 90 days ahead unless the address says otherwise', () => {
