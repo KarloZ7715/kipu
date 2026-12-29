@@ -30,6 +30,11 @@ WHERE tenant_id = sqlc.arg(tenant_id)
 ORDER BY valid_from <= sqlc.arg(on_date)::date DESC, abs(valid_from - sqlc.arg(on_date)::date), revision DESC
 LIMIT 1;
 
+-- GetFiscalProfile returns the exact revision an operation stored.
+-- name: GetFiscalProfile :one
+SELECT * FROM tenant_fiscal_profiles
+WHERE tenant_id = $1 AND id = $2;
+
 -- ListFiscalProfiles returns every revision: newest start date first, and the
 -- revision in force first within each date.
 -- name: ListFiscalProfiles :many

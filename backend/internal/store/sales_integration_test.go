@@ -552,7 +552,6 @@ func TestSalesCannotReferenceAnotherTenantsRows(t *testing.T) {
 		name   string
 		insert func(ctx context.Context, q *store.Queries, attacker, victim seededUser) error
 	}{
-		{"sale register", sale(func(p *store.CreateSaleParams, v seededUser) { p.RegisterID = v.registerID })},
 		{"sale session", sale(func(p *store.CreateSaleParams, v seededUser) { p.SessionID = v.sessionID })},
 		{"sale customer", sale(func(p *store.CreateSaleParams, v seededUser) { p.CustomerID = &v.customerID })},
 		{"sale authorized_by", sale(func(p *store.CreateSaleParams, v seededUser) { p.AuthorizedBy = &v.userID })},
@@ -566,7 +565,6 @@ func TestSalesCannotReferenceAnotherTenantsRows(t *testing.T) {
 		{"allocation movement", allocation(func(p *store.CreateSaleItemAllocationParams, v seededUser) { p.MovementID = v.movementID })},
 		{"sale location", sale(func(p *store.CreateSaleParams, v seededUser) { p.LocationID = v.locationID })},
 		{"sale fiscal_profile", sale(func(p *store.CreateSaleParams, v seededUser) { p.FiscalProfileID = v.fiscalProfileID })},
-		{"sale created_by", sale(func(p *store.CreateSaleParams, v seededUser) { p.CreatedBy = v.userID })},
 		{"item sale", item(func(p *store.CreateSaleItemParams, v seededUser) { p.SaleID = v.saleID })},
 		{"item product", item(func(p *store.CreateSaleItemParams, v seededUser) { p.ProductID = v.productID })},
 		{"item presentation", item(func(p *store.CreateSaleItemParams, v seededUser) { p.PresentationID = v.presentationID })},
@@ -581,6 +579,20 @@ func TestSalesCannotReferenceAnotherTenantsRows(t *testing.T) {
 				attacker, victim := seedTwoTenants(ctx, t, tx)
 
 				requirePgError(t, tt.insert(ctx, store.New(tx), attacker, victim), pgForeignKeyViolation)
+			})
+		})
+	}
+
+	// CreateSale copies these names, and finds none in another tenant.
+	for name, insert := range map[string]func(context.Context, *store.Queries, seededUser, seededUser) error{
+		"sale register":   sale(func(p *store.CreateSaleParams, v seededUser) { p.RegisterID = v.registerID }),
+		"sale created_by": sale(func(p *store.CreateSaleParams, v seededUser) { p.CreatedBy = v.userID }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				attacker, victim := seedTwoTenants(ctx, t, tx)
+
+				requirePgError(t, insert(ctx, store.New(tx), attacker, victim), pgNotNullViolation)
 			})
 		})
 	}

@@ -394,7 +394,27 @@ func TestSalesHTTPRolesCostHidingPINSwitchAndApproval(t *testing.T) {
 		t.Fatalf("line discount 422 did not point at body.items[0].discount_cents: %s", rawDiscErr)
 	}
 
-	// 9. OpenAPI spec documents both 201 and 200 responses with SaleDetailBody for POST /sales.
+	// 9. GET /sales: totals only for owners and admins, and nothing of another business.
+	if createdSale.CashierName != "Cashier A" || createdSale.Seller.DocumentNumber != docA || createdSale.RegisterCode == "" {
+		t.Errorf("receipt data = %q, %q, %+v", createdSale.CashierName, createdSale.RegisterCode, createdSale.Seller)
+	}
+	rawListCashier, _ := doReq(http.MethodGet, "/sales", nil, cookieCashierB, http.StatusOK)
+	if strings.Contains(rawListCashier, "cents") || !strings.Contains(rawListCashier, `"total":2`) || !strings.Contains(rawListCashier, `"sale_number":2`) {
+		t.Errorf("cashier GET /sales = %s, want 2 sales without amounts", rawListCashier)
+	}
+	rawListOwner, _ := doReq(http.MethodGet, "/sales?sale_number=1", nil, cookieOwnerA, http.StatusOK)
+	if !strings.Contains(rawListOwner, `"total_cents":400000`) || !strings.Contains(rawListOwner, `"total":1`) {
+		t.Errorf("owner GET /sales?sale_number=1 = %s, want one sale with its total", rawListOwner)
+	}
+	doReq(http.MethodGet, "/sales", nil, cookieWarehouse, http.StatusForbidden)
+	if raw, _ := doReq(http.MethodGet, "/sales", nil, cookieOwnerB, http.StatusOK); !strings.Contains(raw, `"items":[]`) {
+		t.Errorf("another business GET /sales = %s, want no sales", raw)
+	}
+	if raw, _ := doReq(http.MethodGet, "/sales?date_from=2026-02-31", nil, cookieOwnerA, http.StatusUnprocessableEntity); !strings.Contains(raw, "query.date_from") {
+		t.Errorf("GET /sales with an impossible date = %s, want an error at query.date_from", raw)
+	}
+
+	// 10. OpenAPI spec documents both 201 and 200 responses with SaleDetailBody for POST /sales.
 	rawSpec, _ := doReq(http.MethodGet, "/openapi.json", nil, nil, http.StatusOK)
 	var spec struct {
 		Paths map[string]struct {

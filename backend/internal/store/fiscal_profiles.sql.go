@@ -131,6 +131,42 @@ func (q *Queries) CreateFiscalProfileRevision(ctx context.Context, arg CreateFis
 	return err
 }
 
+const getFiscalProfile = `-- name: GetFiscalProfile :one
+SELECT tenant_id, id, valid_from, person_type, document_type, document_number, verification_digit, legal_name, tax_regime, is_simple_regime, rut_responsibilities, invoicing_obligation, issuance_mode, created_by, created_at, revision, correction_reason FROM tenant_fiscal_profiles
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetFiscalProfileParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+// GetFiscalProfile returns the exact revision an operation stored.
+func (q *Queries) GetFiscalProfile(ctx context.Context, arg GetFiscalProfileParams) (TenantFiscalProfile, error) {
+	row := q.db.QueryRow(ctx, getFiscalProfile, arg.TenantID, arg.ID)
+	var i TenantFiscalProfile
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.ValidFrom,
+		&i.PersonType,
+		&i.DocumentType,
+		&i.DocumentNumber,
+		&i.VerificationDigit,
+		&i.LegalName,
+		&i.TaxRegime,
+		&i.IsSimpleRegime,
+		&i.RutResponsibilities,
+		&i.InvoicingObligation,
+		&i.IssuanceMode,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.Revision,
+		&i.CorrectionReason,
+	)
+	return i, err
+}
+
 const getFiscalProfileOn = `-- name: GetFiscalProfileOn :one
 SELECT tenant_id, id, valid_from, person_type, document_type, document_number, verification_digit, legal_name, tax_regime, is_simple_regime, rut_responsibilities, invoicing_obligation, issuance_mode, created_by, created_at, revision, correction_reason FROM tenant_fiscal_profiles
 WHERE tenant_id = $1

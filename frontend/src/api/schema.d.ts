@@ -942,7 +942,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List sales, newest first
+         * @description Finds past sales to reprint their receipts. Totals are omitted for cashiers, who could add up the cash expected at their closing.
+         */
+        get: operations["list-sales"];
         put?: never;
         /**
          * Register a POS sale atomically
@@ -964,7 +968,7 @@ export interface paths {
         };
         /**
          * Get a sale by ID
-         * @description Returns the sale header, lines, taxes, stock allocations, and payments. COGS fields are omitted for cashiers.
+         * @description Returns the sale header, lines, taxes, stock allocations, payments, and the seller, cashier, and register as they were then: everything its receipt prints. COGS fields are omitted for cashiers.
          */
         get: operations["get-sale"];
         put?: never;
@@ -3219,6 +3223,8 @@ export interface components {
              * @description Signed $50 COP rounding applied to the cash portion in cents.
              */
             cash_rounding_cents: number;
+            /** @description Name of the user that recorded the sale, as it was then. */
+            cashier_name: string;
             /** @description Client-generated idempotency UUID. */
             client_sale_id: string;
             /** @description User ID that recorded the sale. */
@@ -3255,6 +3261,8 @@ export interface components {
              * @description Timestamp when the server persisted the sale.
              */
             received_at: string;
+            /** @description Code of the cash register, as it was then. */
+            register_code: string;
             /** @description Cash register ID. */
             register_id: string;
             /**
@@ -3262,6 +3270,8 @@ export interface components {
              * @description Sequential internal sale number per business.
              */
             sale_number: number;
+            /** @description The business as it was registered then. */
+            seller: components["schemas"]["SaleSellerBody"];
             /** @description Cash register session ID. */
             session_id: string;
             /**
@@ -3410,6 +3420,21 @@ export interface components {
              */
             tax_code: "iva" | "inc" | "inc_bolsas";
         };
+        SaleListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SaleListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Sales, newest first. */
+            items: components["schemas"]["SaleSummaryBody"][];
+            /**
+             * Format: int64
+             * @description Sales that match the filters.
+             */
+            total: number;
+        };
         SalePaymentBody: {
             /**
              * Format: int64
@@ -3459,6 +3484,57 @@ export interface components {
              * @description Cash tendered in minor units (required for cash, omitted for non-cash).
              */
             tendered_cents?: number;
+        };
+        SaleSellerBody: {
+            /** @description Document number, without the check digit. */
+            document_number: string;
+            /**
+             * @description Document type.
+             * @enum {string}
+             */
+            document_type: "nit" | "cc" | "ce" | "passport" | "pep" | "ppt";
+            /** @description Whether the business was in the simple regime. */
+            is_simple_regime: boolean;
+            /** @description Legal name. */
+            legal_name: string;
+            /**
+             * @description IVA regime.
+             * @enum {string}
+             */
+            tax_regime: "responsable_iva" | "no_responsable";
+            /**
+             * Format: int32
+             * @description Check digit, or null when the document is not a NIT.
+             */
+            verification_digit: number | null;
+        };
+        SaleSummaryBody: {
+            /** @description Name of the user that recorded the sale, as it was then. */
+            cashier_name: string;
+            /** @description Sale ID. */
+            id: string;
+            /**
+             * Format: int32
+             * @description Number of lines in the sale.
+             */
+            line_count: number;
+            /**
+             * Format: date-time
+             * @description Timestamp when the sale occurred.
+             */
+            occurred_at: string;
+            /** @description Code of the cash register, as it was then. */
+            register_code: string;
+            /**
+             * Format: int64
+             * @description Sequential internal sale number per business.
+             */
+            sale_number: number;
+            /**
+             * Format: int64
+             * @description Sale total in cents, omitted for cashiers.
+             */
+            total_cents?: number;
         };
         SearchCatalogOutputBody: {
             /**
@@ -6129,6 +6205,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PurchaseReversalPreviewOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-sales": {
+        parameters: {
+            query?: {
+                /** @description Exact internal sale number. */
+                sale_number?: number;
+                /** @description First day of occurred_at in Colombia, YYYY-MM-DD. */
+                date_from?: string;
+                /** @description Last day of occurred_at in Colombia, YYYY-MM-DD. */
+                date_to?: string;
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleListOutputBody"];
                 };
             };
             /** @description Error */

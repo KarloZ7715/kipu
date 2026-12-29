@@ -240,6 +240,8 @@ type Sale struct {
 	DiscountCents     int64
 	OccurredAt        time.Time
 	AuthorizedBy      *uuid.UUID
+	CashierName       string
+	RegisterCode      string
 }
 
 type SaleCounter struct {

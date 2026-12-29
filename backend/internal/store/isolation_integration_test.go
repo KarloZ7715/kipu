@@ -19,6 +19,7 @@ import (
 
 const (
 	pgForeignKeyViolation = "23503"
+	pgNotNullViolation    = "23502"
 	pgInvalidTextRepr     = "22P02"
 )
 
