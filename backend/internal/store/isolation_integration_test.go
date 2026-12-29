@@ -397,6 +397,19 @@ var tenantTables = []tenantTable{
 			return err
 		},
 	},
+	{
+		name:     "cash_session_notes",
+		countAll: "SELECT count(*) FROM cash_session_notes",
+		countOf:  "SELECT count(*) FROM cash_session_notes WHERE tenant_id = $1",
+		// Notes are append-only.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE cash_session_notes SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateCashSessionNote(ctx, cashNoteParams(victim))
+			return err
+		},
+	},
 }
 
 // seedTwoTenants seeds a victim and an attacker and leaves the transaction

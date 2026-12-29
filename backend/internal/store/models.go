@@ -56,6 +56,15 @@ type CashRegisterSession struct {
 	ClosedAt          *time.Time
 }
 
+type CashSessionNote struct {
+	TenantID  uuid.UUID
+	ID        uuid.UUID
+	SessionID uuid.UUID
+	Note      string
+	CreatedBy uuid.UUID
+	CreatedAt time.Time
+}
+
 type Category struct {
 	TenantID  uuid.UUID
 	ID        uuid.UUID
