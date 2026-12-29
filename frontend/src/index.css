@@ -1702,6 +1702,93 @@
   }
 }
 
+/* No match in the catalog. Settles in 2.9s, never loops; the still pose is the markup itself. */
+@media (prefers-reduced-motion: no-preference) {
+  /* Goods start together in the middle; friction stops them, so they never overshoot */
+  .nm-aside {
+    animation: nm-aside 760ms cubic-bezier(0.4, 0, 0.2, 1) 350ms backwards;
+  }
+  .nm-left {
+    --x: 38px;
+  }
+  .nm-right {
+    --x: -38px;
+    animation-delay: 470ms;
+  }
+  .nm-place {
+    animation: kx-ill-fade 320ms ease-out 820ms backwards;
+  }
+  /* The tall bottle rocks on its base when it stops */
+  .nm-rock {
+    transform-box: view-box;
+    transform-origin: 41px 100px;
+    animation: nm-rock 900ms 900ms backwards;
+  }
+  /* The packet loses its support, falls on the box and bounces twice */
+  .nm-tip {
+    transform-box: view-box;
+    transform-origin: 192.4px 100px;
+    animation: nm-tip 860ms 1060ms backwards;
+  }
+  .pc-swing.nm-tag {
+    --a: 8deg;
+    transform-origin: 136px 114.7px;
+    animation-duration: 2300ms;
+    animation-delay: 600ms;
+  }
+}
+@keyframes nm-aside {
+  from {
+    transform: translateX(var(--x));
+  }
+}
+@keyframes nm-rock {
+  0% {
+    transform: none;
+    animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  18% {
+    transform: rotate(-2.6deg);
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  45% {
+    transform: rotate(1.4deg);
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  72% {
+    transform: rotate(-0.6deg);
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes nm-tip {
+  0% {
+    transform: rotate(-16deg);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  48% {
+    transform: none;
+    animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+  }
+  62% {
+    transform: rotate(-3.2deg);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  78% {
+    transform: none;
+    animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+  }
+  88% {
+    transform: rotate(-0.9deg);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  100% {
+    transform: none;
+  }
+}
+
 /* Always keep reduced-motion overrides last */
 @media (prefers-reduced-motion: reduce) {
   .stroke,

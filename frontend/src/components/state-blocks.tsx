@@ -21,8 +21,8 @@ export function LoadError({
       <h2
         className={
           compact
-            ? 'mt-4 font-hand text-[27px] leading-[30px] font-bold text-balance text-foreground'
-            : 'mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-foreground'
+            ? 'mt-4 font-hand text-[27px] leading-[30px] font-bold text-balance text-monte'
+            : 'mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte'
         }
       >
         {title}
@@ -52,7 +52,7 @@ export function RestrictedAccess({
   return (
     <div className="kx-blank mx-auto max-w-2xl">
       <RestrictedAccessIllustration />
-      <Heading className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-foreground">
+      <Heading className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
         {title}
       </Heading>
       <p className="mt-1 max-w-[46ch] text-sm text-pretty text-muted-foreground">

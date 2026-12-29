@@ -1060,7 +1060,7 @@ export function ProductKardexPage() {
             ) : (
               <ConnectionErrorIllustration />
             )}
-            <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-foreground">
+            <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
               {isInvalidFilterError
                 ? 'Los filtros no son válidos'
                 : isNotFound
@@ -1118,7 +1118,7 @@ export function ProductKardexPage() {
         <div className="kx-ledger">
           <div className="kx-blank">
             <NoMatchKardexIllustration />
-            <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-foreground">
+            <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
               {buildEmptyFilterMessage({
                 type: typeFilter,
                 locationName: activeLocation?.locationName ?? null,

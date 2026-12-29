@@ -182,7 +182,7 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-2xs">
         {badRange || pastLastPage ? (
           <div className="kx-blank" role="alert">
-            <h2 className="text-base font-bold text-foreground">
+            <h2 className="font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
               {badRange
                 ? 'La fecha inicial es posterior a la final'
                 : 'Esa página no existe'}
@@ -208,7 +208,7 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
             {filtered || page > 1 ? (
               <>
                 <NoMatchPurchasesIllustration />
-                <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-foreground">
+                <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
                   No encontramos esas compras
                 </h2>
                 <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">

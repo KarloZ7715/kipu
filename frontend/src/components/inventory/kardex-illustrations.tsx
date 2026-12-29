@@ -220,8 +220,8 @@ export function EmptyKardexIllustration() {
     <svg
       ref={svgRef}
       xmlns="http://www.w3.org/2000/svg"
-      width="352"
-      height="214"
+      width="284"
+      height="173"
       viewBox="0 0 352 214"
       fill="none"
       strokeLinecap="round"
@@ -497,8 +497,8 @@ export function NoMatchKardexIllustration() {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      width="132"
-      height="92"
+      width="206"
+      height="144"
       viewBox="0 0 132 92"
       fill="none"
       strokeLinecap="round"

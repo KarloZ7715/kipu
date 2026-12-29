@@ -6,7 +6,7 @@ const order = (i: number) => ({ '--i': i }) as CSSProperties
 /** Goods arrived with their invoice; the clipboard still has an empty place for it. */
 export function EmptyPurchasesIllustration() {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" width="320" height="196" viewBox="0 0 320 196" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="kx-ill">
+    <svg xmlns="http://www.w3.org/2000/svg" width="280" height="172" viewBox="0 0 320 196" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="kx-ill">
 <path d="M14 180 C110 178.9 212 181.1 306 179.8" stroke="#1C1B18" strokeWidth={1.75}/>
 <g className="kx-ill-put" style={order(0)} stroke="#1C1B18" strokeWidth={1.75}>
 <path d="M46 112 C46.4 98 45.8 86 47.4 74 C46 71.4 45.8 69 46.6 66.4 C53.4 67.8 62 67.8 69 66.2 C70 69 69.4 71.6 68.2 74 C70 86 69.6 98 70 112 Z" fill="#F8F5EF"/>
@@ -54,7 +54,7 @@ export function EmptyPurchasesIllustration() {
 /** The shop's contact book, open at A with its first line blank. */
 export function EmptySuppliersIllustration() {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" width="320" height="196" viewBox="0 0 320 196" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="kx-ill">
+    <svg xmlns="http://www.w3.org/2000/svg" width="280" height="172" viewBox="0 0 320 196" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="kx-ill">
 <path d="M14 180 C110 178.9 212 181.1 306 179.8" stroke="#1C1B18" strokeWidth={1.75}/>
 <g className="kx-ill-put" style={order(0)} stroke="#1C1B18" strokeWidth={1.75}>
 <path d="M34.4 141 C48 140.2 62 141.6 75.6 140.8 C77.8 140.8 79 141.7 79.6 143.8 C82.6 154.6 85.2 164 87.2 174.6 C87.8 178 86.6 179.7 83.2 179.7 C65 180.2 45.6 179.2 27 179.8 C23.6 179.8 22.3 178.1 22.9 174.8 C24.8 164 27.4 154.6 30.4 143.9 C31 141.8 32.2 141 34.4 141 Z" fill="#1F5C43"/>

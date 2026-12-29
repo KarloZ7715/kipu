@@ -145,7 +145,7 @@ function Suppliers({ canEdit }: { canEdit: boolean }) {
             {filtered || page > 1 ? (
               <>
                 <NoMatchSuppliersIllustration />
-                <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-foreground">
+                <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
                   {!search && status.value === 'inactivos'
                     ? 'No hay proveedores inactivos'
                     : 'No encontramos ese proveedor'}

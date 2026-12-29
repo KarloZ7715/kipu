@@ -218,8 +218,8 @@ export function ConnectionErrorIllustration({
     <svg
       ref={svgRef}
       xmlns="http://www.w3.org/2000/svg"
-      width={compact ? 204 : 236}
-      height={compact ? 84 : 122}
+      width={compact ? 204 : 268}
+      height={compact ? 84 : 139}
       viewBox={compact ? '18 36 204 84' : '0 0 236 122'}
       fill="none"
       strokeLinecap="round"

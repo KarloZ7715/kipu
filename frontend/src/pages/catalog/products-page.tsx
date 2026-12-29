@@ -581,21 +581,20 @@ export function ProductsPage() {
             ))}
           </div>
         ) : products.length === 0 ? (
-          <div className="flex flex-col items-center gap-4 px-6 py-14 text-center">
+          <div className="kx-blank">
             {page > 1 && total > 0 ? (
               <>
                 <EmptySearchIllustration />
-                <div className="flex flex-col gap-1">
-                  <h2 className="text-base font-bold text-foreground">
-                    Esta página ya no tiene productos
-                  </h2>
-                  <p className="max-w-sm text-xs text-muted-foreground">
-                    El catálogo ahora tiene {totalPages}{' '}
-                    {totalPages === 1 ? 'página' : 'páginas'}.
-                  </p>
-                </div>
+                <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
+                  Esta página ya no tiene productos
+                </h2>
+                <p className="mt-1 max-w-[46ch] text-sm text-muted-foreground">
+                  El catálogo ahora tiene {totalPages}{' '}
+                  {totalPages === 1 ? 'página' : 'páginas'}.
+                </p>
                 <Button
                   size="sm"
+                  className="mt-4"
                   onClick={() => setPage(totalPages)}
                 >
                   Ir a la página {totalPages}
@@ -604,17 +603,15 @@ export function ProductsPage() {
             ) : !hasActiveFilters ? (
               <>
                 <EmptyCatalogIllustration />
-                <div className="flex flex-col gap-1">
-                  <h2 className="font-hand text-3xl font-bold text-monte">
-                    ¡Estrena tu catálogo!
-                  </h2>
-                  <p className="max-w-sm text-sm text-muted-foreground">
-                    Crea tu primer producto con su precio en pesos y
-                    presentaciones para empezar a vender.
-                  </p>
-                </div>
+                <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
+                  ¡Estrena tu catálogo!
+                </h2>
+                <p className="mt-1 max-w-[46ch] text-sm text-muted-foreground">
+                  Crea tu primer producto con su precio en pesos y
+                  presentaciones para empezar a vender.
+                </p>
                 {canEdit && (
-                  <div className="flex flex-wrap items-center justify-center gap-2">
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                     <Button
                       onClick={() =>
                         setDrawerState({ open: true, mode: 'create' })
@@ -637,21 +634,19 @@ export function ProductsPage() {
             ) : (
               <>
                 <EmptySearchIllustration />
-                <div className="flex flex-col gap-1">
-                  <h2 className="text-base font-bold text-foreground">
-                    {scannedNotFoundCode
-                      ? 'Este código es nuevo'
-                      : debouncedSearch
-                        ? `No encontramos "${debouncedSearch}"`
-                        : 'No hay productos con estos filtros'}
-                  </h2>
-                  <p className="max-w-sm text-xs text-muted-foreground">
-                    {scannedNotFoundCode
-                      ? `El código ${scannedNotFoundCode} aún no está registrado en tu catálogo.`
-                      : 'Prueba otro término o crea un producto nuevo ahora mismo.'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2">
+                <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
+                  {scannedNotFoundCode
+                    ? 'Este código es nuevo'
+                    : debouncedSearch
+                      ? `No encontramos "${debouncedSearch}"`
+                      : 'No hay productos con estos filtros'}
+                </h2>
+                <p className="mt-1 max-w-[46ch] text-sm text-muted-foreground">
+                  {scannedNotFoundCode
+                    ? `El código ${scannedNotFoundCode} aún no está registrado en tu catálogo.`
+                    : 'Prueba otro término o crea un producto nuevo ahora mismo.'}
+                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                   <Button
                     variant="outline"
                     size="sm"
