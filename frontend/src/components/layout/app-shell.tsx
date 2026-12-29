@@ -1,6 +1,7 @@
 import { useGetIdentity, useLogout } from '@refinedev/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LogOutIcon } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import {
   AlertsIcon,
@@ -12,8 +13,10 @@ import {
   NavCord,
   PurchasesBoxIcon,
   ShelfIcon,
+  ShiftsIcon,
   SuppliersBookIcon,
   TapeStrip,
+  TillIcon,
   UsersIcon,
 } from '@/components/brand/kipu-svgs'
 import { Button } from '@/components/ui/button'
@@ -25,6 +28,7 @@ import { getStockAlerts } from '@/providers/inventory-provider'
 
 const STOCK_ROLES: Role[] = ['owner', 'admin', 'warehouse']
 const MANAGER_ROLES: Role[] = ['owner', 'admin']
+const CASH_ROLES: Role[] = ['owner', 'admin', 'cashier']
 
 type Section = {
   prefix: string
@@ -42,6 +46,21 @@ type Section = {
 }
 
 const SECTIONS: Section[] = [
+  {
+    prefix: '/caja',
+    title: 'Caja',
+    navLabel: 'Secciones de caja',
+    roles: CASH_ROLES,
+    items: [
+      { to: '/caja', label: 'Turno', icon: TillIcon, end: true },
+      {
+        to: '/caja/turnos',
+        label: 'Historial',
+        icon: ShiftsIcon,
+        roles: MANAGER_ROLES,
+      },
+    ],
+  },
   {
     roles: null,
     prefix: '/catalogo',
@@ -114,6 +133,14 @@ export function AppShell() {
   const queryClient = useQueryClient()
   const { showError } = useKipuToast()
 
+  // On narrow screens the top bar scrolls: keep the current section in sight.
+  const topNav = useRef<HTMLElement>(null)
+  useEffect(() => {
+    topNav.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [pathname, user?.role])
+
   const handleLogout = () => {
     logout(undefined, {
       onSuccess: (result) => {
@@ -165,7 +192,11 @@ export function AppShell() {
   const isKardexRoute = pathname.endsWith('/kardex')
   const isReadOnly = user?.role === 'cashier' || user?.role === 'warehouse'
 
-  const tipText = pathname.startsWith('/inventario')
+  const tipText = pathname.startsWith('/caja/turnos') && allows(MANAGER_ROLES)
+    ? 'Abre cualquier turno para revisar el cuadre, los retiros y las notas del cierre.'
+    : pathname.startsWith('/caja')
+    ? 'Cuenta el efectivo antes de cerrar: el conteo queda fijo y no se puede corregir.'
+    : pathname.startsWith('/inventario')
     ? 'Escanea productos en Conteo para cuadrar existencias sin esperar al cierre.'
     : pathname.startsWith('/negocio')
       ? user?.role === 'admin'
@@ -208,13 +239,20 @@ export function AppShell() {
           </NavLink>
 
           <nav
+            ref={topNav}
             aria-label="Principal"
-            className="flex min-w-0 items-center gap-2.5 overflow-x-auto py-2.5 sm:gap-6"
+            className="flex min-w-0 items-center gap-2 overflow-x-auto py-2.5 [scrollbar-width:none] sm:gap-6"
           >
             <NavLink to="/" end className="top-link max-sm:hidden!">
               Inicio
               <Underline />
             </NavLink>
+            {allows(CASH_ROLES) && (
+              <NavLink to="/caja" className="top-link">
+                Caja
+                <Underline />
+              </NavLink>
+            )}
             <Link
               to="/catalogo/productos"
               className="top-link"

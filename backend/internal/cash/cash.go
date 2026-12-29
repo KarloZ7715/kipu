@@ -1,4 +1,5 @@
-// Package cash manages cash registers, their sessions, and withdrawals.
+// Package cash manages cash registers, their sessions, and the cash that goes in
+// and out of them by hand.
 package cash
 
 import (

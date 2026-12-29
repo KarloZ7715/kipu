@@ -1,7 +1,9 @@
 import { useLogin } from '@refinedev/core'
 import { AlertCircle, Eye, EyeOff } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
+import { PaperNote } from '@/components/inventory/form-parts'
 import { Button } from '@/components/ui/button'
+import { UNCONFIRMED_MOVEMENT_KEY } from '@/lib/cash'
 
 type FieldErrors = {
   email?: string
@@ -18,6 +20,9 @@ export function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [serverError, setServerError] = useState<string | null>(null)
 
+  const [unconfirmedCash] = useState(
+    () => sessionStorage.getItem(UNCONFIRMED_MOVEMENT_KEY) !== null,
+  )
   const { mutate: login, isPending } = useLogin<{
     email: string
     password: string
@@ -52,6 +57,7 @@ export function LoginPage() {
       return
     }
 
+    sessionStorage.removeItem(UNCONFIRMED_MOVEMENT_KEY)
     login(
       { email: email.trim(), password },
       {
@@ -78,6 +84,15 @@ export function LoginPage() {
             Inicia sesión con tu correo y contraseña.
           </p>
         </header>
+
+        {unconfirmedCash && (
+          <div className="mb-4">
+            <PaperNote>
+              No supimos si tu último movimiento de caja quedó registrado. Antes
+              de anotarlo otra vez, pide a un administrador que revise el turno.
+            </PaperNote>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           {serverError && (

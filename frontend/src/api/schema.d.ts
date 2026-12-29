@@ -216,6 +216,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cash-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List cash sessions */
+        get: operations["list-cash-sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cash-sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the report of a session
+         * @description Also works while the session is open, with the totals so far.
+         */
+        get: operations["get-cash-session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cash-sessions/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a session with a blind count
+         * @description Records the counted cash without telling anyone how much was expected; owners and admins read that in GET /cash-sessions/{id}. The count is final: the same user repeating it gets the same answer, and anything else returns 409.
+         */
+        post: operations["close-cash-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cash-sessions/{id}/deposits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put cash in an open session
+         * @description Such as change brought from the bank. A closed session returns 409, and so does a repeated ID, with an error at body.id.
+         */
+        post: operations["deposit-cash"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cash-sessions/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Explain a closed session
+         * @description A count never changes, so a correction is a note. An open session returns 409.
+         */
+        post: operations["add-cash-session-note"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cash-sessions/{id}/withdrawals": {
         parameters: {
             query?: never;
@@ -1000,6 +1097,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AddCashSessionNoteInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AddCashSessionNoteInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Explanation. It cannot be changed later. */
+            note: string;
+        };
         AdjustCostInputBody: {
             /**
              * Format: uri
@@ -1113,6 +1220,43 @@ export interface components {
             /** @description Lots to take the quantity from, soonest expiry first. */
             picks: components["schemas"]["BatchPickBody"][];
         };
+        CashClosingOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CashClosingOutputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: date-time
+             * @description Closing timestamp, or null while it is open.
+             */
+            closed_at: string | null;
+            /** @description Full name of the user that closed it, or null while it is open. */
+            closed_by_name: string | null;
+            /**
+             * Format: int64
+             * @description Cash counted at closing in minor units (cents), or null while it is open.
+             */
+            counted_cash_cents: number | null;
+            /** @description Cash session ID. */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Opening timestamp.
+             */
+            opened_at: string;
+            /** @description Full name of the user that opened it. */
+            opened_by_name: string;
+            /** @description Totals by payment method, without cash. */
+            payments: components["schemas"]["PaymentTotalBody"][];
+            /** @description Short code of the register. */
+            register_code: string;
+            /** @description Cash register ID. */
+            register_id: string;
+            /** @description Display name of the register. */
+            register_name: string;
+        };
         CashMovementBody: {
             /**
              * Format: uri
@@ -1216,6 +1360,106 @@ export interface components {
             /** @description Display name. */
             name: string;
         };
+        CashSessionBody: {
+            /**
+             * Format: date-time
+             * @description Closing timestamp, or null while it is open.
+             */
+            closed_at: string | null;
+            /** @description Full name of the user that closed it, or null while it is open. */
+            closed_by_name: string | null;
+            /**
+             * Format: int64
+             * @description Cash counted at closing in minor units (cents), or null while it is open.
+             */
+            counted_cash_cents: number | null;
+            /**
+             * Format: int64
+             * @description Counted minus expected: negative when cash is missing. Null while it is open.
+             */
+            discrepancy_cents: number | null;
+            /**
+             * Format: int64
+             * @description Cash that should be in the drawer at closing, or null while it is open.
+             */
+            expected_cash_cents: number | null;
+            /** @description Cash session ID. */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Opening timestamp.
+             */
+            opened_at: string;
+            /** @description Full name of the user that opened it. */
+            opened_by_name: string;
+            /**
+             * Format: int64
+             * @description Cash at opening in minor units (cents).
+             */
+            opening_cash_cents: number;
+            /** @description Short code of the register. */
+            register_code: string;
+            /** @description Cash register ID. */
+            register_id: string;
+            /** @description Display name of the register. */
+            register_name: string;
+        };
+        CashSessionListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CashSessionListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Sessions, newest first. */
+            items: components["schemas"]["CashSessionBody"][];
+            /**
+             * Format: int64
+             * @description Total sessions matching the filter.
+             */
+            total: number;
+        };
+        CashSessionNoteBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CashSessionNoteBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Full name of its author. */
+            created_by_name: string;
+            /** @description Note ID. */
+            id: string;
+            /** @description Explanation. */
+            note: string;
+        };
+        CashSessionReportOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CashSessionReportOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Where the expected cash comes from, in minor units (cents). */
+            cash: components["schemas"]["CashTotalsBody"];
+            /** @description Payments to check by reference, by method and sale. */
+            digital_payments: components["schemas"]["DigitalPaymentBody"][];
+            /** @description Cash in and out by hand, oldest first. */
+            movements: components["schemas"]["SessionMovementBody"][];
+            /** @description Explanations, oldest first. */
+            notes: components["schemas"]["CashSessionNoteBody"][];
+            /** @description Totals by payment method, including cash. */
+            payments: components["schemas"]["PaymentTotalBody"][];
+            /** @description Sales totals in minor units (cents). */
+            sales: components["schemas"]["SessionSalesBody"];
+            /** @description The session with its result. */
+            session: components["schemas"]["CashSessionBody"];
+        };
         CashSessionSummaryBody: {
             /** @description Session ID. */
             id: string;
@@ -1227,6 +1471,33 @@ export interface components {
             /** @description Full name of the user that opened it. */
             opened_by_name: string;
         } | null;
+        CashTotalsBody: {
+            /**
+             * Format: int64
+             * @description opening + sales + in - out. While the session is open, the cash that should be in the drawer now.
+             */
+            expected_cents: number;
+            /**
+             * Format: int64
+             * @description Cash added by hand.
+             */
+            in_cents: number;
+            /**
+             * Format: int64
+             * @description Cash at opening.
+             */
+            opening_cents: number;
+            /**
+             * Format: int64
+             * @description Cash withdrawn.
+             */
+            out_cents: number;
+            /**
+             * Format: int64
+             * @description Cash received for sales, without the change.
+             */
+            sales_cents: number;
+        };
         CategoryBody: {
             /**
              * Format: uri
@@ -1288,6 +1559,21 @@ export interface components {
             readonly $schema?: string;
             /** @description Category name. */
             name: string;
+        };
+        CloseCashSessionInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CloseCashSessionInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Cash counted in the drawer, in minor units (cents). It cannot be changed later.
+             */
+            counted_cash_cents: number;
+            /** @description Optional explanation. */
+            note?: string;
         };
         CostAdjustmentBody: {
             /**
@@ -1437,6 +1723,51 @@ export interface components {
              * @description Total the client showed, before cash rounding. When sent, a sale with another total returns 409 with the right one. Not included in idempotency hash.
              */
             total_cents?: number;
+        };
+        DepositCashInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/DepositCashInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Cash put in the drawer, in minor units (cents).
+             */
+            amount_cents: number;
+            /** @description Movement ID, a UUID generated by the client. Repeating it returns 409 instead of moving the cash twice. */
+            id: string;
+            /** @description Where the cash comes from. */
+            reason: string;
+        };
+        DigitalPaymentBody: {
+            /**
+             * Format: int64
+             * @description Amount in minor units (cents).
+             */
+            amount_cents: number;
+            /** @description Payment ID. */
+            id: string;
+            /**
+             * @description Payment method.
+             * @enum {string}
+             */
+            method: "nequi" | "daviplata" | "bre_b" | "bank_transfer" | "debit_card" | "credit_card";
+            /**
+             * Format: date-time
+             * @description When the sale was made.
+             */
+            occurred_at: string;
+            /** @description Transaction reference, or null when none was recorded. */
+            reference_code: string | null;
+            /** @description Sale ID. */
+            sale_id: string;
+            /**
+             * Format: int64
+             * @description Internal sale number.
+             */
+            sale_number: number;
         };
         DiscountPolicyOutputBody: {
             /**
@@ -2302,6 +2633,23 @@ export interface components {
             /** @description One-time access token, from the link. */
             token: string;
         };
+        PaymentTotalBody: {
+            /**
+             * @description Payment method.
+             * @enum {string}
+             */
+            method: "cash" | "nequi" | "daviplata" | "bre_b" | "bank_transfer" | "debit_card" | "credit_card" | "store_credit" | "on_account";
+            /**
+             * Format: int64
+             * @description Number of payments.
+             */
+            payment_count: number;
+            /**
+             * Format: int64
+             * @description Amount applied to sales in minor units (cents).
+             */
+            total_cents: number;
+        };
         PresentationBody: {
             /**
              * Format: uri
@@ -3166,6 +3514,53 @@ export interface components {
              * @description Number of returned matches.
              */
             total: number;
+        };
+        SessionMovementBody: {
+            /**
+             * Format: int64
+             * @description Amount in minor units (cents).
+             */
+            amount_cents: number;
+            /** @description Full name of the supervisor that approved it, or null. */
+            authorized_by_name: string | null;
+            /**
+             * Format: date-time
+             * @description Creation timestamp.
+             */
+            created_at: string;
+            /** @description Full name of the user that recorded it. */
+            created_by_name: string;
+            /** @description Movement ID. */
+            id: string;
+            /**
+             * @description Whether the cash went in or out.
+             * @enum {string}
+             */
+            movement_type: "cash_in" | "cash_out";
+            /** @description Why the cash moved. */
+            reason: string;
+        };
+        SessionSalesBody: {
+            /**
+             * Format: int64
+             * @description Signed total of the rounding to $50 COP.
+             */
+            cash_rounding_cents: number;
+            /**
+             * Format: int64
+             * @description Discounts on lines and on whole sales.
+             */
+            discount_cents: number;
+            /**
+             * Format: int64
+             * @description Number of sales.
+             */
+            sale_count: number;
+            /**
+             * Format: int64
+             * @description Sales total with tax, before cash rounding.
+             */
+            total_cents: number;
         };
         SetDiscountPolicyInputBody: {
             /**
@@ -4078,6 +4473,182 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CashRegisterBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-cash-sessions": {
+        parameters: {
+            query?: {
+                /** @description Filter by cash register UUID. */
+                register_id?: string;
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashSessionListOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-cash-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Cash session ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashSessionReportOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "close-cash-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Cash session ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseCashSessionInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashClosingOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "deposit-cash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Cash session ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepositCashInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashMovementBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "add-cash-session-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Cash session ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddCashSessionNoteInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashSessionNoteBody"];
                 };
             };
             /** @description Error */

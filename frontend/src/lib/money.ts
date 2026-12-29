@@ -234,6 +234,12 @@ export function formatCopInput(cents: number): string {
  * spaces, no sign, and no invisible format characters.
  */
 export function parseCopInputToCents(raw: string): number | null {
+  const total = parseCopInput(raw)
+  return total === null || total > MAX_COP_CENTS ? null : Number(total)
+}
+
+/** parseCopInputToCents without the price limit, for amounts with their own. */
+export function parseCopInput(raw: string): bigint | null {
   if (/\p{Cf}/u.test(raw)) return null
   const trimmed = raw.trim().replace(/^\$\s*/, '')
 
@@ -250,11 +256,7 @@ export function parseCopInputToCents(raw: string): number | null {
     fracCents = BigInt(parts[1].padEnd(2, '0'))
   }
 
-  const total = BigInt(intDigits) * 100n + fracCents
-  if (total > MAX_COP_CENTS || total > BigInt(Number.MAX_SAFE_INTEGER)) {
-    return null
-  }
-  return Number(total)
+  return BigInt(intDigits) * 100n + fracCents
 }
 
 export interface TaxBreakdown {

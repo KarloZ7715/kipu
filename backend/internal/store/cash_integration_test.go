@@ -36,8 +36,14 @@ func cashMovementParams(owner seededUser) store.CreateCashMovementParams {
 	}
 }
 
-// seedCash adds one register, its open session, and one movement to owner's
-// tenant and leaves the transaction scoped to it.
+func cashNoteParams(owner seededUser) store.CreateCashSessionNoteParams {
+	return store.CreateCashSessionNoteParams{
+		TenantID: owner.tenantID, SessionID: owner.sessionID, Note: "Counted twice", CreatedBy: owner.userID,
+	}
+}
+
+// seedCash adds one register, its open session, one movement, and one note to
+// owner's tenant and leaves the transaction scoped to it.
 func seedCash(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser) seededUser {
 	t.Helper()
 
@@ -55,6 +61,9 @@ func seedCash(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser) se
 	owner.sessionID = session.ID
 	if _, err := q.CreateCashMovement(ctx, cashMovementParams(owner)); err != nil {
 		t.Fatalf("create cash movement: %v", err)
+	}
+	if _, err := q.CreateCashSessionNote(ctx, cashNoteParams(owner)); err != nil {
+		t.Fatalf("create cash session note: %v", err)
 	}
 	return owner
 }
@@ -147,6 +156,8 @@ func TestCashRecordsHaveRestrictedPrivileges(t *testing.T) {
 		"UPDATE cash_register_sessions SET register_id = gen_random_uuid() WHERE tenant_id = $1",
 		"DELETE FROM cash_movements WHERE tenant_id = $1",
 		"UPDATE cash_movements SET amount_cents = 1 WHERE tenant_id = $1",
+		"DELETE FROM cash_session_notes WHERE tenant_id = $1",
+		"UPDATE cash_session_notes SET note = 'x' WHERE tenant_id = $1",
 	} {
 		t.Run(sql, func(t *testing.T) {
 			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {

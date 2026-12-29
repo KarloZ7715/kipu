@@ -72,7 +72,7 @@ func TestWithdrawRejectsBeforeCheckingThePIN(t *testing.T) {
 		"nil ID":          {func(w *Withdrawal) { w.ID = uuid.Nil }, "id"},
 		"zero amount":     {func(w *Withdrawal) { w.AmountCents = 0 }, "amount_cents"},
 		"negative amount": {func(w *Withdrawal) { w.AmountCents = -1 }, "amount_cents"},
-		"huge amount":     {func(w *Withdrawal) { w.AmountCents = MaxWithdrawalCents + 1 }, "amount_cents"},
+		"huge amount":     {func(w *Withdrawal) { w.AmountCents = MaxMovementCents + 1 }, "amount_cents"},
 		"blank reason":    {func(w *Withdrawal) { w.Reason = " " }, "reason"},
 		"long reason":     {func(w *Withdrawal) { w.Reason = strings.Repeat("ñ", maxReasonLength+1) }, "reason"},
 		"NUL in reason":   {func(w *Withdrawal) { w.Reason = "a\x00b" }, "reason"},

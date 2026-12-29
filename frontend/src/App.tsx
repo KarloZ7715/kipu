@@ -7,6 +7,9 @@ import { NegocioRedirect } from '@/pages/business/negocio-redirect'
 import { DiscountsPage } from '@/pages/business/discounts-page'
 import { FiscalProfilePage } from '@/pages/business/fiscal-profile-page'
 import { UsersPage } from '@/pages/business/users-page'
+import { CashSessionReportPage } from '@/pages/cash/session-report-page'
+import { CashSessionsPage } from '@/pages/cash/sessions-page'
+import { ShiftPage } from '@/pages/cash/shift-page'
 import { CategoriesPage } from '@/pages/catalog/categories-page'
 import { ImportCatalogPage } from '@/pages/catalog/import-catalog-page'
 import { ProductKardexPage } from '@/pages/catalog/product-kardex-page'
@@ -105,6 +108,12 @@ export default function App() {
               />
               <Route path="catalogo/importar" element={<ImportCatalogPage />} />
               <Route path="catalogo/categorias" element={<CategoriesPage />} />
+              <Route path="caja" element={<ShiftPage />} />
+              <Route path="caja/turnos" element={<CashSessionsPage />} />
+              <Route
+                path="caja/turnos/:sessionId"
+                element={<CashSessionReportPage />}
+              />
               <Route path="compras" element={<PurchasesPage />} />
               <Route path="compras/nueva" element={<NewPurchasePage />} />
               <Route path="compras/proveedores" element={<SuppliersPage />} />

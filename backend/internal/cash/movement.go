@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	// MaxWithdrawalCents catches mistyped amounts: a movement cannot be edited.
-	MaxWithdrawalCents = MaxOpeningCashCents
+	// MaxMovementCents catches mistyped amounts: a movement cannot be edited.
+	MaxMovementCents = MaxOpeningCashCents
 
 	maxReasonLength = 200
 
+	movementCashIn  = "cash_in"
 	movementCashOut = "cash_out"
 )
 
@@ -57,17 +58,37 @@ type SupervisorPIN struct {
 	PIN    string
 }
 
-func (w *Withdrawal) normalize() error {
-	if w.ID == uuid.Nil {
+// Deposit is cash to put in an open session.
+type Deposit struct {
+	// ID is chosen by the client, so a repeated request is not recorded twice.
+	ID          uuid.UUID
+	AmountCents int64
+	Reason      string
+}
+
+func (d *Deposit) normalize() error {
+	if d.ID == uuid.Nil {
 		return &ValidationError{Field: "id", Message: "must not be the nil UUID"}
 	}
-	if w.AmountCents < 1 || w.AmountCents > MaxWithdrawalCents {
+	if d.AmountCents < 1 || d.AmountCents > MaxMovementCents {
 		return &ValidationError{
-			Field: "amount_cents", Message: fmt.Sprintf("must be between 1 and %d", int64(MaxWithdrawalCents)),
+			Field: "amount_cents", Message: fmt.Sprintf("must be between 1 and %d", int64(MaxMovementCents)),
 		}
 	}
-	w.Reason = strings.TrimSpace(w.Reason)
-	return checkText("reason", w.Reason, maxReasonLength)
+	d.Reason = strings.TrimSpace(d.Reason)
+	return checkText("reason", d.Reason, maxReasonLength)
+}
+
+// PutIn adds cash to an open session of the principal's tenant.
+func PutIn(ctx context.Context, db database.Beginner, sessionID uuid.UUID, in Deposit) (Movement, error) {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok {
+		return Movement{}, ErrNoPrincipal
+	}
+	if err := in.normalize(); err != nil {
+		return Movement{}, err
+	}
+	return recordMovement(ctx, db, principal, sessionID, movementCashIn, in, nil)
 }
 
 // Withdraw takes cash out of an open session of the principal's tenant. It
@@ -80,7 +101,8 @@ func Withdraw(ctx context.Context, db database.Beginner, sessionID uuid.UUID, in
 		return Movement{}, ErrNoPrincipal
 	}
 	// Before the PIN, so invalid input never counts as an attempt.
-	if err := in.normalize(); err != nil {
+	movement := Deposit{ID: in.ID, AmountCents: in.AmountCents, Reason: in.Reason}
+	if err := movement.normalize(); err != nil {
 		return Movement{}, err
 	}
 
@@ -95,7 +117,13 @@ func Withdraw(ctx context.Context, db database.Beginner, sessionID uuid.UUID, in
 		}
 		approval = &approved
 	}
+	return recordMovement(ctx, db, principal, sessionID, movementCashOut, movement, approval)
+}
 
+// recordMovement saves in, already normalized, in an open session.
+func recordMovement(ctx context.Context, db database.Beginner, principal auth.Principal, sessionID uuid.UUID,
+	movementType string, in Deposit, approval *auth.Approval,
+) (Movement, error) {
 	var movement Movement
 	err := database.WithTenant(ctx, db, principal.TenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
@@ -131,14 +159,14 @@ func Withdraw(ctx context.Context, db database.Beginner, sessionID uuid.UUID, in
 			TenantID:     principal.TenantID,
 			ID:           in.ID,
 			SessionID:    sessionID,
-			MovementType: movementCashOut,
+			MovementType: movementType,
 			AmountCents:  in.AmountCents,
 			Reason:       in.Reason,
 			CreatedBy:    principal.UserID,
 			AuthorizedBy: authorizedBy,
 		})
 		if err != nil {
-			return mapWriteError("create withdrawal", err)
+			return mapWriteError("create movement", err)
 		}
 		return nil
 	})
