@@ -539,14 +539,22 @@ func mapSalesError(err error) error {
 			Message:  msg,
 		})
 	case errors.As(err, &insufficient):
+		message := "insufficient stock for product"
+		value := map[string]string{
+			"product_id": insufficient.ProductID.String(),
+			"available":  inventory.FormatQuantity(insufficient.AvailableMilli),
+			"requested":  inventory.FormatQuantity(insufficient.RequestedMilli),
+		}
+		if expired := insufficient.ExpiredMilli; expired > 0 {
+			value["expired_quantity"] = inventory.FormatQuantity(expired)
+			if insufficient.AvailableMilli == 0 || insufficient.AvailableMilli+expired >= insufficient.RequestedMilli {
+				message = "insufficient unexpired stock for product; expired lots cannot be sold"
+			}
+		}
 		return huma.Error409Conflict("insufficient stock", &huma.ErrorDetail{
 			Location: "body.items",
-			Message:  "insufficient stock for product",
-			Value: map[string]string{
-				"product_id": insufficient.ProductID.String(),
-				"available":  inventory.FormatQuantity(insufficient.AvailableMilli),
-				"requested":  inventory.FormatQuantity(insufficient.RequestedMilli),
-			},
+			Message:  message,
+			Value:    value,
 		})
 	case errors.Is(err, inventory.ErrBatchExpired):
 		return huma.Error409Conflict("lot is expired")

@@ -23,6 +23,12 @@ import { Separator } from '@/components/ui/separator'
 import { Spinner } from '@/components/ui/spinner'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
 import {
+  FILE_ERROR_MESSAGES,
+  formatRowErrorMessage,
+  formatWarningMessage,
+  getColumnLabel,
+} from '@/lib/catalog-import-messages'
+import {
   type BaseUnit,
   formatCop,
   formatFactor,
@@ -37,8 +43,6 @@ import {
   commitCatalogImport,
   getImportTemplateUrl,
   type ImportCommitResult,
-  type ImportRowError,
-  type ImportRowWarning,
   type ImportValidationReport,
   isConflictError,
   validateCatalogImport,
@@ -53,114 +57,6 @@ const TEMPLATE_FORMATS = [
 
 const ERROR_TABLE_HEADERS = ['Fila', 'Columna', 'Valor', 'Detalle'] as const
 
-const COLUMN_LABELS: Record<string, string> = {
-  name: 'Nombre',
-  category: 'Categoría',
-  base_unit: 'Unidad base',
-  presentation: 'Presentación',
-  conversion_factor: 'Factor',
-  barcode: 'Código de barras',
-  sale_price: 'Precio venta',
-  tax: 'IVA',
-  initial_cost: 'Costo inicial',
-  initial_stock: 'Stock inicial',
-}
-
-function getColumnLabel(col: string): string {
-  return COLUMN_LABELS[col] ?? col
-}
-
-function formatRowErrorMessage(err: ImportRowError): string {
-  const related = err.related_row ? ` (ver fila ${err.related_row})` : ''
-  switch (err.code) {
-    case 'required':
-      return 'Campo obligatorio vacío.'
-    case 'too_long':
-      return 'Supera 120 caracteres.'
-    case 'cell_too_long':
-      return 'La celda supera el límite de 32.767 caracteres.'
-    case 'invalid_text':
-      return 'Contiene caracteres inválidos.'
-    case 'date_not_allowed':
-      return 'Celda con formato de fecha; cámbiala a número o texto.'
-    case 'excel_error_cell':
-      return 'Celda con error de Excel (#N/A, #REF!, etc.).'
-    case 'empty_formula_cell':
-      return 'Fórmula sin valor calculado; guarda el archivo en Excel o pega valores.'
-    case 'invalid_base_unit':
-      return 'Usa unit, kg, g, l, ml o m.'
-    case 'factor_required':
-      return 'Falta el Factor para esta Presentación.'
-    case 'presentation_required':
-      return 'Falta el nombre de la Presentación.'
-    case 'invalid_factor':
-      return 'Factor inválido.'
-    case 'non_positive_factor':
-      return 'El factor debe ser mayor que cero.'
-    case 'ambiguous_thousands_separator':
-      return 'Formato ambiguo (ej. 1.000). Usa coma para decimales sin puntos de miles.'
-    case 'too_many_decimals':
-      return 'Demasiados decimales (máx. 2 en precio, 3 en cantidades convertidas).'
-    case 'quantity_out_of_range':
-      return 'Cantidad fuera de rango.'
-    case 'barcode_precision_lost':
-      return 'Notación científica o más de 15 dígitos numéricos; guárdalo como texto.'
-    case 'barcode_too_long':
-      return 'Supera 64 caracteres.'
-    case 'invalid_barcode':
-      return 'Solo caracteres ASCII imprimibles.'
-    case 'duplicate_barcode_in_file':
-      return `Código repetido en el archivo${related}.`
-    case 'barcode_already_exists':
-      return 'Ya existe en tu catálogo.'
-    case 'invalid_price':
-      return 'Precio inválido.'
-    case 'negative_price':
-      return 'No puede ser negativo.'
-    case 'price_out_of_range':
-      return 'Supera $ 999.999.999,99.'
-    case 'ambiguous_zero_tax':
-      return 'Escribe Excluido o Exento en lugar de 0.'
-    case 'invalid_tax':
-      return 'Usa Excluido, Exento, 5%, 19% o INC 8%.'
-    case 'invalid_cost':
-      return 'Costo inválido.'
-    case 'negative_cost':
-      return 'No puede ser negativo.'
-    case 'cost_out_of_range':
-      return 'Costo fuera de rango.'
-    case 'cost_required_for_stock':
-      return 'Obligatorio cuando hay stock inicial.'
-    case 'invalid_stock':
-      return 'Stock inválido.'
-    case 'negative_stock':
-      return 'No puede ser negativo.'
-    case 'product_already_exists':
-      return 'Ya existe un producto con este nombre.'
-    case 'conflicting_base_unit':
-      return `Unidad base distinta a otra fila del mismo producto${related}.`
-    case 'conflicting_category':
-      return `Categoría distinta a otra fila del mismo producto${related}.`
-    case 'duplicate_presentation_in_product':
-      return `Presentación repetida en el mismo producto${related}.`
-    case 'too_many_presentations':
-      return 'Máximo 50 presentaciones por producto.'
-    case 'category_already_exists':
-      return 'Categoría creada por otra operación.'
-    case 'category_not_found':
-      return 'La categoría fue eliminada mientras importabas.'
-    default:
-      return `Valor inválido (${err.code}).`
-  }
-}
-
-function formatWarningMessage(warn: ImportRowWarning): string {
-  if (warn.code === 'zero_cost_with_stock') {
-    return 'Stock inicial con costo en $ 0.'
-  }
-  return warn.code
-}
-
 function mapFileLevelError(err: unknown): string {
   const httpErr = err as CatalogHttpError | undefined
   const status = httpErr?.statusCode
@@ -170,41 +66,25 @@ function mapFileLevelError(err: unknown): string {
   if (status === 413) {
     return 'El archivo supera el límite de 5 MB.'
   }
+  const problem = httpErr?.problemErrors?.[0]
+  const code = problem?.location ?? ''
+  if (code === 'missing_headers') {
+    const missing = problem?.value
+    if (Array.isArray(missing) && missing.length > 0) {
+      return `Faltan columnas obligatorias: ${missing.join(', ')}.`
+    }
+  }
+  // Before the status: a disabled lots module is also a 403.
+  if (code in FILE_ERROR_MESSAGES) {
+    return FILE_ERROR_MESSAGES[code]
+  }
   if (status === 403) {
     return 'No tienes permiso para importar productos.'
   }
   if (status === 401) {
     return 'Tu sesión expiró. Inicia sesión de nuevo.'
   }
-  const firstCode = httpErr?.problemErrors?.[0]?.location
-  switch (firstCode) {
-    case 'empty_file':
-      return 'El archivo está vacío.'
-    case 'no_data_rows':
-      return 'El archivo solo contiene encabezados.'
-    case 'too_many_rows':
-      return 'Supera el máximo de 5.000 filas.'
-    case 'unsupported_xls_or_encrypted':
-      return 'Los archivos .xls antiguos o con contraseña no son compatibles. Guárdalo como .xlsx o .csv.'
-    case 'invalid_xlsx':
-      return 'No pudimos leer el archivo .xlsx.'
-    case 'invalid_csv':
-    case 'invalid_encoding':
-      return httpErr?.detail || 'No pudimos leer el archivo CSV.'
-    case 'missing_headers': {
-      const missing = httpErr?.problemErrors?.[0]?.value
-      if (Array.isArray(missing) && missing.length > 0) {
-        return `Faltan columnas obligatorias: ${missing.join(', ')}.`
-      }
-      return 'Faltan columnas obligatorias en el encabezado.'
-    }
-    case 'no_location':
-      return 'Tu negocio no tiene una sede configurada para registrar stock inicial.'
-    case 'multiple_locations':
-      return 'Tu negocio tiene varias sedes; esta importación requiere una única sede por defecto.'
-    default:
-      return 'No pudimos procesar el archivo. Verifica el formato e inténtalo de nuevo.'
-  }
+  return 'No pudimos procesar el archivo. Verifica el formato e inténtalo de nuevo.'
 }
 
 function formatCostMicros(micros: number): string {

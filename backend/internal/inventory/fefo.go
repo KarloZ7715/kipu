@@ -114,6 +114,16 @@ func allocateFEFO(lots []*lot, qtyMilli int64) (picks []BatchPick, missingMilli 
 	return picks, qtyMilli
 }
 
+// expiredStock is what lots holds in expired lots.
+func expiredStock(lots []*lot) (qtyMilli int64) {
+	for _, l := range lots {
+		if l.expired && l.availableMilli > 0 {
+			qtyMilli += l.availableMilli
+		}
+	}
+	return qtyMilli
+}
+
 // SuggestedPick is a pick with what identifies its lot to a person.
 type SuggestedPick struct {
 	BatchPick
@@ -353,6 +363,7 @@ func (l ledger) sellLots(ctx context.Context, rules productRules, lines []SaleLi
 				ProductID:      rules.ProductID,
 				AvailableMilli: lines[i].QtyMilli - missing,
 				RequestedMilli: lines[i].QtyMilli,
+				ExpiredMilli:   expiredStock(byLocation[lines[i].LocationID]),
 			}
 		}
 		picks[i] = taken
