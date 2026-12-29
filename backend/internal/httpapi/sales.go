@@ -319,7 +319,7 @@ func registerSales(api huma.API, db database.Beginner) {
 		Method:      http.MethodGet,
 		Path:        "/sales",
 		Summary:     "List sales, newest first",
-		Description: "Finds past sales to reprint their receipts. Totals are omitted for cashiers, who could add up the cash expected at their closing.",
+		Description: "Finds past sales to reprint their receipts. A cashier gets only the sales they recorded, without totals, so the list does not show other users' sales or add a shift up at a glance.",
 		Tags:        tags,
 		Security:    posStaff,
 	}, func(ctx context.Context, input *listSalesInput) (*SaleListOutput, error) {
@@ -328,10 +328,11 @@ func registerSales(api huma.API, db database.Beginner) {
 			return nil, err
 		}
 		filter := sales.ListSalesFilter{
-			DateFrom: input.DateFrom,
-			DateTo:   input.DateTo,
-			Limit:    input.Limit,
-			Offset:   input.Offset,
+			CreatedBy: ownSalesOnly(p),
+			DateFrom:  input.DateFrom,
+			DateTo:    input.DateTo,
+			Limit:     input.Limit,
+			Offset:    input.Offset,
 		}
 		if input.SaleNumber > 0 {
 			filter.SaleNumber = &input.SaleNumber
@@ -373,7 +374,7 @@ func registerSales(api huma.API, db database.Beginner) {
 		Method:      http.MethodGet,
 		Path:        "/sales/{id}",
 		Summary:     "Get a sale by ID",
-		Description: "Returns the sale header, lines, taxes, stock allocations, payments, and the seller, cashier, and register as they were then: everything its receipt prints. COGS fields are omitted for cashiers.",
+		Description: "Returns the sale header, lines, taxes, stock allocations, payments, and the seller, cashier, and register as they were then: everything its receipt prints. A cashier can open only the sales they recorded, and gets 404 for any other. COGS fields are omitted for cashiers.",
 		Tags:        tags,
 		Security:    posStaff,
 	}, func(ctx context.Context, input *idPathInput) (*SaleDetailOutput, error) {
@@ -381,13 +382,22 @@ func registerSales(api huma.API, db database.Beginner) {
 		if err != nil {
 			return nil, err
 		}
-		detail, err := sales.GetSale(ctx, db, p.TenantID, input.ID)
+		detail, err := sales.GetSale(ctx, db, p.TenantID, input.ID, ownSalesOnly(p))
 		if err != nil {
 			return nil, mapSalesError(err)
 		}
 		includeCosts := auth.HasRole(p.Role, auth.RoleOwner, auth.RoleAdmin)
 		return &SaleDetailOutput{Body: saleDetailToBody(detail, includeCosts)}, nil
 	})
+}
+
+// ownSalesOnly returns the user whose sales p is limited to reading, or nil for
+// an owner or admin, who read every sale of the business.
+func ownSalesOnly(p auth.Principal) *uuid.UUID {
+	if auth.HasRole(p.Role, auth.RoleOwner, auth.RoleAdmin) {
+		return nil
+	}
+	return &p.UserID
 }
 
 func saleDetailToBody(d sales.SaleDetail, includeCosts bool) SaleDetailBody {

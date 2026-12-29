@@ -965,7 +965,7 @@ export interface paths {
         };
         /**
          * List sales, newest first
-         * @description Finds past sales to reprint their receipts. Totals are omitted for cashiers, who could add up the cash expected at their closing.
+         * @description Finds past sales to reprint their receipts. A cashier gets only the sales they recorded, without totals, so the list does not show other users' sales or add a shift up at a glance.
          */
         get: operations["list-sales"];
         put?: never;
@@ -989,7 +989,7 @@ export interface paths {
         };
         /**
          * Get a sale by ID
-         * @description Returns the sale header, lines, taxes, stock allocations, payments, and the seller, cashier, and register as they were then: everything its receipt prints. COGS fields are omitted for cashiers.
+         * @description Returns the sale header, lines, taxes, stock allocations, payments, and the seller, cashier, and register as they were then: everything its receipt prints. A cashier can open only the sales they recorded, and gets 404 for any other. COGS fields are omitted for cashiers.
          */
         get: operations["get-sale"];
         put?: never;

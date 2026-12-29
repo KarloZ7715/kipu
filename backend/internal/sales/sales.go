@@ -999,8 +999,10 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 	return detail, true, nil
 }
 
-// GetSale loads a complete sale by ID inside the given tenant.
-func GetSale(ctx context.Context, db database.Beginner, tenantID, saleID uuid.UUID) (SaleDetail, error) {
+// GetSale loads a complete sale by ID inside the given tenant. When createdBy is
+// set, a sale recorded by anyone else is ErrNotFound, so its existence does not
+// show; it must be set to a cashier's own ID.
+func GetSale(ctx context.Context, db database.Beginner, tenantID, saleID uuid.UUID, createdBy *uuid.UUID) (SaleDetail, error) {
 	var detail SaleDetail
 	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
@@ -1010,6 +1012,9 @@ func GetSale(ctx context.Context, db database.Beginner, tenantID, saleID uuid.UU
 		}
 		if err != nil {
 			return fmt.Errorf("sales: get sale: %w", err)
+		}
+		if createdBy != nil && saleRow.CreatedBy != *createdBy {
+			return ErrNotFound
 		}
 		detail, err = loadSaleChildren(ctx, q, saleRow)
 		return err

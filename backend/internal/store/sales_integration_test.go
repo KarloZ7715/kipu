@@ -3,11 +3,13 @@ package store_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/KarloZ7715/kipu/backend/internal/store"
 )
@@ -583,16 +585,47 @@ func TestSalesCannotReferenceAnotherTenantsRows(t *testing.T) {
 		})
 	}
 
-	// CreateSale copies these names, and finds none in another tenant.
-	for name, insert := range map[string]func(context.Context, *store.Queries, seededUser, seededUser) error{
-		"sale register":   sale(func(p *store.CreateSaleParams, v seededUser) { p.RegisterID = v.registerID }),
-		"sale created_by": sale(func(p *store.CreateSaleParams, v seededUser) { p.CreatedBy = v.userID }),
+	// CreateSale copies the cashier and register names, and finds none in another
+	// tenant, so NOT NULL would hide these foreign keys. Copying a valid sale
+	// keeps its names and reaches them.
+	for _, tt := range []struct {
+		name, column string
+		value        func(v seededUser) uuid.UUID
+		constraints  []string
+	}{
+		{
+			"sale register", "register_id",
+			func(v seededUser) uuid.UUID { return v.registerID },
+			// Both include the register; either may be checked first.
+			[]string{"sales_register_location_fkey", "sales_session_fkey"},
+		},
+		{
+			"sale created_by", "created_by",
+			func(v seededUser) uuid.UUID { return v.userID },
+			[]string{"sales_tenant_id_created_by_fkey"},
+		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				attacker, victim := seedTwoTenants(ctx, t, tx)
+				value := tt.value(victim)
+				if value == uuid.Nil {
+					t.Fatalf("the victim has no %s", tt.column)
+				}
 
-				requirePgError(t, insert(ctx, store.New(tx), attacker, victim), pgNotNullViolation)
+				_, err := tx.Exec(ctx, `
+					INSERT INTO sales
+					SELECT (jsonb_populate_record(s, jsonb_build_object(
+						'id', $3::uuid, 'client_sale_id', $4::uuid, 'sale_number', s.sale_number + 1,
+						$5::text, $6::uuid))).*
+					FROM sales AS s
+					WHERE s.tenant_id = $1 AND s.id = $2`,
+					attacker.tenantID, attacker.saleID, uuid.New(), uuid.New(), tt.column, value)
+
+				var pgErr *pgconn.PgError
+				if !errors.As(err, &pgErr) || pgErr.Code != pgForeignKeyViolation || !slices.Contains(tt.constraints, pgErr.ConstraintName) {
+					t.Fatalf("error = %v, want a violation of one of %v", err, tt.constraints)
+				}
 			})
 		})
 	}

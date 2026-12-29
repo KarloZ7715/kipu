@@ -17,13 +17,15 @@ const countSales = `-- name: CountSales :one
 SELECT count(*)
 FROM sales
 WHERE tenant_id = $1
-  AND ($2::bigint IS NULL OR sale_number = $2::bigint)
-  AND occurred_at >= COALESCE($3::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
-  AND occurred_at < (COALESCE($4::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota'
+  AND ($2::uuid IS NULL OR created_by = $2::uuid)
+  AND ($3::bigint IS NULL OR sale_number = $3::bigint)
+  AND occurred_at >= COALESCE($4::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
+  AND occurred_at < (COALESCE($5::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota'
 `
 
 type CountSalesParams struct {
 	TenantID   uuid.UUID
+	CreatedBy  *uuid.UUID
 	SaleNumber *int64
 	DateFrom   pgtype.Date
 	DateTo     pgtype.Date
@@ -32,6 +34,7 @@ type CountSalesParams struct {
 func (q *Queries) CountSales(ctx context.Context, arg CountSalesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countSales,
 		arg.TenantID,
+		arg.CreatedBy,
 		arg.SaleNumber,
 		arg.DateFrom,
 		arg.DateTo,
@@ -698,15 +701,17 @@ const listSales = `-- name: ListSales :many
 SELECT id, sale_number, occurred_at, cashier_name, register_code, line_count, total_cents
 FROM sales
 WHERE tenant_id = $1
-  AND ($2::bigint IS NULL OR sale_number = $2::bigint)
-  AND occurred_at >= COALESCE($3::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
-  AND occurred_at < (COALESCE($4::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota'
+  AND ($2::uuid IS NULL OR created_by = $2::uuid)
+  AND ($3::bigint IS NULL OR sale_number = $3::bigint)
+  AND occurred_at >= COALESCE($4::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
+  AND occurred_at < (COALESCE($5::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota'
 ORDER BY occurred_at DESC, id DESC
-LIMIT $6 OFFSET $5
+LIMIT $7 OFFSET $6
 `
 
 type ListSalesParams struct {
 	TenantID   uuid.UUID
+	CreatedBy  *uuid.UUID
 	SaleNumber *int64
 	DateFrom   pgtype.Date
 	DateTo     pgtype.Date
@@ -725,11 +730,13 @@ type ListSalesRow struct {
 }
 
 // ListSales returns a page of the history, newest first. The dates are days in
-// Colombia. A cashier must never receive total_cents: adding a session up gives
-// the cash expected at its closing.
+// Colombia. created_by narrows it to the sales one user recorded: a cashier gets
+// only their own. A cashier must also not receive total_cents from the list,
+// which would add a shift up at a glance.
 func (q *Queries) ListSales(ctx context.Context, arg ListSalesParams) ([]ListSalesRow, error) {
 	rows, err := q.db.Query(ctx, listSales,
 		arg.TenantID,
+		arg.CreatedBy,
 		arg.SaleNumber,
 		arg.DateFrom,
 		arg.DateTo,

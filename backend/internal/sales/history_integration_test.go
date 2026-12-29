@@ -59,12 +59,60 @@ func TestSaleKeepsWhatItsReceiptPrints(t *testing.T) {
 		t.Fatalf("correct identity: %v", err)
 	}
 
-	again, err := sales.GetSale(f.ctx, f.pool, f.tenantID, sold.ID)
+	again, err := sales.GetSale(f.ctx, f.pool, f.tenantID, sold.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(again, sold) {
 		t.Errorf("sale after the changes = %+v\nwant %+v", again, sold)
+	}
+}
+
+func TestSaleSellerKeepsTheSimpleRegime(t *testing.T) {
+	f := seedSalesFixture(t, openTestPool(t), "no_responsable", false)
+	productID, soap := f.createProductAndPresentation(t, "Soap", 200_000, true, "excluido", num(0, -2), num(1000, -3), false)
+	f.addStock(t, productID, nil, 10_000, 1_000_000_000)
+
+	setSimpleRegime := func(simple bool) {
+		t.Helper()
+		history, err := fiscal.ListProfiles(f.ctx, f.pool, f.tenantID)
+		if err != nil {
+			t.Fatalf("list profiles: %v", err)
+		}
+		p := history.Profiles[0]
+		if _, err := fiscal.CorrectProfile(f.ctx, f.pool, p.ID, "legal", fiscal.Situation{
+			LegalName:           p.LegalName,
+			TaxRegime:           p.TaxRegime,
+			IsSimpleRegime:      simple,
+			RUTResponsibilities: p.RutResponsibilities,
+			InvoicingObligation: p.InvoicingObligation,
+			IssuanceMode:        p.IssuanceMode,
+		}); err != nil {
+			t.Fatalf("correct profile: %v", err)
+		}
+	}
+
+	setSimpleRegime(true)
+	sold, _, err := sales.CreateSale(f.ctx, f.pool, sales.CreateSaleInput{
+		ClientSaleID: uuid.New(),
+		SessionID:    f.sessionID,
+		Items:        []sales.SaleItemInput{{PresentationID: soap, Quantity: "1"}},
+		Payments:     []sales.PaymentInput{{Method: pos.PaymentNequi, AmountCents: 200_000}},
+	})
+	if err != nil {
+		t.Fatalf("CreateSale: %v", err)
+	}
+	if !sold.Seller.IsSimpleRegime {
+		t.Errorf("seller of a new sale = %+v, want the simple regime", sold.Seller)
+	}
+
+	setSimpleRegime(false)
+	again, err := sales.GetSale(f.ctx, f.pool, f.tenantID, sold.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Seller.IsSimpleRegime {
+		t.Errorf("seller after leaving the simple regime = %+v, want it unchanged", again.Seller)
 	}
 }
 

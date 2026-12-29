@@ -35,12 +35,14 @@ SELECT * FROM sales
 WHERE tenant_id = $1 AND id = $2;
 
 -- ListSales returns a page of the history, newest first. The dates are days in
--- Colombia. A cashier must never receive total_cents: adding a session up gives
--- the cash expected at its closing.
+-- Colombia. created_by narrows it to the sales one user recorded: a cashier gets
+-- only their own. A cashier must also not receive total_cents from the list,
+-- which would add a shift up at a glance.
 -- name: ListSales :many
 SELECT id, sale_number, occurred_at, cashier_name, register_code, line_count, total_cents
 FROM sales
 WHERE tenant_id = sqlc.arg(tenant_id)
+  AND (sqlc.narg(created_by)::uuid IS NULL OR created_by = sqlc.narg(created_by)::uuid)
   AND (sqlc.narg(sale_number)::bigint IS NULL OR sale_number = sqlc.narg(sale_number)::bigint)
   AND occurred_at >= COALESCE(sqlc.narg(date_from)::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
   AND occurred_at < (COALESCE(sqlc.narg(date_to)::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota'
@@ -51,6 +53,7 @@ LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 SELECT count(*)
 FROM sales
 WHERE tenant_id = sqlc.arg(tenant_id)
+  AND (sqlc.narg(created_by)::uuid IS NULL OR created_by = sqlc.narg(created_by)::uuid)
   AND (sqlc.narg(sale_number)::bigint IS NULL OR sale_number = sqlc.narg(sale_number)::bigint)
   AND occurred_at >= COALESCE(sqlc.narg(date_from)::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
   AND occurred_at < (COALESCE(sqlc.narg(date_to)::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota';

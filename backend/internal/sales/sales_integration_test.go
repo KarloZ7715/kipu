@@ -722,7 +722,7 @@ func TestCreateSaleFuturePriceAndCostChangesImmutable(t *testing.T) {
 		t.Fatalf("ReceivePurchase: %v", err)
 	}
 
-	reloaded, err := sales.GetSale(f.ctx, pool, f.tenantID, orig.ID)
+	reloaded, err := sales.GetSale(f.ctx, pool, f.tenantID, orig.ID, nil)
 	if err != nil {
 		t.Fatalf("GetSale: %v", err)
 	}
@@ -1073,7 +1073,7 @@ func TestCreateSaleDeterministicChildOrderAcrossCreateReplayAndGet(t *testing.T)
 	if err != nil || isNew {
 		t.Fatalf("Replay = (%v, %v)", isNew, err)
 	}
-	fetched, err := sales.GetSale(f.ctx, pool, f.tenantID, created.ID)
+	fetched, err := sales.GetSale(f.ctx, pool, f.tenantID, created.ID, nil)
 	if err != nil {
 		t.Fatalf("GetSale: %v", err)
 	}

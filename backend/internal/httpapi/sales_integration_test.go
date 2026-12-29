@@ -394,17 +394,80 @@ func TestSalesHTTPRolesCostHidingPINSwitchAndApproval(t *testing.T) {
 		t.Fatalf("line discount 422 did not point at body.items[0].discount_cents: %s", rawDiscErr)
 	}
 
-	// 9. GET /sales: totals only for owners and admins, and nothing of another business.
+	// 9. GET /sales and GET /sales/{id}: cashiers read only their own sales,
+	// totals in the list are for owners and admins, and nothing crosses
+	// businesses.
 	if createdSale.CashierName != "Cashier A" || createdSale.Seller.DocumentNumber != docA || createdSale.RegisterCode == "" {
 		t.Errorf("receipt data = %q, %q, %+v", createdSale.CashierName, createdSale.RegisterCode, createdSale.Seller)
 	}
-	rawListCashier, _ := doReq(http.MethodGet, "/sales", nil, cookieCashierB, http.StatusOK)
-	if strings.Contains(rawListCashier, "cents") || !strings.Contains(rawListCashier, `"total":2`) || !strings.Contains(rawListCashier, `"sale_number":2`) {
-		t.Errorf("cashier GET /sales = %s, want 2 sales without amounts", rawListCashier)
+	// The owner sells too, so there is a sale of each of three users.
+	rawOwnerSale, _ := doReq(http.MethodPost, "/sales", map[string]any{
+		"client_sale_id": uuid.New(),
+		"session_id":     sessionID,
+		"items":          []map[string]any{{"presentation_id": presID, "quantity": "3"}},
+		"payments":       []map[string]any{{"method": "nequi", "amount_cents": 600_000}},
+	}, cookieOwnerA, http.StatusCreated)
+	var ownerSale SaleDetailBody
+	if err := json.Unmarshal([]byte(rawOwnerSale), &ownerSale); err != nil {
+		t.Fatalf("decode owner sale: %v", err)
 	}
-	rawListOwner, _ := doReq(http.MethodGet, "/sales?sale_number=1", nil, cookieOwnerA, http.StatusOK)
-	if !strings.Contains(rawListOwner, `"total_cents":400000`) || !strings.Contains(rawListOwner, `"total":1`) {
-		t.Errorf("owner GET /sales?sale_number=1 = %s, want one sale with its total", rawListOwner)
+	all := []SaleDetailBody{createdSale, approvedSale, ownerSale}
+
+	// A cashier lists and opens only their own sales. Another user's sale looks
+	// like one that does not exist. The pin switch rotated cashier A's session.
+	cookieCashierA = login(emailCashierA)
+	missing, _ := doReq(http.MethodGet, "/sales/"+uuid.NewString(), nil, cookieCashierA, http.StatusNotFound)
+	for _, cashier := range []struct {
+		cookie *http.Cookie
+		own    SaleDetailBody
+	}{{cookieCashierA, createdSale}, {cookieCashierB, approvedSale}} {
+		raw, _ := doReq(http.MethodGet, "/sales", nil, cashier.cookie, http.StatusOK)
+		var list SaleListOutput
+		if err := json.Unmarshal([]byte(raw), &list.Body); err != nil {
+			t.Fatalf("decode sales list: %v", err)
+		}
+		if strings.Contains(raw, "total_cents") || list.Body.Total != 1 || len(list.Body.Items) != 1 || list.Body.Items[0].ID != cashier.own.ID {
+			t.Errorf("cashier GET /sales = %s, want only sale %s without its total", raw, cashier.own.ID)
+		}
+		for _, sale := range all {
+			path := "/sales/" + sale.ID.String()
+			if sale.ID == cashier.own.ID {
+				doReq(http.MethodGet, path, nil, cashier.cookie, http.StatusOK)
+				continue
+			}
+			if got, _ := doReq(http.MethodGet, path, nil, cashier.cookie, http.StatusNotFound); got != missing {
+				t.Errorf("another user's sale = %s, want the same as a missing one: %s", got, missing)
+			}
+			// Filtering by its number does not reveal it either.
+			byNumber := fmt.Sprintf("/sales?sale_number=%d", sale.SaleNumber)
+			if got, _ := doReq(http.MethodGet, byNumber, nil, cashier.cookie, http.StatusOK); !strings.Contains(got, `"items":[],"total":0`) {
+				t.Errorf("cashier GET %s = %s, want no sales", byNumber, got)
+			}
+		}
+	}
+
+	// Owners and admins list every sale with its total and open any of them.
+	for role, cookie := range map[string]*http.Cookie{auth.RoleOwner: cookieOwnerA, auth.RoleAdmin: login(emailAdmin)} {
+		raw, _ := doReq(http.MethodGet, "/sales", nil, cookie, http.StatusOK)
+		var list SaleListOutput
+		if err := json.Unmarshal([]byte(raw), &list.Body); err != nil {
+			t.Fatalf("decode sales list: %v", err)
+		}
+		totals := make(map[uuid.UUID]int64, len(list.Body.Items))
+		for _, item := range list.Body.Items {
+			if item.TotalCents != nil {
+				totals[item.ID] = *item.TotalCents
+			}
+		}
+		if list.Body.Total != int64(len(all)) || len(totals) != len(all) {
+			t.Errorf("%s GET /sales = %s, want %d sales with totals", role, raw, len(all))
+		}
+		for _, sale := range all {
+			if totals[sale.ID] != sale.TotalCents {
+				t.Errorf("%s total of sale %d = %d, want %d", role, sale.SaleNumber, totals[sale.ID], sale.TotalCents)
+			}
+			doReq(http.MethodGet, "/sales/"+sale.ID.String(), nil, cookie, http.StatusOK)
+		}
 	}
 	doReq(http.MethodGet, "/sales", nil, cookieWarehouse, http.StatusForbidden)
 	if raw, _ := doReq(http.MethodGet, "/sales", nil, cookieOwnerB, http.StatusOK); !strings.Contains(raw, `"items":[]`) {

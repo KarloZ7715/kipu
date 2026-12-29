@@ -21,6 +21,9 @@ const (
 // ListSalesFilter narrows the sales history. DateFrom and DateTo are days in
 // Colombia as YYYY-MM-DD, both included, or empty.
 type ListSalesFilter struct {
+	// CreatedBy, when set, keeps only the sales that user recorded. It must be
+	// set to a cashier's own ID.
+	CreatedBy  *uuid.UUID
 	SaleNumber *int64
 	DateFrom   string
 	DateTo     string
@@ -28,7 +31,7 @@ type ListSalesFilter struct {
 	Offset     int32
 }
 
-// SaleSummary is one sale of the history. A cashier must never receive
+// SaleSummary is one sale of the history. The history never gives a cashier
 // TotalCents.
 type SaleSummary store.ListSalesRow
 
@@ -65,13 +68,13 @@ func ListSales(ctx context.Context, db database.Beginner, tenantID uuid.UUID, f 
 	err = database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		total, err := q.CountSales(ctx, store.CountSalesParams{
-			TenantID: tenantID, SaleNumber: f.SaleNumber, DateFrom: from, DateTo: to,
+			TenantID: tenantID, CreatedBy: f.CreatedBy, SaleNumber: f.SaleNumber, DateFrom: from, DateTo: to,
 		})
 		if err != nil {
 			return fmt.Errorf("sales: count sales: %w", err)
 		}
 		rows, err := q.ListSales(ctx, store.ListSalesParams{
-			TenantID: tenantID, SaleNumber: f.SaleNumber, DateFrom: from, DateTo: to,
+			TenantID: tenantID, CreatedBy: f.CreatedBy, SaleNumber: f.SaleNumber, DateFrom: from, DateTo: to,
 			PageLimit: f.Limit, PageOffset: f.Offset,
 		})
 		if err != nil {
