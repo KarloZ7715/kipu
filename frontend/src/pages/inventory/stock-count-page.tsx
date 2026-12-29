@@ -23,6 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useScanQueue } from '@/hooks/use-scan-queue'
 import { isValidUuid, parseQtyToMilli } from '@/lib/kardex'
 import { getBaseUnitShortLabel } from '@/lib/money'
+import { stockBalances } from '@/lib/stock'
 import { InventoryForbidden } from '@/pages/inventory/stock-alerts-page'
 import type { Principal } from '@/providers/auth-provider'
 import { lookupBarcode } from '@/providers/data-provider'
@@ -59,6 +60,8 @@ function CountWorkspace() {
   const [name, setName] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
   const [disposing, setDisposing] = useState<ProductBatch | null>(null)
+  /** Bumped to start a written-off row again from the refreshed stock. */
+  const [resets, setResets] = useState<Record<string, number>>({})
   const dirtyRows = useRef(new Set<string>())
   const cardRef = useRef<HTMLDivElement>(null)
 
@@ -173,6 +176,7 @@ function CountWorkspace() {
             key={productId}
             productId={productId}
             stock={snapshot.data}
+            resets={resets}
             onName={setName}
             onDirtyChange={onDirtyChange}
             onDone={leave}
@@ -209,8 +213,16 @@ function CountWorkspace() {
           preferredBatchId={disposing?.batch_id ?? undefined}
           preferredLocationId={disposing?.location_id}
           preferredReason="expired"
-          // Only the written-off lot has a new version, so only its row resets.
-          onSaved={() => void snapshot.refetch()}
+          // Only the written-off row starts again: the others keep what was
+          // saved or typed.
+          onSaved={() => {
+            if (!disposing) return
+            const rowKey = rowKeyOf(disposing)
+            void snapshot.refetch().then((result) => {
+              if (result.isError) return
+              setResets((r) => ({ ...r, [rowKey]: (r[rowKey] ?? 0) + 1 }))
+            })
+          }}
         />
       )}
     </div>
@@ -220,6 +232,7 @@ function CountWorkspace() {
 function ActiveProduct({
   productId,
   stock,
+  resets,
   onName,
   onDirtyChange,
   onDone,
@@ -227,6 +240,7 @@ function ActiveProduct({
 }: {
   productId: string
   stock: Awaited<ReturnType<typeof getProductBatches>>
+  resets: Record<string, number>
   onName: (name: string) => void
   onDirtyChange: (rowKey: string, dirty: boolean) => void
   onDone: () => void
@@ -244,11 +258,12 @@ function ActiveProduct({
     onName(stock.product_name)
   }, [stock.product_name, onName])
 
+  const balances = stockBalances(stock)
   const locations = [
-    ...new Map(stock.batches.map((b) => [b.location_id, b.location_name])),
+    ...new Map(balances.map((b) => [b.location_id, b.location_name])),
   ].map(([value, label]) => ({ value, label }))
   const locationId = pickedLocation ?? locations[0]?.value
-  const rows = stock.batches.filter((b) => b.location_id === locationId)
+  const rows = balances.filter((b) => b.location_id === locationId)
   const presentations = (product.data?.presentations ?? []).filter(
     (p) => p.is_active && parseQtyToMilli(p.conversion_factor) > 1000n,
   )
@@ -300,7 +315,7 @@ function ActiveProduct({
           const rowKey = rowKeyOf(balance)
           return (
             <div
-              key={`${rowKey}:${balance.stock_version}`}
+              key={`${rowKey}:${resets[rowKey] ?? 0}`}
               className="border-t border-border pt-4"
             >
               <CountRow
@@ -310,6 +325,7 @@ function ActiveProduct({
                 productName={stock.product_name}
                 unit={getBaseUnitShortLabel(stock.base_unit)}
                 balance={balance}
+                productActive={product.data?.is_active}
                 presentations={presentations}
                 onDirtyChange={onDirtyChange}
                 onSaved={onSaved}

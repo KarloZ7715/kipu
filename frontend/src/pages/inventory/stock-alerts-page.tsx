@@ -1,5 +1,5 @@
 import { useGetIdentity, useOnError } from '@refinedev/core'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
@@ -21,11 +21,9 @@ import { getCatalogErrorStatus } from '@/providers/data-provider'
 import {
   getLowStock,
   getNegativeStock,
-  getPurchaseDetail,
   getStockAlerts,
   type LowStockList,
   type NegativeStockList,
-  type PurchaseDetail,
 } from '@/providers/inventory-provider'
 
 const PAGE_SIZE = 50
@@ -39,7 +37,7 @@ export function StockAlertsPage() {
   }, [])
   if (!user) return null
   if (user.role === 'cashier') return <InventoryForbidden />
-  return <Alerts />
+  return <Alerts canSeeCosts={user.role === 'owner' || user.role === 'admin'} />
 }
 
 export function InventoryForbidden() {
@@ -55,7 +53,7 @@ function quantity(raw: string, unit: string): string {
   return `${formatMilli(parseQtyToMilli(raw))} ${getBaseUnitShortLabel(unit as BaseUnit)}`
 }
 
-function Alerts() {
+function Alerts({ canSeeCosts }: { canSeeCosts: boolean }) {
   const { mutate: checkError } = useOnError()
   const [params, setParams] = useSearchParams()
   const tab: Tab = params.get('tab') === 'bajo' ? 'bajo' : 'negativo'
@@ -125,7 +123,10 @@ function Alerts() {
           Ningún producto tiene existencias por debajo de cero.
         </Empty>
       ) : (
-        <NegativeTable items={negative.data!.items} />
+        <NegativeTable
+          items={negative.data!.items}
+          canSeeCosts={canSeeCosts}
+        />
       )
   } else if (counts.products_with_min_stock === 0) {
     body = (
@@ -177,7 +178,7 @@ function Alerts() {
           <span>En negativo</span>
           <b>{counts?.negative_count ?? ''}</b>
         </button>
-        <span className="flex h-10 items-center px-2.5">
+        <span className="flex h-10 items-center px-2.5 max-sm:px-1.5">
           <HelpNotePopover title="¿Por qué hay negativos?">
             Vendiste antes de registrar la factura. Registra la compra primero y
             no dupliques stock.
@@ -276,25 +277,16 @@ function ActionLink({
   )
 }
 
-function NegativeTable({ items }: { items: NegativeStockList['items'] }) {
+function NegativeTable({
+  items,
+  canSeeCosts,
+}: {
+  items: NegativeStockList['items']
+  /** Only these roles may open a purchase, which carries its costs. */
+  canSeeCosts: boolean
+}) {
   const today = todayInColombia()
   const severalLocations = new Set(items.map((i) => i.location_id)).size > 1
-  // The list names the purchase but not its invoice number.
-  const ids = [
-    ...new Set(items.flatMap((i) => i.last_purchase?.purchase_id ?? [])),
-  ]
-  const purchases = useQueries({
-    queries: ids.map((id) => ({
-      queryKey: ['purchase-detail', id],
-      queryFn: () => getPurchaseDetail(id),
-      staleTime: 60_000,
-      retry: false,
-    })),
-    combine: (results) =>
-      new Map<string, PurchaseDetail>(
-        results.flatMap((r) => (r.data ? [[r.data.id, r.data] as const] : [])),
-      ),
-  })
 
   return (
     <table className={tableClass}>
@@ -313,9 +305,9 @@ function NegativeTable({ items }: { items: NegativeStockList['items'] }) {
       <tbody className={bodyClass}>
         {items.map((item) => {
           const last = item.last_purchase
-          const invoice = last
-            ? purchases.get(last.purchase_id)?.supplier_invoice_number
-            : undefined
+          const purchased = last
+            ? `${formatShortDate(last.purchased_on)} · ${last.supplier_name}`
+            : null
           const day = item.since ? dateInColombia(item.since) : null
           return (
             <tr
@@ -348,27 +340,30 @@ function NegativeTable({ items }: { items: NegativeStockList['items'] }) {
               </td>
               <td className={`${cellClass} max-sm:col-span-2 max-sm:text-xs`}>
                 <span className="sm:hidden">Última compra: </span>
-                {last ? (
+                {!last ? (
+                  <span className="text-muted-foreground">
+                    Sin compras registradas
+                  </span>
+                ) : canSeeCosts ? (
                   <Link
                     to={`/compras?compra=${last.purchase_id}`}
                     className="underline-offset-4 hover:underline"
                   >
-                    {invoice ? `Factura ${invoice} · ` : ''}
-                    {formatShortDate(last.purchased_on)} · {last.supplier_name}
+                    {purchased}
                   </Link>
                 ) : (
-                  <span className="text-muted-foreground">
-                    Sin compras registradas
-                  </span>
+                  purchased
                 )}
               </td>
               <td className={actionsClass}>
-                <ActionLink
-                  primary
-                  to={`/compras/nueva?producto=${item.product_id}`}
-                >
-                  Registrar compra
-                </ActionLink>
+                {item.is_active && (
+                  <ActionLink
+                    primary
+                    to={`/compras/nueva?producto=${item.product_id}`}
+                  >
+                    Registrar compra
+                  </ActionLink>
+                )}
                 <ActionLink
                   to={`/inventario/conteo?producto=${item.product_id}`}
                 >

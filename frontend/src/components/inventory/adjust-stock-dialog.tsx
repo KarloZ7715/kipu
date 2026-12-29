@@ -45,6 +45,7 @@ import {
   type ReasonCode,
   reasonOptions,
   routeAdjustment,
+  stockBalances,
 } from '@/lib/stock'
 import { cn } from '@/lib/utils'
 import { isUnconfirmed, pinErrorMessage } from '@/lib/write-errors'
@@ -77,7 +78,8 @@ export function AdjustStockDialog({
   onOpenChange,
   ...props
 }: AdjustStockDialogProps) {
-  // While a write is in flight the dialog must not close.
+  // While a write is in flight or unconfirmed, Escape, outside clicks and the X
+  // must not close the dialog: the retry ID would be lost. "Cerrar" still does.
   const [locked, setLocked] = useState(false)
 
   return (
@@ -129,7 +131,7 @@ function AdjustStockContent(props: ContentProps) {
           {data?.product_name ?? 'Cargando producto…'}
         </DialogDescription>
       </DialogHeader>
-      {data && data.batches.length > 0 ? (
+      {data && stockBalances(data).length > 0 ? (
         <AdjustForm {...props} stock={data} />
       ) : (
         <>
@@ -203,8 +205,9 @@ function AdjustForm({
 
   const byLot = stock.requires_lot
   const unit = getBaseUnitShortLabel(stock.base_unit)
-  const locations = unique(stock.batches, (b) => b.location_id)
-  const lots = unique(stock.batches, (b) => b.batch_id ?? '')
+  const balances = stockBalances(stock)
+  const locations = unique(balances, (b) => b.location_id)
+  const lots = unique(balances, (b) => b.batch_id ?? '')
 
   const [locationId, setLocationId] = useState(
     preferredLocationId ?? locations[0].location_id,
@@ -235,9 +238,11 @@ function AdjustForm({
   } | null>(null)
 
   const lot = byLot ? lots.find((b) => b.batch_id === batchId) : undefined
-  const balance = stock.batches.find(
-    (b) => b.location_id === locationId && (!byLot || b.batch_id === batchId),
-  )
+  // An empty location is the zero balance of a product without movements.
+  const isSelected = (b: ProductBatches['batches'][number]) =>
+    (!locationId || b.location_id === locationId) &&
+    (!byLot || b.batch_id === batchId)
+  const balance = balances.find(isSelected)
   const balanceKey = `${locationId}:${batchId ?? ''}`
   const today =
     available?.key === balanceKey
@@ -288,10 +293,10 @@ function AdjustForm({
     setSubmitted(false)
   }
 
-  const lock = (value: boolean) => {
-    setPending(value)
-    onLockedChange(value)
-  }
+  useEffect(() => {
+    onLockedChange(pending || unconfirmed)
+    return () => onLockedChange(false)
+  }, [pending, unconfirmed, onLockedChange])
 
   /** Points at the cost correction when stock came in without a cost. */
   const announceSaved = async () => {
@@ -305,10 +310,7 @@ function AdjustForm({
           staleTime: 0,
         })
         .catch(() => null)
-      const cost = fresh?.batches.find(
-        (b) =>
-          b.location_id === locationId && (!byLot || b.batch_id === batchId),
-      )?.avg_cost
+      const cost = fresh?.batches.find(isSelected)?.avg_cost
       free = cost !== undefined && parseApiDecimalToMicros(cost) === 0n
     }
     if (free) {
@@ -331,7 +333,7 @@ function AdjustForm({
   const succeed = () => {
     refreshStock()
     if (!mounted.current) return
-    lock(false)
+    setPending(false)
     void announceSaved()
     onSaved?.()
     onClose()
@@ -413,11 +415,11 @@ function AdjustForm({
     }
     const shared = {
       id,
-      location_id: locationId,
+      ...(locationId ? { location_id: locationId } : {}),
       quantity: milliToQtyString(typed),
     }
     const pin = { user_id: approval.userId, pin: approval.pin }
-    lock(true)
+    setPending(true)
     try {
       if (route.endpoint === 'batch-disposals') {
         await disposeBatch({
@@ -442,7 +444,7 @@ function AdjustForm({
       succeed()
     } catch (err) {
       if (!mounted.current) return
-      lock(false)
+      setPending(false)
       fail(err)
     }
   }

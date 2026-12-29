@@ -166,7 +166,9 @@ export function AppShell() {
   const tipText = pathname.startsWith('/inventario')
     ? 'Escanea productos en Conteo para cuadrar existencias sin esperar al cierre.'
     : pathname.startsWith('/negocio')
-      ? 'Los cambios fiscales quedan en historial y aplican a las ventas desde su fecha.'
+      ? user?.role === 'admin'
+        ? 'Configura un PIN de supervisor de 6 dígitos para autorizar ajustes y bajas de lote.'
+        : 'Los cambios fiscales quedan en historial y aplican a las ventas desde su fecha.'
       : isPurchasingSection
         ? isSuppliersRoute
           ? isReadOnly

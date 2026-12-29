@@ -127,6 +127,15 @@ export function planProductLink(
   return draft.lines.length >= MAX_LINES ? 'full' : 'append'
 }
 
+/** Why `lineFromProduct` returned nothing. */
+export function purchaseRefusal(
+  product: Pick<CatalogProduct, 'name' | 'is_active'>,
+): string {
+  return product.is_active
+    ? `${product.name} no tiene una presentación activa para comprar.`
+    : `${product.name} está inactivo y no se puede incluir en una compra.`
+}
+
 /**
  * A line for a product's largest active presentation, or null when nothing of
  * it can be bought.

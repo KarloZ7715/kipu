@@ -129,6 +129,31 @@ export function comparisonLabel({ status, gapMilli }: CountComparison): string {
   return `${verb} ${formatMilli(gapMilli)}`
 }
 
+type ProductBatches = components['schemas']['ProductBatchesOutputBody']
+
+/**
+ * The balances that can be counted or adjusted. A product without lots has no
+ * balance row until its first movement, which is a balance of zero. Its
+ * `location_id` is empty: writes omit it and the server uses the only location.
+ */
+export function stockBalances(
+  stock: Pick<ProductBatches, 'requires_lot' | 'batches'>,
+): ProductBatches['batches'] {
+  if (stock.batches.length > 0 || stock.requires_lot) return stock.batches
+  return [
+    {
+      batch_id: null,
+      expires_on: null,
+      is_expired: false,
+      location_id: '',
+      location_name: '',
+      lot_code: null,
+      quantity: '0.000',
+      stock_version: null,
+    },
+  ]
+}
+
 /**
  * The base units of "3 cajas + 4 und". Empty entries count as zero; null when
  * one is unreadable, does not give exact thousandths, or nothing was typed.

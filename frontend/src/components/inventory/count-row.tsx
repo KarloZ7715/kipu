@@ -33,6 +33,7 @@ export function CountRow({
   productName,
   unit,
   balance,
+  productActive,
   presentations,
   onDirtyChange,
   onSaved,
@@ -44,6 +45,8 @@ export function CountRow({
   productName: string
   unit: string
   balance: ProductBatch
+  /** Undefined while unknown. A purchase is only suggested when true. */
+  productActive: boolean | undefined
   /** Active presentations that hold more than one base unit. */
   presentations: Presentation[]
   onDirtyChange: (rowKey: string, dirty: boolean) => void
@@ -97,6 +100,11 @@ export function CountRow({
     refusedExpired || (balance.is_expired && comparison?.status === 'short')
   const warnNegative = system < 0n && !acknowledged
   const frozen = pending || unconfirmed
+  const invalidParts = Object.keys(parts).filter((key) => {
+    // A trailing separator is a number still being typed.
+    const typedPart = parts[key].trim().replace(/[.,]$/, '')
+    return typedPart !== '' && parseQuantityInput(typedPart) === null
+  })
 
   const edit = (next: string) => {
     setValue(next)
@@ -134,7 +142,7 @@ export function CountRow({
       const count = await countStock({
         id,
         product_id: productId,
-        location_id: balance.location_id,
+        ...(balance.location_id ? { location_id: balance.location_id } : {}),
         ...(balance.batch_id ? { batch_id: balance.batch_id } : {}),
         counted_quantity: milliToQtyString(typed),
         stock_version: stock.version,
@@ -230,21 +238,31 @@ export function CountRow({
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-3">
       {heading}
+      {changed && (
+        <PaperNote>
+          El stock pasó de {formatMilli(parseQtyToMilli(changed.from))} a{' '}
+          {formatMilli(parseQtyToMilli(changed.to))} mientras contabas. Cuenta
+          otra vez.
+        </PaperNote>
+      )}
       {warnNegative ? (
         <div className="flex flex-col items-start gap-2">
           <PaperNote>
-            Este producto está en negativo ({formatMilli(system)} {unit}). Si te
-            falta registrar una factura de compra, hazlo primero para no
-            duplicar existencias al contar.
+            Este producto está en negativo ({formatMilli(system)} {unit}).
+            {productActive === false
+              ? ' Está inactivo: cuéntalo para dejar su existencia real.'
+              : ' Si te falta registrar una factura de compra, hazlo primero para no duplicar existencias al contar.'}
           </PaperNote>
           <div className="flex flex-wrap gap-2">
-            <Button
-              className="h-10"
-              nativeButton={false}
-              render={<Link to={`/compras/nueva?producto=${productId}`} />}
-            >
-              Registrar compra
-            </Button>
+            {productActive && (
+              <Button
+                className="h-10"
+                nativeButton={false}
+                render={<Link to={`/compras/nueva?producto=${productId}`} />}
+              >
+                Registrar compra
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -257,13 +275,6 @@ export function CountRow({
         </div>
       ) : (
         <>
-          {changed && (
-            <PaperNote>
-              El stock pasó de {formatMilli(parseQtyToMilli(changed.from))} a{' '}
-              {formatMilli(parseQtyToMilli(changed.to))} mientras contabas.
-              Cuenta otra vez.
-            </PaperNote>
-          )}
           {unconfirmed && (
             <PaperNote>
               No pudimos confirmar si el conteo se guardó. Reintenta sin cambiar
@@ -321,12 +332,25 @@ export function CountRow({
                           inputMode="decimal"
                           autoComplete="off"
                           value={parts[part.key] ?? ''}
+                          aria-invalid={
+                            invalidParts.includes(part.key) || undefined
+                          }
+                          aria-describedby={
+                            invalidParts.includes(part.key)
+                              ? `${inputId}-parts-error`
+                              : undefined
+                          }
                           onChange={(e) => editPart(part.key, e.target.value)}
                           className="h-10 bg-card tabular-nums"
                         />
                       </label>
                     ))}
                   </div>
+                )}
+                {partsOpen && invalidParts.length > 0 && (
+                  <FieldError id={`${inputId}-parts-error`}>
+                    Escribe solo números, sin puntos de miles.
+                  </FieldError>
                 )}
               </div>
             )}
@@ -373,7 +397,7 @@ export function CountRow({
                 >
                   {comparisonLabel(comparison)}
                 </strong>
-                {comparison.status === 'over' && (
+                {comparison.status === 'over' && productActive && (
                   <>
                     . ¿Llegó mercancía{' '}
                     <Link

@@ -17,6 +17,7 @@ import {
   normalizeLotCode,
   normalizeNit,
   planProductLink,
+  purchaseRefusal,
   type PurchaseDraft,
   saveDraft,
   syncConversionFactors,
@@ -439,5 +440,19 @@ describe('/compras/nueva?producto=', () => {
     expect(
       lineFromProduct(product([presentation('unidad', '1.000', false)])),
     ).toBeNull()
+  })
+})
+
+describe('a product that cannot be bought', () => {
+  it('says it is inactive before looking at presentations', () => {
+    expect(purchaseRefusal({ name: 'Jarabe', is_active: false })).toBe(
+      'Jarabe está inactivo y no se puede incluir en una compra.',
+    )
+  })
+
+  it('otherwise blames the missing presentation', () => {
+    expect(purchaseRefusal({ name: 'Jarabe', is_active: true })).toBe(
+      'Jarabe no tiene una presentación activa para comprar.',
+    )
   })
 })

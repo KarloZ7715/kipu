@@ -741,6 +741,15 @@
   cursor: pointer;
   transition: background-color 120ms ease-out;
 }
+@media (max-width: 639px) {
+  .kx-tab {
+    gap: 6px;
+    padding-inline: 9px;
+  }
+}
+.kx-tab > * {
+  white-space: nowrap;
+}
 .kx-tab b {
   font-weight: 700;
   font-variant-numeric: tabular-nums;

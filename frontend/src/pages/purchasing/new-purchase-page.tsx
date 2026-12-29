@@ -57,6 +57,7 @@ import {
   NO_ERRORS,
   normalizeLotCode,
   planProductLink,
+  purchaseRefusal,
   type PurchaseDraft,
 } from '@/lib/purchase-draft'
 import type { Principal } from '@/providers/auth-provider'
@@ -422,9 +423,7 @@ function Reception({
       if (refusal()) return
       const line = lineFromProduct(product)
       if (!line) {
-        setLinkNotice(
-          `${product.name} no tiene una presentación activa para comprar.`,
-        )
+        setLinkNotice(purchaseRefusal(product))
       } else if (appendLine(line)) {
         setAnnouncement(`${line.productName} agregado a la compra.`)
         focusLine(line.key)

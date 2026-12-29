@@ -8,6 +8,7 @@ import {
   projectStock,
   reasonOptions,
   routeAdjustment,
+  stockBalances,
   sumPresentations,
 } from '@/lib/stock'
 
@@ -113,5 +114,22 @@ describe('blind count', () => {
     expect(sumPresentations([{ ...boxes, count: '' }], '')).toBeNull()
     expect(sumPresentations([{ ...boxes, count: 'x' }], '1')).toBeNull()
     expect(sumPresentations([{ factor: '0.001', count: '0,5' }], '')).toBeNull()
+  })
+})
+
+describe('balances of a product', () => {
+  it('reads a product without lots or movements as a zero balance', () => {
+    expect(stockBalances({ requires_lot: false, batches: [] })).toMatchObject([
+      {
+        batch_id: null,
+        location_id: '',
+        quantity: '0.000',
+        stock_version: null,
+      },
+    ])
+  })
+
+  it('leaves a lot-tracked product without lots empty', () => {
+    expect(stockBalances({ requires_lot: true, batches: [] })).toEqual([])
   })
 })
