@@ -626,7 +626,7 @@ function Reception({
                 Con IVA
               </ToggleGroupItem>
             </ToggleGroup>
-            <HelpNotePopover title="¿Con o sin IVA?" size="tall">
+            <HelpNotePopover title="¿Con o sin IVA?">
               Si la factura suma el IVA al final, elige Sin IVA. Si cada costo
               ya lo trae, elige Con IVA.
             </HelpNotePopover>

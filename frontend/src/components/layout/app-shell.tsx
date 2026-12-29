@@ -82,23 +82,30 @@ export function AppShell() {
   }
 
   const isCatalogSection = pathname.startsWith('/catalogo')
+  const isPurchasingSection = pathname.startsWith('/compras')
+  const isSuppliersRoute = pathname.startsWith('/compras/proveedores')
   const canPurchase = Boolean(user && user.role !== 'cashier')
   // Receiving a purchase takes the whole screen.
   const section =
-    pathname === '/compras/nueva' ||
-    (pathname.startsWith('/compras') && !canPurchase)
+    pathname === '/compras/nueva' || (isPurchasingSection && !canPurchase)
       ? undefined
       : SECTIONS.find((item) => pathname.startsWith(item.prefix))
   const isKardexRoute = pathname.endsWith('/kardex')
   const isReadOnly = user?.role === 'cashier' || user?.role === 'warehouse'
 
-  const tipText = isKardexRoute
-    ? '¿El conteo no te cuadra? Empieza por las bajas y los ajustes.'
-    : isReadOnly
-      ? 'Puedes consultar precios, presentaciones y escanear códigos. Solo propietario o administrador puede editar.'
-      : pathname.startsWith('/catalogo/categorias')
-        ? 'Al eliminar una categoría tus productos no se borran: solo quedan sin categoría asignada.'
-        : 'Usa F2 para buscar al instante o escanea un código de barras con tu lector USB desde la lista de Productos.'
+  const tipText = isPurchasingSection
+    ? isSuppliersRoute
+      ? isReadOnly
+        ? 'Puedes consultar proveedores y registrar compras. Solo propietario o administrador puede crear o editar proveedores.'
+        : 'Al desactivar un proveedor ya no aparece en Nueva compra, pero conserva todo su historial de facturas.'
+      : 'En Nueva compra escanea códigos con tu lector USB en cualquier campo y usa Ctrl+Enter para registrar.'
+    : isKardexRoute
+      ? '¿El conteo no te cuadra? Empieza por las bajas y los ajustes.'
+      : isReadOnly
+        ? 'Puedes consultar precios, presentaciones y escanear códigos. Solo propietario o administrador puede editar.'
+        : pathname.startsWith('/catalogo/categorias')
+          ? 'Al eliminar una categoría tus productos no se borran: solo quedan sin categoría asignada.'
+          : 'Usa F2 para buscar al instante o escanea un código de barras con tu lector USB desde la lista de Productos.'
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
@@ -213,17 +220,15 @@ export function AppShell() {
             </div>
 
             {/* Taped contextual Tip card */}
-            {isCatalogSection && (
-              <div className="relative mt-6 rounded-lg border border-border bg-paper-note px-3.5 pt-5 pb-3.5 text-xs text-foreground shadow-2xs">
-                <TapeStrip className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 -rotate-2" />
-                <p className="font-hand text-[20px] leading-5 font-bold text-maiz-ink">
-                  Tip rápido
-                </p>
-                <p className="mt-1.5 leading-relaxed text-foreground/85">
-                  {tipText}
-                </p>
-              </div>
-            )}
+            <div className="relative mt-6 rounded-lg border border-border bg-paper-note px-3.5 pt-5 pb-3.5 text-xs text-foreground shadow-2xs">
+              <TapeStrip className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 -rotate-2" />
+              <p className="font-hand text-[20px] leading-5 font-bold text-maiz-ink">
+                Tip rápido
+              </p>
+              <p className="mt-1.5 leading-relaxed text-foreground/85">
+                {tipText}
+              </p>
+            </div>
           </aside>
         )}
 

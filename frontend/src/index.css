@@ -1597,6 +1597,111 @@
   }
 }
 
+/* State illustrations: no match, no access and empty categories.
+   Opt-in motion that settles in under 4s and never loops; the still pose is the markup itself. */
+@media (prefers-reduced-motion: no-preference) {
+  .kx-ill {
+    /* Underdamped springs sampled as linear(): paper is loose, a knot is tight. */
+    --spring-paper: linear(0, 0.083, 0.278, 0.515, 0.742, 0.929, 1.06, 1.135, 1.162, 1.155, 1.126, 1.088, 1.05, 1.018, 0.994, 0.98, 0.974, 0.974, 0.978, 0.984, 0.99, 0.996, 1, 1.003, 1.004, 1.004, 1.004, 1.003, 1);
+    --spring-knot: linear(0, 0.126, 0.411, 0.729, 0.994, 1.162, 1.23, 1.219, 1.161, 1.086, 1.019, 0.972, 0.949, 0.946, 0.957, 0.974, 0.991, 1.004, 1.011, 1.013, 1.011, 1.007, 1.003, 1, 1);
+  }
+  /* Invoices turn around the wire (112, 36) from one gathered bundle to where they rest */
+  .st-part {
+    transform-box: view-box;
+    transform-origin: 112px 36px;
+    animation: st-part 1500ms var(--spring-paper)
+      calc(450ms + var(--i) * 170ms) backwards;
+  }
+  .st-ghost,
+  .st-show {
+    animation: kx-ill-fade 320ms ease-out 1250ms backwards;
+  }
+  .st-ring {
+    stroke-dasharray: 1 2;
+    animation: kx-ill-draw 480ms var(--ease-tie) 2150ms backwards;
+  }
+  /* Index cards dip under the thumb, front to back, and the empty one comes up */
+  .st-flip {
+    animation: st-flip 620ms var(--ease-tie) calc(350ms + var(--i) * 170ms)
+      backwards;
+  }
+  .st-rise {
+    animation:
+      st-rise 1100ms var(--spring-knot) 1300ms backwards,
+      kx-ill-fade 160ms ease-out 1300ms backwards;
+  }
+  .st-tie {
+    stroke-dasharray: 1 2;
+    animation: kx-ill-draw 420ms var(--ease-tie)
+      calc(480ms + var(--i) * 300ms) backwards;
+  }
+  .st-knot {
+    transform-box: view-box;
+    transform-origin: 123.2px 68px;
+    animation:
+      st-knot 700ms var(--spring-knot) 1100ms backwards,
+      kx-ill-fade 120ms ease-out 1100ms backwards;
+  }
+  .pc-swing.st-tag {
+    --a: 7deg;
+    transform-origin: 123px 76px;
+    animation-duration: 2400ms;
+    animation-delay: 1300ms;
+  }
+  .pc-swing.st-key {
+    --a: -9deg;
+    transform-origin: 224px 36.2px;
+  }
+  .pc-swing.st-crate-tag {
+    transform-origin: 32px 5.6px;
+    animation-duration: 2400ms;
+    animation-delay: 620ms;
+  }
+  /* Goods fall into their crate and give once under their weight */
+  .st-drop {
+    animation:
+      st-drop 760ms calc(160ms + var(--i) * 150ms) backwards,
+      kx-ill-fade 140ms ease-out calc(160ms + var(--i) * 150ms) backwards;
+  }
+}
+@keyframes st-part {
+  from {
+    transform: rotate(var(--a));
+  }
+}
+@keyframes st-flip {
+  40% {
+    transform: translateY(13px);
+  }
+}
+@keyframes st-rise {
+  from {
+    transform: translateY(38px);
+  }
+}
+@keyframes st-knot {
+  from {
+    transform: scale(0.4);
+  }
+}
+@keyframes st-drop {
+  0% {
+    transform: translateY(-26px);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  42% {
+    transform: none;
+    animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+  }
+  62% {
+    transform: translateY(-5px);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  82% {
+    transform: none;
+  }
+}
+
 /* Always keep reduced-motion overrides last */
 @media (prefers-reduced-motion: reduce) {
   .stroke,

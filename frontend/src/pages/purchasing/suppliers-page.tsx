@@ -3,14 +3,18 @@ import { useQuery } from '@tanstack/react-query'
 import { PencilIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { RowRope } from '@/components/brand/row-rope'
-import { EmptySuppliersIllustration } from '@/components/purchasing/purchasing-illustrations'
+import {
+  EmptySuppliersIllustration,
+  NoMatchSuppliersIllustration,
+} from '@/components/purchasing/purchasing-illustrations'
 import { PurchasingForbidden } from '@/components/purchasing/purchasing-forbidden'
 import {
   SupplierFormDialog,
   type SupplierDialogState,
 } from '@/components/purchasing/supplier-form-dialog'
-import { ListError, ListSkeleton } from '@/components/purchasing/list-states'
+import { ListSkeleton } from '@/components/purchasing/list-states'
 import { Pager } from '@/components/purchasing/pager'
+import { LoadError } from '@/components/state-blocks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -130,8 +134,8 @@ function Suppliers({ canEdit }: { canEdit: boolean }) {
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-2xs">
         {isError ? (
-          <ListError
-            message="No pudimos cargar los proveedores."
+          <LoadError
+            title="No pudimos cargar los proveedores"
             onRetry={() => refetch()}
           />
         ) : isPending ? (
@@ -140,9 +144,17 @@ function Suppliers({ canEdit }: { canEdit: boolean }) {
           <div className="kx-blank">
             {filtered || page > 1 ? (
               <>
-                <h2 className="text-base font-bold text-foreground">
-                  No hay proveedores con estos filtros
+                <NoMatchSuppliersIllustration />
+                <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-foreground">
+                  {!search && status.value === 'inactivos'
+                    ? 'No hay proveedores inactivos'
+                    : 'No encontramos ese proveedor'}
                 </h2>
+                <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">
+                  {!search && status.value === 'inactivos'
+                    ? 'Prueba con otro estado.'
+                    : 'Prueba con otro nombre, NIT o estado.'}
+                </p>
                 <Button
                   variant="outline"
                   size="lg"

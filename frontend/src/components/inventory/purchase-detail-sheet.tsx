@@ -8,6 +8,7 @@ import {
   PurchaseReversalView,
 } from '@/components/inventory/purchase-reversal-view'
 import { PurchaseSheetHeader } from '@/components/inventory/purchase-sheet-header'
+import { LoadError } from '@/components/state-blocks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
@@ -201,20 +202,11 @@ function PurchaseViews({
           )}
 
           {isError && !isLoading && (
-            <div
-              role="alert"
-              className="flex flex-col items-center gap-3 rounded-lg border border-border bg-sidebar px-4 py-8 text-center"
-            >
-              <p className="text-sm font-semibold text-foreground">
-                No pudimos cargar el detalle de la compra
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Revisa tu conexión e intenta otra vez.
-              </p>
-              <Button variant="outline" size="sm" onClick={() => refetch()}>
-                Reintentar
-              </Button>
-            </div>
+            <LoadError
+              compact
+              title="No pudimos cargar el detalle de la compra"
+              onRetry={() => refetch()}
+            />
           )}
 
           {data && !isLoading && (
@@ -254,7 +246,7 @@ function PurchaseViews({
                       {formatLongDate(dateInColombia(data.reversal.created_at))}{' '}
                       por {data.reversal.created_by_name}
                     </span>
-                    <HelpNotePopover title="¿Qué pasó aquí?" size="tall">
+                    <HelpNotePopover title="¿Qué pasó aquí?">
                       Esta mercancía ya no cuenta en tu inventario. Puedes volver
                       a registrar la misma factura.
                     </HelpNotePopover>

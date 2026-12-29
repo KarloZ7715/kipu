@@ -6,11 +6,15 @@ import { Link } from 'react-router'
 import { RowRope } from '@/components/brand/row-rope'
 import { PurchaseDetailSheet } from '@/components/inventory/purchase-detail-sheet'
 import { DateFilter } from '@/components/purchasing/date-filter'
-import { ListError, ListSkeleton } from '@/components/purchasing/list-states'
+import { ListSkeleton } from '@/components/purchasing/list-states'
 import { Pager } from '@/components/purchasing/pager'
 import { PurchasingForbidden } from '@/components/purchasing/purchasing-forbidden'
-import { EmptyPurchasesIllustration } from '@/components/purchasing/purchasing-illustrations'
+import {
+  EmptyPurchasesIllustration,
+  NoMatchPurchasesIllustration,
+} from '@/components/purchasing/purchasing-illustrations'
 import { SupplierCombobox } from '@/components/purchasing/supplier-combobox'
+import { LoadError } from '@/components/state-blocks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -193,8 +197,8 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
             </Button>
           </div>
         ) : isError ? (
-          <ListError
-            message="No pudimos cargar las compras."
+          <LoadError
+            title="No pudimos cargar las compras"
             onRetry={() => refetch()}
           />
         ) : isPending ? (
@@ -203,9 +207,14 @@ function Purchases({ canReverse }: { canReverse: boolean }) {
           <div className="kx-blank">
             {filtered || page > 1 ? (
               <>
-                <h2 className="text-base font-bold text-foreground">
-                  No hay compras con estos filtros
+                <NoMatchPurchasesIllustration />
+                <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-foreground">
+                  No encontramos esas compras
                 </h2>
+                <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">
+                  Prueba con otro rango de fechas, proveedor o número de
+                  factura.
+                </p>
                 <Button
                   variant="outline"
                   size="lg"

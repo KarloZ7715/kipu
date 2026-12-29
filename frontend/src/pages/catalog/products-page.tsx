@@ -20,6 +20,7 @@ import {
   type ProductDrawerState,
 } from '@/components/catalog/product-drawer'
 import { QuickPricePopover } from '@/components/catalog/quick-price-popover'
+import { LoadError } from '@/components/state-blocks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -569,14 +570,10 @@ export function ProductsPage() {
       {/* Main Table / States */}
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-2xs">
         {isError ? (
-          <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-            <p className="text-sm font-semibold text-destructive">
-              No pudimos cargar el catálogo.
-            </p>
-            <Button variant="outline" size="sm" onClick={() => refetch()}>
-              Reintentar
-            </Button>
-          </div>
+          <LoadError
+            title="No pudimos cargar el catálogo"
+            onRetry={() => refetch()}
+          />
         ) : isLoading ? (
           <div className="flex flex-col gap-3 p-4">
             {Array.from({ length: 6 }).map((_, idx) => (

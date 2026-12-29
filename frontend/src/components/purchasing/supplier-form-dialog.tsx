@@ -271,7 +271,7 @@ function SupplierForm({
         <Field data-invalid={Boolean(errors.nit) || undefined}>
           <FieldLabel htmlFor="supplier-nit">
             NIT
-            <HelpNotePopover title="¿Qué NIT escribo?" size="tall">
+            <HelpNotePopover title="¿Qué NIT escribo?">
               El que sale en la factura del proveedor, con el número que va
               después del guion.
             </HelpNotePopover>

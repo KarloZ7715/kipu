@@ -12,6 +12,7 @@ import {
   isUnconfirmed,
 } from '@/components/fiscal/fiscal-labels'
 import { FiscalProfileDialog } from '@/components/fiscal/fiscal-profile-dialog'
+import { LoadError, RestrictedAccess } from '@/components/state-blocks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -384,17 +385,21 @@ export function FiscalProfilePage() {
       </div>
 
       {user && !isOwner ? (
-        <p className="rounded-xl border border-border bg-card px-5 py-10 text-center text-sm text-muted-foreground">
-          Solo el propietario puede ver el perfil fiscal.
-        </p>
+        <div className="rounded-xl border border-border bg-card">
+          <RestrictedAccess
+            as="h2"
+            back={false}
+            title="Sin acceso al perfil fiscal"
+          >
+            Solo el propietario puede ver el perfil fiscal.
+          </RestrictedAccess>
+        </div>
       ) : isError && !data ? (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-border bg-card px-6 py-12 text-center">
-          <p className="text-sm font-semibold text-destructive">
-            No pudimos cargar el perfil fiscal.
-          </p>
-          <Button variant="outline" size="sm" onClick={() => refetch()}>
-            Reintentar
-          </Button>
+        <div className="rounded-xl border border-border bg-card">
+          <LoadError
+            title="No pudimos cargar el perfil fiscal"
+            onRetry={() => refetch()}
+          />
         </div>
       ) : !data ? (
         <div className="flex flex-col gap-5" aria-busy="true">

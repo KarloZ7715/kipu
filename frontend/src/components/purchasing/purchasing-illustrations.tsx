@@ -111,3 +111,121 @@ export function EmptySuppliersIllustration() {
     </svg>
   )
 }
+
+const turn = (from: number, i: number) =>
+  ({ '--a': `${from}deg`, '--i': i }) as CSSProperties
+
+/**
+ * No purchase matches the filters: the invoices on the wire hook are parted one by one, and
+ * where the wanted one should hang there is only its place.
+ */
+export function NoMatchPurchasesIllustration() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width="272" height="172" viewBox="0 0 272 172" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="kx-ill">
+      <path d="M14 160 C92 158.9 180 161.1 258 159.8" stroke="#1C1B18" strokeWidth={1.75} />
+
+      {/* The place of the invoice that is not there */}
+      <g className="st-ghost">
+        <path d="M92 44 C105.4 43.4 118.6 44.6 132 43.9 C132.5 78 131.7 113 132.2 147 C118.6 147.7 105.4 146.5 91.8 147.2 C91.4 113 92.4 78 92 44 Z" fill="#FFF8E1" stroke="#8A8377" strokeWidth={1.5} strokeDasharray="2 3.5" />
+        <path d="M100 114 C105 113.6 110 114.4 115 114" stroke="#1F5C43" strokeWidth={2.25} strokeDasharray="3 4.5" />
+        <path d="M100 124.4 C108 123.9 116 124.9 124 124.4 M100 134.4 C105.4 134 110.6 134.8 116 134.4" stroke="#DCD6CA" strokeWidth={2} />
+      </g>
+
+      {/* Invoices moved aside, back to front. Each one turns around the wire. */}
+      <g transform="rotate(63 112 36)">
+        <g className="st-part" style={turn(-63, 0)}>
+          <path d="M95 27.4 C106.4 26.9 117.6 28 129 27.4 C129.5 55 128.7 83 129.2 110 C117.6 110.6 106.4 109.5 94.8 110.2 C94.4 83 95.4 55 95 27.4 Z" fill="#F2B632" stroke="#1C1B18" strokeWidth={1.75} />
+          <path d="M101 66 C108.4 65.6 115.6 66.4 123 65.9 M101 76 C106 75.6 111 76.4 116 76 M101 86 C108.4 85.6 115.6 86.4 123 85.9 M112 99.4 C115.6 99 119.4 99.8 123 99.4" stroke="#1C1B18" strokeWidth={1.5} />
+        </g>
+      </g>
+      <g transform="rotate(-64 112 36)">
+        <g className="st-part" style={turn(64, 1)}>
+          <path d="M96 27.4 C106.6 26.9 117.4 28 128 27.4 C128.5 57 127.8 87 128 116.4 L124 113 L120 116.6 L116 113 L112 116.8 L108 113 L104 116.6 L100 113 L96 116.4 C95.6 87 96.4 57 96 27.4 Z" fill="#E6EFE9" stroke="#1C1B18" strokeWidth={1.75} />
+          <path d="M102 66 L110 65.9 M116 66 L122 65.9 M102 76 L107 75.9 M116 76 L122 75.9 M102 86 L109 85.9 M116 86 L122 85.9" stroke="#8A8377" strokeWidth={1.5} />
+          <path d="M102 99 C108.6 98.5 115.4 99.4 122 98.9" stroke="#1F5C43" strokeWidth={2.25} />
+        </g>
+      </g>
+      <g transform="rotate(37 112 36)">
+        <g className="st-part" style={turn(-37, 2)}>
+          <path d="M93.4 27.4 C105.8 26.8 118.2 28 130.6 27.3 C131.1 58 130.3 90 130.8 121 C118.2 121.7 105.8 120.5 93.2 121.2 C92.8 90 93.8 58 93.4 27.4 Z" fill="#FFFFFF" stroke="#1C1B18" strokeWidth={1.75} />
+          <path d="M100 58 C105 57.6 110 58.4 115 58" stroke="#1F5C43" strokeWidth={2.25} />
+          <path d="M100 69 C108 68.5 116 69.5 124 68.9 M100 79 C106 78.6 112 79.5 118 79 M100 89 C108 88.5 116 89.5 124 88.9" stroke="#8A8377" strokeWidth={1.5} />
+          <path d="M111 108 C115.4 107.6 119.6 108.4 124 107.9" stroke="#F2B632" strokeWidth={2.5} />
+        </g>
+      </g>
+      <g transform="rotate(-37 112 36)">
+        <g className="st-part" style={turn(37, 3)}>
+          <path d="M93.6 27.4 C105.8 26.8 118 28 130.2 27.3 C130.7 56 129.9 85 130.4 113 C118 113.7 105.8 112.5 93.4 113.2 C93 85 94 56 93.6 27.4 Z" fill="#FFFFFF" stroke="#1C1B18" strokeWidth={1.75} />
+          <path d="M100 55.4 C106 54.9 112 55.9 118 55.4 L118.1 63.4 C112 63.9 106 63 99.9 63.5 Z" fill="#E6EFE9" stroke="#1C1B18" strokeWidth={1.25} />
+          <path d="M100 74 C108 73.5 116 74.5 124 73.9 M100 84 C108 83.5 116 84.5 124 83.9" stroke="#8A8377" strokeWidth={1.5} />
+          <path d="M100 100.6 C104.4 100.2 108.6 101 113 100.6" stroke="#1F5C43" strokeWidth={2.25} />
+        </g>
+      </g>
+
+      {/* Wire hook on its nail */}
+      <path d="M112 8.4 C112.3 17 111.7 27 112 36.4 C112.4 43 121.8 43.2 122.4 36.6 C122.6 33.4 122.2 30.8 122.4 27.8" stroke="#1C1B18" strokeWidth={2.25} />
+      <path d="M112 5.6 C113.8 5.5 114.8 6.6 114.7 8.2 C114.8 10 113.7 10.9 112 10.9 C110.3 11 109.2 9.9 109.3 8.2 C109.2 6.6 110.3 5.6 112 5.6 Z" fill="#1C1B18" />
+
+      {/* Desk calendar with the day that was asked for */}
+      <g className="kx-ill-put" style={order(1)}>
+        <path d="M206 108 C221 107.3 237 108.7 252 107.9 C252.6 125 251.8 142 252.3 159.6 C237 160.3 221 159.1 205.8 159.8 C205.4 142 206.4 125 206 108 Z" fill="#FFFFFF" stroke="#1C1B18" strokeWidth={1.75} />
+        <path d="M206 108 C221 107.3 237 108.7 252 107.9 L252.1 120 C237 120.7 221 119.4 206 120.1 Z" fill="#1F5C43" stroke="#1C1B18" strokeWidth={1.75} />
+        <path d="M217 111.6 C216.6 108.6 216.8 105.6 217.1 103 M241 111.6 C240.6 108.6 240.8 105.6 241.1 103" stroke="#1C1B18" strokeWidth={2.25} />
+        <path d="M214 129 L217 128.9 M223 129 L226 128.9 M232 129 L235 128.9 M241 129 L244 128.9 M214 139.6 L217 139.5 M223 139.6 L226 139.5 M232 139.6 L235 139.5 M241 139.6 L244 139.5 M214 150.2 L217 150.1 M223 150.2 L226 150.1" stroke="#8A8377" strokeWidth={2.25} />
+        <path className="st-ring" pathLength={1} d="M238.6 134.8 C233.8 132.6 227.4 134.6 227 139.4 C226.8 144.4 233 146.4 237 144.8 C241.2 143 241.6 136.6 235.4 133.8" stroke="#F2B632" strokeWidth={2.5} />
+      </g>
+    </svg>
+  )
+}
+
+/**
+ * No supplier matches the filters: the card index was flipped through, one card is already
+ * out on the counter, and the contact asked for has a card without anybody on it.
+ */
+export function NoMatchSuppliersIllustration() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width="272" height="172" viewBox="0 0 272 172" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="kx-ill">
+      <path d="M14 160 C92 158.9 180 161.1 258 159.8" stroke="#1C1B18" strokeWidth={1.75} />
+
+      {/* Back of the box and the card behind */}
+      <path d="M40 101 C88 100 138 102 188 100.8 L191 159.6 L37 159.8 Z" fill="#1F5C43" stroke="#1C1B18" strokeWidth={1.75} />
+      <g className="st-flip" style={order(3)} stroke="#1C1B18" strokeWidth={1.75}>
+        <path d="M46 74 C82 73.2 114 74.6 148 74 C149.4 70.6 150 67.4 151.6 64.4 C158 63.9 166 64.8 173 64.3 C175 67.4 175.4 70.6 177 73.8 L181.6 73.9 C182.2 100 181.4 122 181.8 141 L46 141.2 C45.6 122 46.4 99 46 74 Z" fill="#FFFFFF" />
+      </g>
+
+      {/* The card that has nobody on it */}
+      <g className="st-rise">
+        <path d="M66 22.4 C95 21.5 124 23.4 153 22.3 C153.5 54 152.7 86 153.1 118 L66 118.2 C65.6 86 66.4 54 66 22.4 Z" fill="#FFF8E1" stroke="#8A8377" strokeWidth={1.5} strokeDasharray="2 3.5" />
+        <path d="M89 34.4 C93.6 34.2 96.2 37.4 96.1 41.6 C96.2 46 93.4 49 89 49 C84.6 49.1 81.8 46 81.9 41.6 C81.8 37.4 84.4 34.3 89 34.4 Z M75.4 68.6 C75.6 59.6 80.4 55.6 89 55.6 C97.6 55.6 102.4 59.6 102.6 68.6" stroke="#1F5C43" strokeWidth={2} strokeDasharray="3 4" />
+        <path d="M113 40 C122 39.4 132 40.7 141.6 40 M113 51 C119.6 50.6 126.4 51.5 133 51 M113 62 C122 61.4 132 62.7 141.6 62" stroke="#DCD6CA" strokeWidth={2} />
+      </g>
+
+      {/* Cards in front, still being thumbed */}
+      <g className="st-flip" style={order(2)} stroke="#1C1B18" strokeWidth={1.75}>
+        <path d="M44 88 L48 87.9 C49.6 84.8 50 81.6 51.8 78.6 C58.6 78.1 65.6 79 72.6 78.5 C74.6 81.6 75 84.8 76.6 87.9 C112 88.7 148 87.2 184 88 C184.5 109 183.8 124 184.1 141 L44 141.2 C43.6 124 44.4 108 44 88 Z" fill="#E6EFE9" />
+      </g>
+      <g className="st-flip" style={order(1)} stroke="#1C1B18" strokeWidth={1.75}>
+        <path d="M42 98 C58 97.4 74 98.6 90 98 C91.6 94.8 92 91.6 93.8 88.6 C100.6 88.1 107.6 89 114.6 88.5 C116.6 91.6 117 94.8 118.6 97.9 C141 98.6 164 97.3 186 98 C186.5 116 185.8 127 186.1 141 L42 141.2 C41.6 127 42.4 115 42 98 Z" fill="#F2B632" />
+      </g>
+      <g className="st-flip" style={order(0)} stroke="#1C1B18" strokeWidth={1.75}>
+        <path d="M40 107.6 C72 106.9 104 108.2 136 107.6 C137.6 104.4 138 101.2 139.8 98.2 C146.6 97.7 153.6 98.6 160.6 98.1 C162.6 101.2 163 104.4 164.6 107.5 L188 107.6 C188.5 122 187.8 130 188.1 141 L40 141.2 C39.6 130 40.4 122 40 107.6 Z" fill="#FFFFFF" />
+      </g>
+
+      {/* Front of the box */}
+      <path d="M34 117 C86 116 140 118.2 194 116.9 C194.5 131 193.7 145 194.2 159.6 C140 160.5 86 158.9 33.8 159.8 C33.4 145 34.4 131 34 117 Z" fill="#1F5C43" stroke="#1C1B18" strokeWidth={1.75} />
+      <path d="M68 126.4 C98 125.6 130 127.2 160 126.3 C160.5 134 159.8 142 160.1 149.6 C130 150.4 98 149 67.9 149.8 C67.5 142 68.3 134 68 126.4 Z" fill="#F8F5EF" stroke="#1C1B18" strokeWidth={1.5} />
+      <text className="kx-ill-word" style={{ ...order(0), fontSize: 18 }} x="113" y="143" textAnchor="middle">
+        Proveedores
+      </text>
+
+      {/* A card already checked, left leaning on the box */}
+      <g transform="rotate(-11 209 159)">
+        <g className="kx-ill-put" style={order(2)}>
+          <path d="M209 99.4 C222 98.7 235 100.1 248 99.3 C248.5 119 247.7 139 248.2 158.8 C235 159.5 222 158.3 208.8 159 C208.4 139 209.4 119 209 99.4 Z" fill="#FFFFFF" stroke="#1C1B18" strokeWidth={1.75} />
+          <path d="M228.6 106 C231.8 105.9 233.6 108 233.5 111 C233.6 114.2 231.7 116.2 228.6 116.2 C225.5 116.3 223.6 114.2 223.7 111 C223.6 108 225.4 106 228.6 106 Z M218.8 130 C219 123.8 222.4 120.8 228.6 120.8 C234.8 120.8 238.2 123.8 238.4 130" fill="#E6EFE9" stroke="#1F5C43" strokeWidth={2} />
+          <path d="M216 139 C224 138.5 233 139.5 241 139 M216 147.4 C221.6 147 227 147.9 232.6 147.4" stroke="#8A8377" strokeWidth={1.5} />
+        </g>
+      </g>
+    </svg>
+  )
+}

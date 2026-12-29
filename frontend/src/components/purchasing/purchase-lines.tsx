@@ -254,7 +254,7 @@ function lineParts(line: DraftLine, props: Props) {
 
 function LotHelp() {
   return (
-    <HelpNotePopover title="¿Dónde veo el lote?" size="tall">
+    <HelpNotePopover title="¿Dónde veo el lote?">
       Viene impreso en el empaque, junto a LOT o L. Si llegaron dos lotes, usa
       dos líneas.
     </HelpNotePopover>
