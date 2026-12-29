@@ -248,6 +248,29 @@ export function CountIcon({ active = false }: { active?: boolean }) {
   )
 }
 
+/** Caja > Ventas: a receipt torn off the roll. */
+export function ReceiptIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M4.6 2.6 C8.2 2.4 11.8 2.7 15.4 2.5 C15.6 7.4 15.3 12.3 15.5 17.2 L13.3 15.7 L11.1 17.3 L8.9 15.7 L6.7 17.3 L4.5 15.8 C4.7 11.4 4.4 7 4.6 2.6 Z" />
+        <path d="M7.3 6.2 C9.1 6 10.9 6.3 12.7 6.1 M7.3 9.2 C8.4 9.1 9.5 9.3 10.6 9.2" />
+      </g>
+      <path d="M7.4 12.3 C9.2 12.1 11 12.4 12.8 12.2" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
 /** Negocio > Perfil fiscal: the registration paper with its seal. */
 export function FiscalIcon({ active = false }: { active?: boolean }) {
   return (
