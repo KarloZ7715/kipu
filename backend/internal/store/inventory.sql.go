@@ -245,6 +245,28 @@ func (q *Queries) EnsureStockBalance(ctx context.Context, arg EnsureStockBalance
 	return err
 }
 
+const getCashSessionLocation = `-- name: GetCashSessionLocation :one
+
+SELECT r.location_id
+FROM cash_register_sessions AS s
+JOIN cash_registers AS r
+    ON r.tenant_id = s.tenant_id AND r.id = s.register_id
+WHERE s.tenant_id = $1 AND s.id = $2
+`
+
+type GetCashSessionLocationParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+}
+
+// POS -------------------------------------------------------------------------
+func (q *Queries) GetCashSessionLocation(ctx context.Context, arg GetCashSessionLocationParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getCashSessionLocation, arg.TenantID, arg.SessionID)
+	var location_id uuid.UUID
+	err := row.Scan(&location_id)
+	return location_id, err
+}
+
 const getInventoryBatch = `-- name: GetInventoryBatch :one
 SELECT tenant_id, id, product_id, lot_code, expires_on, created_by, created_at, (expires_on < business_date(now()))::boolean AS is_expired
 FROM inventory_batches
@@ -456,6 +478,78 @@ func (q *Queries) ListExpiringBatches(ctx context.Context, arg ListExpiringBatch
 			&i.BaseUnit,
 			&i.LocationID,
 			&i.LocationName,
+			&i.Quantity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPOSAvailability = `-- name: ListPOSAvailability :many
+SELECT p.id AS product_id,
+       p.is_active,
+       p.requires_lot,
+       (COALESCE(p.allow_negative_stock, t.allow_negative_stock) AND NOT p.requires_lot)::boolean AS allow_negative_stock,
+       sb.batch_id,
+       b.lot_code,
+       b.expires_on,
+       COALESCE(b.expires_on < business_date(now()), false)::boolean AS is_expired,
+       sb.quantity
+FROM products AS p
+JOIN tenants AS t ON t.id = p.tenant_id
+LEFT JOIN stock_balances AS sb
+    ON sb.tenant_id = p.tenant_id AND sb.product_id = p.id AND sb.location_id = $1
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = sb.tenant_id AND b.id = sb.batch_id
+WHERE p.tenant_id = $2 AND p.id = ANY($3::uuid[])
+ORDER BY p.id, b.expires_on, b.lot_code, b.id
+`
+
+type ListPOSAvailabilityParams struct {
+	LocationID uuid.UUID
+	TenantID   uuid.UUID
+	ProductIds []uuid.UUID
+}
+
+type ListPOSAvailabilityRow struct {
+	ProductID          uuid.UUID
+	IsActive           bool
+	RequiresLot        bool
+	AllowNegativeStock bool
+	BatchID            *uuid.UUID
+	LotCode            *string
+	ExpiresOn          pgtype.Date
+	IsExpired          bool
+	Quantity           pgtype.Numeric
+}
+
+// ListPOSAvailability returns one row per balance of each product at a location,
+// and one row with a null quantity for a product without balances. It is a
+// single statement so totals and lots cannot disagree. It never reads costs.
+// allow_negative_stock follows ListProductInventoryRules; keep them in step.
+func (q *Queries) ListPOSAvailability(ctx context.Context, arg ListPOSAvailabilityParams) ([]ListPOSAvailabilityRow, error) {
+	rows, err := q.db.Query(ctx, listPOSAvailability, arg.LocationID, arg.TenantID, arg.ProductIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPOSAvailabilityRow{}
+	for rows.Next() {
+		var i ListPOSAvailabilityRow
+		if err := rows.Scan(
+			&i.ProductID,
+			&i.IsActive,
+			&i.RequiresLot,
+			&i.AllowNegativeStock,
+			&i.BatchID,
+			&i.LotCode,
+			&i.ExpiresOn,
+			&i.IsExpired,
 			&i.Quantity,
 		); err != nil {
 			return nil, err

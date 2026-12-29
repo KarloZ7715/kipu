@@ -559,3 +559,35 @@ SELECT EXISTS (
     WHERE id = sqlc.arg(tenant_id)
       AND enabled_modules @> jsonb_build_array(sqlc.arg(module)::text)
 );
+
+-- POS -------------------------------------------------------------------------
+
+-- name: GetCashSessionLocation :one
+SELECT r.location_id
+FROM cash_register_sessions AS s
+JOIN cash_registers AS r
+    ON r.tenant_id = s.tenant_id AND r.id = s.register_id
+WHERE s.tenant_id = sqlc.arg(tenant_id) AND s.id = sqlc.arg(session_id);
+
+-- ListPOSAvailability returns one row per balance of each product at a location,
+-- and one row with a null quantity for a product without balances. It is a
+-- single statement so totals and lots cannot disagree. It never reads costs.
+-- allow_negative_stock follows ListProductInventoryRules; keep them in step.
+-- name: ListPOSAvailability :many
+SELECT p.id AS product_id,
+       p.is_active,
+       p.requires_lot,
+       (COALESCE(p.allow_negative_stock, t.allow_negative_stock) AND NOT p.requires_lot)::boolean AS allow_negative_stock,
+       sb.batch_id,
+       b.lot_code,
+       b.expires_on,
+       COALESCE(b.expires_on < business_date(now()), false)::boolean AS is_expired,
+       sb.quantity
+FROM products AS p
+JOIN tenants AS t ON t.id = p.tenant_id
+LEFT JOIN stock_balances AS sb
+    ON sb.tenant_id = p.tenant_id AND sb.product_id = p.id AND sb.location_id = sqlc.arg(location_id)
+LEFT JOIN inventory_batches AS b
+    ON b.tenant_id = sb.tenant_id AND b.id = sb.batch_id
+WHERE p.tenant_id = sqlc.arg(tenant_id) AND p.id = ANY(sqlc.arg(product_ids)::uuid[])
+ORDER BY p.id, b.expires_on, b.lot_code, b.id;

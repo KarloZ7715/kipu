@@ -275,3 +275,29 @@ WHERE pp.tenant_id = sqlc.arg(tenant_id)
   )
 ORDER BY COALESCE(pp.barcode = sqlc.arg(q_exact)::text, false) DESC, p.name, pp.conversion_factor DESC, pp.name, pp.id
 LIMIT sqlc.arg(page_limit);
+
+-- ListSellablePresentations is the whole POS catalog. It has the columns of
+-- SearchSellablePresentations; keep them in step.
+-- name: ListSellablePresentations :many
+SELECT
+    pp.id AS presentation_id,
+    pp.product_id,
+    p.name AS product_name,
+    p.base_unit,
+    p.is_active AS product_is_active,
+    p.requires_lot,
+    p.is_medicine,
+    pp.name AS presentation_name,
+    pp.conversion_factor,
+    pp.barcode,
+    pp.sale_price_cents,
+    pp.price_includes_tax,
+    pp.tax_type,
+    pp.tax_rate,
+    pp.is_active AS presentation_is_active
+FROM product_presentations AS pp
+JOIN products AS p ON p.tenant_id = pp.tenant_id AND p.id = pp.product_id
+WHERE pp.tenant_id = sqlc.arg(tenant_id)
+  AND p.is_active = true
+  AND pp.is_active = true
+ORDER BY p.name, p.id, pp.conversion_factor, pp.id;

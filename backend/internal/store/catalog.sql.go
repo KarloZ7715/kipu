@@ -794,6 +794,87 @@ func (q *Queries) ListProductsFiltered(ctx context.Context, arg ListProductsFilt
 	return items, nil
 }
 
+const listSellablePresentations = `-- name: ListSellablePresentations :many
+SELECT
+    pp.id AS presentation_id,
+    pp.product_id,
+    p.name AS product_name,
+    p.base_unit,
+    p.is_active AS product_is_active,
+    p.requires_lot,
+    p.is_medicine,
+    pp.name AS presentation_name,
+    pp.conversion_factor,
+    pp.barcode,
+    pp.sale_price_cents,
+    pp.price_includes_tax,
+    pp.tax_type,
+    pp.tax_rate,
+    pp.is_active AS presentation_is_active
+FROM product_presentations AS pp
+JOIN products AS p ON p.tenant_id = pp.tenant_id AND p.id = pp.product_id
+WHERE pp.tenant_id = $1
+  AND p.is_active = true
+  AND pp.is_active = true
+ORDER BY p.name, p.id, pp.conversion_factor, pp.id
+`
+
+type ListSellablePresentationsRow struct {
+	PresentationID       uuid.UUID
+	ProductID            uuid.UUID
+	ProductName          string
+	BaseUnit             string
+	ProductIsActive      bool
+	RequiresLot          bool
+	IsMedicine           bool
+	PresentationName     string
+	ConversionFactor     pgtype.Numeric
+	Barcode              *string
+	SalePriceCents       int64
+	PriceIncludesTax     bool
+	TaxType              string
+	TaxRate              pgtype.Numeric
+	PresentationIsActive bool
+}
+
+// ListSellablePresentations is the whole POS catalog. It has the columns of
+// SearchSellablePresentations; keep them in step.
+func (q *Queries) ListSellablePresentations(ctx context.Context, tenantID uuid.UUID) ([]ListSellablePresentationsRow, error) {
+	rows, err := q.db.Query(ctx, listSellablePresentations, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSellablePresentationsRow{}
+	for rows.Next() {
+		var i ListSellablePresentationsRow
+		if err := rows.Scan(
+			&i.PresentationID,
+			&i.ProductID,
+			&i.ProductName,
+			&i.BaseUnit,
+			&i.ProductIsActive,
+			&i.RequiresLot,
+			&i.IsMedicine,
+			&i.PresentationName,
+			&i.ConversionFactor,
+			&i.Barcode,
+			&i.SalePriceCents,
+			&i.PriceIncludesTax,
+			&i.TaxType,
+			&i.TaxRate,
+			&i.PresentationIsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const productHasBaseUnitDependencies = `-- name: ProductHasBaseUnitDependencies :one
 SELECT (
     EXISTS (
