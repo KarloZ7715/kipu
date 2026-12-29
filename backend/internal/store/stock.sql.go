@@ -95,13 +95,14 @@ const createStockCount = `-- name: CreateStockCount :one
 
 INSERT INTO stock_counts (
     tenant_id, id, location_id, product_id, batch_id,
-    system_quantity, counted_quantity, note, created_by
+    system_quantity, counted_quantity, stock_version, note, created_by
 )
 VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, $8, $9
+    $6, $7, $8, $9,
+    $10
 )
-RETURNING tenant_id, id, location_id, product_id, batch_id, system_quantity, counted_quantity, note, created_by, created_at
+RETURNING tenant_id, id, location_id, product_id, batch_id, system_quantity, counted_quantity, stock_version, note, created_by, created_at
 `
 
 type CreateStockCountParams struct {
@@ -112,6 +113,7 @@ type CreateStockCountParams struct {
 	BatchID         *uuid.UUID
 	SystemQuantity  pgtype.Numeric
 	CountedQuantity pgtype.Numeric
+	StockVersion    *uuid.UUID
 	Note            *string
 	CreatedBy       uuid.UUID
 }
@@ -128,6 +130,7 @@ func (q *Queries) CreateStockCount(ctx context.Context, arg CreateStockCountPara
 		arg.BatchID,
 		arg.SystemQuantity,
 		arg.CountedQuantity,
+		arg.StockVersion,
 		arg.Note,
 		arg.CreatedBy,
 	)
@@ -140,6 +143,7 @@ func (q *Queries) CreateStockCount(ctx context.Context, arg CreateStockCountPara
 		&i.BatchID,
 		&i.SystemQuantity,
 		&i.CountedQuantity,
+		&i.StockVersion,
 		&i.Note,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -148,7 +152,7 @@ func (q *Queries) CreateStockCount(ctx context.Context, arg CreateStockCountPara
 }
 
 const getStockCount = `-- name: GetStockCount :one
-SELECT c.tenant_id, c.id, c.location_id, c.product_id, c.batch_id, c.system_quantity, c.counted_quantity, c.note, c.created_by, c.created_at, m.id AS movement_id
+SELECT c.tenant_id, c.id, c.location_id, c.product_id, c.batch_id, c.system_quantity, c.counted_quantity, c.stock_version, c.note, c.created_by, c.created_at, m.id AS movement_id
 FROM stock_counts AS c
 LEFT JOIN inventory_movements AS m
     ON m.tenant_id = c.tenant_id AND m.source_type = 'count' AND m.source_id = c.id
@@ -168,6 +172,7 @@ type GetStockCountRow struct {
 	BatchID         *uuid.UUID
 	SystemQuantity  pgtype.Numeric
 	CountedQuantity pgtype.Numeric
+	StockVersion    *uuid.UUID
 	Note            *string
 	CreatedBy       uuid.UUID
 	CreatedAt       time.Time
@@ -185,6 +190,7 @@ func (q *Queries) GetStockCount(ctx context.Context, arg GetStockCountParams) (G
 		&i.BatchID,
 		&i.SystemQuantity,
 		&i.CountedQuantity,
+		&i.StockVersion,
 		&i.Note,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -391,7 +397,7 @@ func (q *Queries) ListNegativeStock(ctx context.Context, arg ListNegativeStockPa
 }
 
 const listStockCounts = `-- name: ListStockCounts :many
-SELECT c.tenant_id, c.id, c.location_id, c.product_id, c.batch_id, c.system_quantity, c.counted_quantity, c.note, c.created_by, c.created_at,
+SELECT c.tenant_id, c.id, c.location_id, c.product_id, c.batch_id, c.system_quantity, c.counted_quantity, c.stock_version, c.note, c.created_by, c.created_at,
        m.id AS movement_id,
        p.name AS product_name,
        p.base_unit,
@@ -433,6 +439,7 @@ type ListStockCountsRow struct {
 	BatchID         *uuid.UUID
 	SystemQuantity  pgtype.Numeric
 	CountedQuantity pgtype.Numeric
+	StockVersion    *uuid.UUID
 	Note            *string
 	CreatedBy       uuid.UUID
 	CreatedAt       time.Time
@@ -467,6 +474,7 @@ func (q *Queries) ListStockCounts(ctx context.Context, arg ListStockCountsParams
 			&i.BatchID,
 			&i.SystemQuantity,
 			&i.CountedQuantity,
+			&i.StockVersion,
 			&i.Note,
 			&i.CreatedBy,
 			&i.CreatedAt,

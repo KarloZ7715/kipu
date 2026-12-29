@@ -13,6 +13,8 @@ CREATE TABLE stock_counts (
     batch_id         uuid,
     system_quantity  numeric(14, 3) NOT NULL,
     counted_quantity numeric(14, 3) NOT NULL CHECK (counted_quantity >= 0),
+    -- The stock_version the request named; a repeated request must name it too.
+    stock_version    uuid,
     note             text CHECK (btrim(note) <> '' AND char_length(note) <= 500),
     created_by       uuid NOT NULL,
     created_at       timestamptz NOT NULL DEFAULT now(),
@@ -21,6 +23,7 @@ CREATE TABLE stock_counts (
     FOREIGN KEY (tenant_id, product_id) REFERENCES products (tenant_id, id),
     FOREIGN KEY (tenant_id, product_id, batch_id)
         REFERENCES inventory_batches (tenant_id, product_id, id),
+    FOREIGN KEY (tenant_id, stock_version) REFERENCES inventory_movements (tenant_id, id),
     FOREIGN KEY (tenant_id, created_by) REFERENCES users (tenant_id, id)
 );
 

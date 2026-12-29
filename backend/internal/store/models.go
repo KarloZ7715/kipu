@@ -322,6 +322,7 @@ type StockCount struct {
 	BatchID         *uuid.UUID
 	SystemQuantity  pgtype.Numeric
 	CountedQuantity pgtype.Numeric
+	StockVersion    *uuid.UUID
 	Note            *string
 	CreatedBy       uuid.UUID
 	CreatedAt       time.Time

@@ -6,11 +6,12 @@
 -- name: CreateStockCount :one
 INSERT INTO stock_counts (
     tenant_id, id, location_id, product_id, batch_id,
-    system_quantity, counted_quantity, note, created_by
+    system_quantity, counted_quantity, stock_version, note, created_by
 )
 VALUES (
     sqlc.arg(tenant_id), sqlc.arg(id), sqlc.arg(location_id), sqlc.arg(product_id), sqlc.narg(batch_id),
-    sqlc.arg(system_quantity), sqlc.arg(counted_quantity), sqlc.narg(note), sqlc.arg(created_by)
+    sqlc.arg(system_quantity), sqlc.arg(counted_quantity), sqlc.narg(stock_version), sqlc.narg(note),
+    sqlc.arg(created_by)
 )
 RETURNING *;
 

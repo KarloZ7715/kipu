@@ -189,16 +189,29 @@ func PrepareStockAdjustment(ctx context.Context, db database.Beginner, in Adjust
 	return in, err
 }
 
-// lockAdjustedProduct locks the product of in and checks its lot rule.
+// lockAdjustedProduct locks the product of in and checks its lot rule, unless a
+// movement with in.ID exists: the rule may have changed since it was recorded,
+// and AdjustStock compares the request with it.
 func lockAdjustedProduct(ctx context.Context, q *store.Queries, tenantID uuid.UUID, in AdjustmentInput) error {
 	rules, err := lockProductRules(ctx, q, tenantID, []uuid.UUID{in.ProductID})
 	if err != nil {
 		return err
 	}
+	ruleErr := checkBatchRule(rules[in.ProductID], SourceAdjustment, in.BatchID)
 	if in.Type == MovementWriteoff && rules[in.ProductID].RequiresLot {
-		return ErrLotWriteoff
+		ruleErr = ErrLotWriteoff
 	}
-	return checkBatchRule(rules[in.ProductID], SourceAdjustment, in.BatchID)
+	if ruleErr == nil {
+		return nil
+	}
+	exists, err := q.MovementExists(ctx, store.MovementExistsParams{TenantID: tenantID, ID: in.ID})
+	if err != nil {
+		return fmt.Errorf("inventory: find movement: %w", err)
+	}
+	if exists {
+		return nil
+	}
+	return ruleErr
 }
 
 func getProductBatch(ctx context.Context, q *store.Queries, tenantID, productID, batchID uuid.UUID) (store.GetInventoryBatchRow, error) {

@@ -145,6 +145,9 @@ func DisposeBatch(ctx context.Context, db database.Beginner, approval auth.Appro
 		if exists {
 			return ErrDuplicateDisposalID
 		}
+		if in.ReasonCode == ReasonExpired && !batch.IsExpired {
+			return &ValidationError{Field: "reason_code", Message: "is only for an expired lot"}
+		}
 		authorizedBy, err := approval.Confirm(ctx, tx)
 		if err != nil {
 			return err

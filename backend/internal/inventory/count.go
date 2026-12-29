@@ -119,6 +119,37 @@ func CountStock(ctx context.Context, db database.Beginner, in CountInput) (Count
 		if err != nil {
 			return err
 		}
+		// replay fills result when the count is already recorded.
+		replay := func() (bool, error) {
+			recorded, err := l.q.GetStockCount(ctx, store.GetStockCountParams{TenantID: principal.TenantID, ID: in.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, nil
+			}
+			if err != nil {
+				return false, fmt.Errorf("inventory: find count: %w", err)
+			}
+			count, err := stockCount(recorded)
+			if err != nil {
+				return false, err
+			}
+			same := count.ProductID == in.ProductID && count.LocationID == locationID &&
+				equalPtr(count.BatchID, in.BatchID) && count.CountedMilli == in.CountedMilli &&
+				equalPtr(recorded.StockVersion, in.StockVersion) &&
+				equalPtr(count.Note, in.Note) && count.CreatedBy == principal.UserID
+			if !same {
+				return false, ErrCountIDConflict
+			}
+			// Without a movement the version stayed the one the request named.
+			result = CountResult{StockCount: count, StockVersion: recorded.StockVersion, Replayed: true}
+			if count.MovementID != nil {
+				result.StockVersion = count.MovementID
+			}
+			return true, nil
+		}
+		// Before the lot rule, which may have changed since the count was recorded.
+		if done, err := replay(); done || err != nil {
+			return err
+		}
 		if err := checkBatchRule(rules[in.ProductID], l.source.Type, in.BatchID); err != nil {
 			return err
 		}
@@ -135,27 +166,9 @@ func CountStock(ctx context.Context, db database.Beginner, in CountInput) (Count
 			return err
 		}
 
-		recorded, err := l.q.GetStockCount(ctx, store.GetStockCountParams{TenantID: principal.TenantID, ID: in.ID})
-		if err == nil {
-			count, err := stockCount(recorded)
-			if err != nil {
-				return err
-			}
-			same := count.ProductID == in.ProductID && count.LocationID == locationID &&
-				equalPtr(count.BatchID, in.BatchID) && count.CountedMilli == in.CountedMilli &&
-				equalPtr(count.Note, in.Note) && count.CreatedBy == principal.UserID
-			if !same {
-				return ErrCountIDConflict
-			}
-			// Without a movement the version stayed the one the request named.
-			result = CountResult{StockCount: count, StockVersion: in.StockVersion, Replayed: true}
-			if count.MovementID != nil {
-				result.StockVersion = count.MovementID
-			}
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("inventory: find count: %w", err)
+		// Again after the balance lock, for a repeat that ran concurrently.
+		if done, err := replay(); done || err != nil {
+			return err
 		}
 
 		// A new statement after the balance lock, so it sees every movement
@@ -179,6 +192,7 @@ func CountStock(ctx context.Context, db database.Beginner, in CountInput) (Count
 			TenantID: principal.TenantID, ID: in.ID, LocationID: locationID, ProductID: in.ProductID, BatchID: in.BatchID,
 			SystemQuantity:  toNumeric(b.qtyMilli, qtyExp),
 			CountedQuantity: toNumeric(in.CountedMilli, qtyExp),
+			StockVersion:    in.StockVersion,
 			Note:            in.Note,
 			CreatedBy:       principal.UserID,
 		})

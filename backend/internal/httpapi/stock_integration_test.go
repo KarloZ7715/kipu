@@ -251,7 +251,11 @@ func TestStockCounts(t *testing.T) {
 	s.cash(t, http.MethodPost, costPath, map[string]any{
 		"product_id": p.id, "new_unit_cost": "777", "expected_avg_cost": *s.onlyBalance(t, p.id).AvgCost, "reason": "error",
 	}, s.owner, http.StatusCreated, nil)
-	short := counted(p.id, "3", version)
+	reread := s.onlyBalance(t, p.id).StockVersion
+	if reread == nil || *reread != *version {
+		t.Fatalf("stock_version after a cost correction = %v, want %v", reread, version)
+	}
+	short := counted(p.id, "3", reread)
 	s.cash(t, http.MethodPost, countPath, short, warehouse, http.StatusCreated, &got)
 	if got.Difference != "-2.000" || got.SystemQuantity != "5.000" {
 		t.Errorf("count = %+v, want 2 missing", got)
@@ -269,6 +273,21 @@ func TestStockCounts(t *testing.T) {
 	s.cash(t, http.MethodPost, countPath, empty, warehouse, http.StatusOK, &again)
 	if again.MovementID != nil || again.StockVersion != nil {
 		t.Errorf("replay without difference = %+v", again)
+	}
+	_ = requireDetail(t, s.problem(t, http.MethodPost, countPath, with(empty, map[string]any{"stock_version": uuid.New()}),
+		warehouse, http.StatusConflict), "body.id")
+
+	// A count without difference keeps and returns the version it named.
+	current := s.onlyBalance(t, p.id)
+	matching := counted(p.id, current.Quantity, current.StockVersion)
+	s.cash(t, http.MethodPost, countPath, matching, warehouse, http.StatusCreated, nil)
+	s.cash(t, http.MethodPost, countPath, matching, warehouse, http.StatusOK, &again)
+	if again.MovementID != nil || again.StockVersion == nil || *again.StockVersion != *current.StockVersion {
+		t.Errorf("replay without difference = %+v, want version %v", again, current.StockVersion)
+	}
+	for _, other := range []any{nil, uuid.New()} {
+		_ = requireDetail(t, s.problem(t, http.MethodPost, countPath, with(matching, map[string]any{"stock_version": other}),
+			warehouse, http.StatusConflict), "body.id")
 	}
 	_ = requireDetail(t, s.problem(t, http.MethodPost, countPath, with(found, map[string]any{"counted_quantity": "6"}),
 		warehouse, http.StatusConflict), "body.id")
@@ -288,8 +307,8 @@ func TestStockCounts(t *testing.T) {
 		Total int64                  `json:"total"`
 	}
 	noCosts(t, s.cash(t, http.MethodGet, countPath, nil, warehouse, http.StatusOK, &list))
-	if list.Total != 4 || len(list.Items) != 4 {
-		t.Fatalf("counts = %+v, want 4", list)
+	if list.Total != 5 || len(list.Items) != 5 {
+		t.Fatalf("counts = %+v, want 5", list)
 	}
 	s.cash(t, http.MethodGet, countPath+"?only_differences=true&limit=2&location_id="+s.location.String(), nil, s.owner, http.StatusOK, &list)
 	if list.Total != 3 || len(list.Items) != 2 {
@@ -349,6 +368,11 @@ func TestLotStockAdjustmentsAndCounts(t *testing.T) {
 	_ = requireDetail(t, shop.problem(t, http.MethodPost, disposalPath, disposal(nil), warehouse, http.StatusUnprocessableEntity), "body.reason")
 	_ = requireDetail(t, shop.problem(t, http.MethodPost, disposalPath,
 		disposal(map[string]any{"kind": "supplier_return", "reason_code": "damage", "reason": "x"}),
+		warehouse, http.StatusUnprocessableEntity), "body.reason_code")
+
+	// Only an expired lot is written off as expired.
+	_ = requireDetail(t, shop.problem(t, http.MethodPost, disposalPath,
+		disposal(map[string]any{"reason_code": "expired", "batch_id": lots.soon}),
 		warehouse, http.StatusUnprocessableEntity), "body.reason_code")
 
 	var got BatchDisposalBody
@@ -460,6 +484,128 @@ func TestStockAlerts(t *testing.T) {
 	s.cash(t, http.MethodGet, "/inventory/stock-alerts", nil, s.other, http.StatusOK, &alerts)
 	if alerts.Negative != 0 || alerts.Low != 0 || alerts.Minimum != 0 {
 		t.Errorf("tenant B alerts = %+v", alerts)
+	}
+}
+
+func TestReplaysOutliveLotTrackingChanges(t *testing.T) {
+	s := newCostShop(t)
+	s.setLots(t, true)
+	product := s.createProduct(t, s.owner, nil).ID
+	track := func(requiresLot bool) {
+		t.Helper()
+		s.cash(t, http.MethodPut, "/products/"+product.String()+"/lot-tracking",
+			map[string]any{"requires_lot": requiresLot, "is_medicine": false}, s.owner, http.StatusOK, nil)
+	}
+	replay := func(path string, body map[string]any) {
+		t.Helper()
+		s.cash(t, http.MethodPost, path, body, s.owner, http.StatusOK, nil)
+		_ = requireDetail(t, s.problem(t, http.MethodPost, path, with(body, map[string]any{"note": "otra"}),
+			s.owner, http.StatusConflict), "body.id")
+	}
+
+	in := stockAdjustment(product, "adjustment_in", "2", "count_error")
+	s.cash(t, http.MethodPost, adjustPath, in, s.owner, http.StatusCreated, nil)
+	out := stockAdjustment(product, "writeoff", "2", "damage")
+	s.cash(t, http.MethodPost, adjustPath, out, s.owner, http.StatusCreated, nil)
+	count := counted(product, "0", s.onlyBalance(t, product).StockVersion)
+	s.cash(t, http.MethodPost, countPath, count, s.owner, http.StatusCreated, nil)
+
+	// Recorded without a lot, repeated once the product requires one.
+	track(true)
+	replay(adjustPath, in)
+	replay(adjustPath, out)
+	replay(countPath, count)
+
+	lot := uuid.New()
+	if err := database.WithTenant(s.ctx, s.tx, s.tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(s.ctx, `INSERT INTO inventory_batches (tenant_id, id, product_id, lot_code, expires_on, created_by)
+			VALUES ($1, $2, $3, 'A', business_date(now()) + 30, $4)`, s.tenantA, lot, product, s.ownerAID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inLot := with(stockAdjustment(product, "adjustment_in", "1", "count_error"), map[string]any{"batch_id": lot})
+	s.cash(t, http.MethodPost, adjustPath, inLot, s.owner, http.StatusCreated, nil)
+	outLot := with(stockAdjustment(product, "adjustment_out", "1", "count_error"), map[string]any{"batch_id": lot})
+	s.cash(t, http.MethodPost, adjustPath, outLot, s.owner, http.StatusCreated, nil)
+	lotVersion := s.batches(t, s.owner, product).Batches[0].StockVersion
+	lotCount := with(counted(product, "0", lotVersion), map[string]any{"batch_id": lot})
+	s.cash(t, http.MethodPost, countPath, lotCount, s.owner, http.StatusCreated, nil)
+
+	// Recorded in a lot, repeated once the product no longer takes one.
+	track(false)
+	replay(adjustPath, inLot)
+	replay(countPath, lotCount)
+}
+
+func TestAdjustmentReplayComparesProductAndLocation(t *testing.T) {
+	s := newCostShop(t)
+	product := s.createProduct(t, s.owner, nil).ID
+	another := s.createProduct(t, s.owner, map[string]any{"name": "Otro"}).ID
+	elsewhere := s.addLocation(t, "Bodega")
+	body := with(stockAdjustment(product, "adjustment_in", "1", "count_error"), map[string]any{"location_id": s.location})
+	s.cash(t, http.MethodPost, adjustPath, body, s.owner, http.StatusCreated, nil)
+	s.cash(t, http.MethodPost, adjustPath, body, s.owner, http.StatusOK, nil)
+	for _, change := range []map[string]any{{"product_id": another}, {"location_id": elsewhere}} {
+		_ = requireDetail(t, s.problem(t, http.MethodPost, adjustPath, with(body, change), s.owner, http.StatusConflict), "body.id")
+	}
+}
+
+func TestStockAlertEdges(t *testing.T) {
+	s := newCostShop(t)
+	elsewhere := s.addLocation(t, "Bodega")
+	withMinimum := func(name string) uuid.UUID {
+		t.Helper()
+		return s.createProduct(t, s.owner, map[string]any{"name": name, "min_stock": "5", "allow_negative_stock": true}).ID
+	}
+	deactivate := func(product uuid.UUID) {
+		t.Helper()
+		if err := database.WithTenant(s.ctx, s.tx, s.tenantA, func(tx pgx.Tx) error {
+			_, err := tx.Exec(s.ctx, "UPDATE products SET is_active = false WHERE id = $1", product)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	atMinimum := withMinimum("At minimum")
+	s.adjust(t, atMinimum, s.location, 5_000, inventory.CostScale)
+	inactiveLow := withMinimum("Inactive low")
+	s.adjust(t, inactiveLow, s.location, 1_000, inventory.CostScale)
+	deactivate(inactiveLow)
+	negative := withMinimum("Inactive negative")
+	s.adjust(t, negative, s.location, -1_000, 0)
+	s.adjust(t, negative, elsewhere, -2_000, 0)
+	deactivate(negative)
+
+	var low struct {
+		Items []LowStockBody `json:"items"`
+		Total int64          `json:"total"`
+	}
+	s.cash(t, http.MethodGet, "/inventory/low-stock", nil, s.owner, http.StatusOK, &low)
+	if low.Total != 1 || len(low.Items) != 1 || low.Items[0].ProductID != atMinimum {
+		t.Errorf("low stock = %+v, want only the active product at its minimum", low)
+	}
+
+	var below struct {
+		Items []NegativeStockBody `json:"items"`
+		Total int64               `json:"total"`
+	}
+	s.cash(t, http.MethodGet, "/inventory/negative-stock", nil, s.owner, http.StatusOK, &below)
+	if below.Total != 2 || len(below.Items) != 2 || below.Items[0].ProductID != negative || below.Items[0].IsActive {
+		t.Errorf("negative stock = %+v, want the inactive product at both locations", below)
+	}
+	s.cash(t, http.MethodGet, "/inventory/negative-stock?location_id="+s.location.String(), nil, s.owner, http.StatusOK, &below)
+	if below.Total != 1 || len(below.Items) != 1 || below.Items[0].LocationID != s.location {
+		t.Errorf("negative stock at one location = %+v", below)
+	}
+
+	var alerts struct {
+		Negative int64 `json:"negative_count"`
+		Low      int64 `json:"low_count"`
+	}
+	s.cash(t, http.MethodGet, "/inventory/stock-alerts", nil, s.owner, http.StatusOK, &alerts)
+	if alerts.Negative != 2 || alerts.Low != 1 {
+		t.Errorf("alerts = %+v, want 2 negative and 1 low", alerts)
 	}
 }
 
