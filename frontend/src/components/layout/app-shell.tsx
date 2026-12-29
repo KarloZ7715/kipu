@@ -57,7 +57,7 @@ const SECTIONS: Section[] = [
       { to: '/caja/ventas', label: 'Ventas', icon: ReceiptIcon },
       {
         to: '/caja/turnos',
-        label: 'Historial',
+        label: 'Turnos',
         icon: ShiftsIcon,
         roles: MANAGER_ROLES,
       },

@@ -1,8 +1,9 @@
 import { useGetIdentity, useOnError } from '@refinedev/core'
 import { useQuery } from '@tanstack/react-query'
 import { SearchIcon } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { RowRope } from '@/components/brand/row-rope'
+import { EmptySalesIllustration } from '@/components/brand/sales-illustrations'
 import { DateFilter } from '@/components/purchasing/date-filter'
 import { ListSkeleton } from '@/components/purchasing/list-states'
 import { Pager } from '@/components/purchasing/pager'
@@ -34,14 +35,73 @@ export function SalesPage() {
       </RestrictedAccess>
     )
   }
-  // The API sends no totals to cashiers: a session's would give its closing away.
-  return <Sales showTotals={user.role !== 'cashier'} />
+  return <Sales cashier={user.role === 'cashier'} />
 }
 
 const lines = (count: number) =>
   `${count} ${count === 1 ? 'producto' : 'productos'}`
 
-function Sales({ showTotals }: { showTotals: boolean }) {
+/** Why the list has no rows, and the way out. */
+export function SalesEmpty({
+  cashier,
+  filtered,
+  pastEnd,
+  onClear,
+  onFirstPage,
+}: {
+  cashier: boolean
+  filtered: boolean
+  /** A page after the last one. */
+  pastEnd: boolean
+  onClear: () => void
+  onFirstPage: () => void
+}) {
+  let title = cashier
+    ? 'Todavía no tienes ventas registradas'
+    : 'Todavía no hay ventas'
+  let text = cashier
+    ? 'Cuando registres una venta, aquí podrás reimprimir su tiquete.'
+    : 'Aquí vas a encontrar cada venta para reimprimir su tiquete.'
+  let action: { label: string; run: () => void } | null = null
+  if (pastEnd) {
+    title = 'Esta página no tiene ventas'
+    text = 'La lista termina antes. Vuelve al comienzo para verlas.'
+    action = { label: 'Ir a la primera página', run: onFirstPage }
+  } else if (filtered) {
+    title = 'No encontramos esas ventas'
+    text = 'Prueba con otro número u otro rango de fechas.'
+    action = { label: 'Limpiar filtros', run: onClear }
+  }
+
+  return (
+    <div className="kx-blank">
+      {filtered || pastEnd ? (
+        <NoMatchPurchasesIllustration />
+      ) : (
+        <EmptySalesIllustration />
+      )}
+      <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
+        {title}
+      </h2>
+      <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">{text}</p>
+      {action && (
+        <Button
+          variant="outline"
+          size="lg"
+          className="mt-4"
+          onClick={action.run}
+        >
+          {action.label}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function Sales({ cashier }: { cashier: boolean }) {
+  // The API sends no totals to cashiers: a session's would give its closing away.
+  const showTotals = !cashier
+  const openerRef = useRef<HTMLElement | null>(null)
   const { params, page, update, search, input, setInput } =
     useUrlFilters('numero')
   const { mutate: checkError } = useOnError()
@@ -73,8 +133,11 @@ function Sales({ showTotals }: { showTotals: boolean }) {
   }, [error, checkError])
 
   const items = data?.items ?? []
-  const filtered = Boolean(number || from || to || page > 1)
-  const open = (id: string) => update({ venta: id }, { replace: false })
+  const filtered = Boolean(number || from || to) || badRange
+  const open = (id: string, opener: HTMLElement | null) => {
+    openerRef.current = opener
+    update({ venta: id }, { replace: false })
+  }
   const clear = () => {
     setInput('')
     update({ numero: null, date_from: null, date_to: null, page: null })
@@ -83,9 +146,17 @@ function Sales({ showTotals }: { showTotals: boolean }) {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 sm:px-5">
-      <h1 className="text-xl font-extrabold tracking-tight text-foreground">
-        Ventas
-      </h1>
+      <div>
+        <h1 className="text-xl font-extrabold tracking-tight text-foreground">
+          Ventas
+        </h1>
+        {cashier && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            Aquí aparecen las ventas que registraste para consultarlas o
+            reimprimir su tiquete.
+          </p>
+        )}
+      </div>
 
       <search className="flex flex-wrap items-center gap-2.5 rounded-xl border border-border bg-card p-3 shadow-2xs">
         <div className="relative min-w-0 flex-1 basis-56">
@@ -130,29 +201,13 @@ function Sales({ showTotals }: { showTotals: boolean }) {
         ) : isPending && !badRange ? (
           <ListSkeleton />
         ) : items.length === 0 ? (
-          <div className="kx-blank">
-            <NoMatchPurchasesIllustration />
-            <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
-              {filtered || badRange
-                ? 'No encontramos esas ventas'
-                : 'Todavía no hay ventas'}
-            </h2>
-            <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">
-              {filtered || badRange
-                ? 'Prueba con otro número u otro rango de fechas.'
-                : 'Aquí vas a encontrar cada venta para reimprimir su tiquete.'}
-            </p>
-            {(filtered || badRange) && (
-              <Button
-                variant="outline"
-                size="lg"
-                className="mt-4"
-                onClick={clear}
-              >
-                Limpiar filtros
-              </Button>
-            )}
-          </div>
+          <SalesEmpty
+            cashier={cashier}
+            filtered={filtered}
+            pastEnd={page > 1 && (data?.total ?? 0) > 0}
+            onClear={clear}
+            onFirstPage={() => update({ page: null })}
+          />
         ) : (
           <>
             <div className="hidden lg:block">
@@ -188,7 +243,9 @@ function Sales({ showTotals }: { showTotals: boolean }) {
                       key={s.id}
                       className="k-row cursor-pointer"
                       data-selected={saleId === s.id || undefined}
-                      onClick={() => open(s.id)}
+                      onClick={(e) =>
+                        open(s.id, e.currentTarget.querySelector('button'))
+                      }
                     >
                       <td className="relative h-[53px] border-b border-border/60 px-4 font-semibold tabular-nums">
                         <RowRope w={tableWidth} h={53} />
@@ -196,7 +253,7 @@ function Sales({ showTotals }: { showTotals: boolean }) {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation()
-                            open(s.id)
+                            open(s.id, e.currentTarget)
                           }}
                           aria-label={`Ver tiquete de la venta ${s.sale_number}`}
                           className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-monte"
@@ -232,7 +289,7 @@ function Sales({ showTotals }: { showTotals: boolean }) {
                 <li key={s.id}>
                   <button
                     type="button"
-                    onClick={() => open(s.id)}
+                    onClick={(e) => open(s.id, e.currentTarget)}
                     className="flex w-full flex-col gap-1 px-4 py-3 text-left active:bg-background"
                   >
                     <span className="flex w-full items-baseline justify-between gap-3 font-semibold tabular-nums">
@@ -262,7 +319,11 @@ function Sales({ showTotals }: { showTotals: boolean }) {
         )}
       </div>
 
-      <ReceiptSheet saleId={saleId} onClose={() => update({ venta: null })} />
+      <ReceiptSheet
+        saleId={saleId}
+        openerRef={openerRef}
+        onClose={() => update({ venta: null })}
+      />
     </div>
   )
 }

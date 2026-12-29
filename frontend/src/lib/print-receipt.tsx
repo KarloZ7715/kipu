@@ -1,4 +1,4 @@
-import { createRoot } from 'react-dom/client'
+import { createRoot, type Root } from 'react-dom/client'
 import { Receipt, type ReceiptProps } from '@/components/sales/receipt'
 
 const PAPER_KEY = 'kipu.receipt-paper'
@@ -20,15 +20,16 @@ html, body { background: #fff; color: #000; }
 body {
   width: ${paper}mm; padding: 2mm ${margin}mm 4mm;
   font: ${paper === 58 ? '8.5pt' : '9.5pt'}/1.3 Arial, Helvetica, sans-serif;
-  overflow-wrap: anywhere;
+  overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
 header, footer { text-align: center; }
 footer { margin-top: 1.5mm; }
 section { border-top: 1px dashed #000; margin-top: 1.5mm; padding-top: 1.5mm; }
 h1 { font-size: 1.15em; }
-.row { display: flex; justify-content: space-between; gap: 2mm; break-inside: avoid; }
-.row > :first-child { min-width: 0; }
-.row > :last-child { flex: none; white-space: nowrap; }
+/* An amount that does not fit beside its label drops to the next line, whole. */
+.row { display: flex; flex-wrap: wrap; column-gap: 2mm; break-inside: avoid; }
+.row > :first-child { flex: 1 1 0; overflow-wrap: break-word; }
+.row > :last-child { flex: none; margin-left: auto; white-space: nowrap; }
 .item { break-inside: avoid; }
 .item + .item { margin-top: 1mm; }
 .total { font-size: 1.3em; font-weight: bold; }
@@ -69,6 +70,18 @@ export function pageRule(paper: PaperWidth, contentPx: number): string {
   return `@page { size: ${paper}mm ${height}mm; margin: 0; }`
 }
 
+/** The React root that drew each frame. */
+const roots = new WeakMap<HTMLIFrameElement, Root>()
+
+/** Unmounts what was drawn in `frame`. */
+export function discardReceipt(frame: HTMLIFrameElement) {
+  const root = roots.get(frame)
+  if (!root) return
+  roots.delete(frame)
+  // Later, because React cannot unmount a root while it is rendering another.
+  setTimeout(() => root.unmount())
+}
+
 /**
  * Draws the receipt in `frame`, for the preview and for printing alike. It is a
  * document of its own, so the app's styles never reach the paper. Resolves to
@@ -81,6 +94,7 @@ export async function drawReceipt(
 ): Promise<number> {
   const doc = frame.contentDocument
   if (!doc) throw new Error('The receipt frame has no document')
+  discardReceipt(frame)
   doc.open()
   doc.write('<!doctype html><html lang="es"><head></head><body></body></html>')
   doc.close()
@@ -90,8 +104,10 @@ export async function drawReceipt(
 
   // Drawing again replaces the body, so keep the one of this call.
   const { body } = doc
+  const root = createRoot(body)
+  roots.set(frame, root)
   await new Promise<void>((resolve) => {
-    createRoot(body).render(
+    root.render(
       <main ref={() => resolve()}>
         <Receipt {...props} />
       </main>,
@@ -102,6 +118,14 @@ export async function drawReceipt(
   return height
 }
 
+function removeFrame(frame: HTMLIFrameElement) {
+  discardReceipt(frame)
+  frame.remove()
+}
+
+/** The last one sent to print, in case the browser never says it finished. */
+let printed: HTMLIFrameElement | null = null
+
 /**
  * Prints the receipt of a stored sale. Every screen prints through here, so
  * another way of printing, such as ESC/POS, only changes this function. It
@@ -109,6 +133,8 @@ export async function drawReceipt(
  * came out, which is why any sale can be reprinted.
  */
 export async function printReceipt(props: ReceiptProps): Promise<void> {
+  if (printed) removeFrame(printed)
+  printed = null
   const frame = document.createElement('iframe')
   frame.title = 'Tiquete para imprimir'
   frame.ariaHidden = 'true'
@@ -123,11 +149,14 @@ export async function printReceipt(props: ReceiptProps): Promise<void> {
       Array.from(frame.contentDocument!.images, (img) => img.decode()),
     )
     const view = frame.contentWindow!
-    view.addEventListener('afterprint', () => setTimeout(() => frame.remove()))
+    view.addEventListener('afterprint', () =>
+      setTimeout(() => removeFrame(frame)),
+    )
     view.focus()
     view.print()
+    printed = frame
   } catch (err) {
-    frame.remove()
+    removeFrame(frame)
     throw err
   }
 }

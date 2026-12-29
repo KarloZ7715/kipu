@@ -1,7 +1,8 @@
 import { useOnError } from '@refinedev/core'
 import { useQuery } from '@tanstack/react-query'
 import { PrinterIcon } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
+import { NoMatchPurchasesIllustration } from '@/components/purchasing/purchasing-illustrations'
 import { LoadError } from '@/components/state-blocks'
 import { Button } from '@/components/ui/button'
 import {
@@ -15,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
 import {
+  discardReceipt,
   drawReceipt,
   getPaperWidth,
   type PaperWidth,
@@ -22,16 +24,22 @@ import {
   savePaperWidth,
 } from '@/lib/print-receipt'
 import type { Sale } from '@/lib/receipt'
+import { getCatalogErrorStatus } from '@/providers/data-provider'
 import { getSale } from '@/providers/sales-provider'
 
 /** The receipt of a past sale, as it will print, to reprint it as a copy. */
 export function ReceiptSheet({
   saleId,
   onClose,
+  openerRef,
 }: {
   saleId: string | null
   onClose: () => void
+  /** What opened the sheet, to give it the focus back. */
+  openerRef: RefObject<HTMLElement | null>
 }) {
+  // Not the first control: Enter would change the paper without anyone asking.
+  const titleRef = useRef<HTMLHeadingElement>(null)
   return (
     <Sheet
       open={saleId !== null}
@@ -41,9 +49,15 @@ export function ReceiptSheet({
     >
       <SheetContent
         side="right"
+        initialFocus={titleRef}
+        finalFocus={() =>
+          openerRef.current?.isConnected ? openerRef.current : true
+        }
         className="gap-0 overflow-hidden overscroll-contain p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[440px]"
       >
-        {saleId && <ReceiptView key={saleId} saleId={saleId} />}
+        {saleId && (
+          <ReceiptView key={saleId} saleId={saleId} titleRef={titleRef} />
+        )}
       </SheetContent>
     </Sheet>
   )
@@ -60,6 +74,7 @@ function Preview({ sale, paper }: { sale: Sale; paper: PaperWidth }) {
     })
     return () => {
       current = false
+      discardReceipt(frame)
     }
   }, [sale, paper])
 
@@ -68,12 +83,46 @@ function Preview({ sale, paper }: { sale: Sale; paper: PaperWidth }) {
       ref={ref}
       title={`Tiquete de la venta ${sale.sale_number}`}
       style={{ width: `${paper}mm` }}
-      className="mx-auto block max-w-none shrink-0 bg-white shadow-md"
+      tabIndex={-1}
+      className="pointer-events-none mx-auto block max-w-none shrink-0 bg-white shadow-md"
     />
   )
 }
 
-function ReceiptView({ saleId }: { saleId: string }) {
+/** An unknown sale, or another user's for a cashier, is a 404: retrying is useless. */
+export function SaleLoadError({
+  error,
+  onRetry,
+}: {
+  error: unknown
+  onRetry: () => void
+}) {
+  if (getCatalogErrorStatus(error) !== 404) {
+    return (
+      <LoadError compact title="No pudimos cargar la venta" onRetry={onRetry} />
+    )
+  }
+  return (
+    <div role="alert" className="kx-blank">
+      <NoMatchPurchasesIllustration />
+      <h2 className="mt-4 font-hand text-[27px] leading-[30px] font-bold text-balance text-monte">
+        No encontramos esa venta
+      </h2>
+      <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">
+        Revisa el enlace o búscala en la lista. Los cajeros solo ven las ventas
+        que registraron.
+      </p>
+    </div>
+  )
+}
+
+function ReceiptView({
+  saleId,
+  titleRef,
+}: {
+  saleId: string
+  titleRef: RefObject<HTMLHeadingElement | null>
+}) {
   const { mutate: checkError } = useOnError()
   const { showError } = useKipuToast()
   const [paper, setPaper] = useState(getPaperWidth)
@@ -108,7 +157,11 @@ function ReceiptView({ saleId }: { saleId: string }) {
   return (
     <>
       <SheetHeader className="shrink-0 gap-1 border-b border-border bg-card px-5 py-4 pr-12">
-        <SheetTitle className="text-[19px] leading-6 font-extrabold tracking-tight">
+        <SheetTitle
+          ref={titleRef}
+          tabIndex={-1}
+          className="text-[19px] leading-6 font-extrabold tracking-tight outline-none"
+        >
           {sale ? `Venta N.º ${sale.sale_number}` : 'Venta'}
         </SheetTitle>
         <SheetDescription>
@@ -120,11 +173,7 @@ function ReceiptView({ saleId }: { saleId: string }) {
         {sale ? (
           <Preview sale={sale} paper={paper} />
         ) : error ? (
-          <LoadError
-            compact
-            title="No pudimos cargar la venta"
-            onRetry={() => void refetch()}
-          />
+          <SaleLoadError error={error} onRetry={() => void refetch()} />
         ) : (
           <Skeleton className="mx-auto h-96 w-72" aria-busy="true" />
         )}
@@ -150,7 +199,7 @@ function ReceiptView({ saleId }: { saleId: string }) {
                 key={width}
                 value={width}
                 variant="outline"
-                className="h-10 px-3"
+                className="h-10 px-3 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:font-bold aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary aria-pressed:hover:text-primary-foreground data-[state=on]:bg-primary"
               >
                 {width} mm
               </ToggleGroupItem>

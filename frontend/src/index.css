@@ -1967,6 +1967,78 @@
   }
 }
 
+/* Sales empty state: no sales yet.
+   It reuses .kx-ill (with --spring-knot and --spring-paper), .kx-ill-put, .kx-ill-word, .pc-swing
+   and their keyframes.
+   Opt-in motion that settles in under 3s and never loops; the still pose is the markup itself. */
+@media (prefers-reduced-motion: no-preference) {
+  /* The feed key goes down, blank paper comes out in three steps and its end curls over,
+     while the tag comes to rest (settles at 2.8s) */
+  .vt-key {
+    animation: vt-key 300ms ease-out 620ms;
+  }
+  .vt-paper {
+    animation: vt-paper 1200ms 740ms backwards;
+  }
+  .vt-curl {
+    transform-box: view-box;
+    transform-origin: 97px 14.6px;
+    animation: vt-curl 800ms var(--spring-paper) 1700ms backwards;
+  }
+  .vt-place {
+    animation: kx-ill-fade 420ms ease-out 1900ms backwards;
+  }
+  .vt-knot {
+    transform-box: view-box;
+    transform-origin: 214px 99px;
+    animation:
+      vt-knot 800ms var(--spring-knot) 420ms backwards,
+      kx-ill-fade 120ms ease-out 420ms backwards;
+  }
+  .pc-swing.vt-tag {
+    --a: 7deg;
+    transform-origin: 214px 99px;
+    animation-duration: 2300ms;
+    animation-delay: 500ms;
+  }
+}
+@keyframes vt-key {
+  40% {
+    transform: translateY(1.8px);
+  }
+}
+/* Starts with the whole paper behind the body; the clip keeps its end from showing under the counter */
+@keyframes vt-paper {
+  0% {
+    clip-path: inset(-4px -4px 28px);
+    transform: translateY(82px);
+    animation-timing-function: var(--ease-stroke);
+  }
+  30% {
+    clip-path: inset(-4px);
+    transform: translateY(55px);
+    animation-timing-function: var(--ease-stroke);
+  }
+  60% {
+    transform: translateY(27px);
+    animation-timing-function: var(--ease-stroke);
+  }
+  100% {
+    clip-path: inset(-4px);
+    transform: none;
+  }
+}
+@keyframes vt-curl {
+  from {
+    transform: scaleY(0.62);
+  }
+}
+@keyframes vt-knot {
+  from {
+    transform: scale(0.4);
+  }
+}
+
 /* Always keep reduced-motion overrides last */
 @media (prefers-reduced-motion: reduce) {
   .stroke,
