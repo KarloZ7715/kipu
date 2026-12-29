@@ -464,6 +464,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/discount-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get how much discount a cashier may give */
+        get: operations["get-discount-policy"];
+        /**
+         * Set how much discount a cashier may give
+         * @description Applies from the next sale. Owners and admins have no limit.
+         */
+        put: operations["set-discount-policy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fiscal-profiles": {
         parameters: {
             query?: never;
@@ -1688,6 +1709,8 @@ export interface components {
              * @description Sale-level discount in minor units (cents), distributed proportionally across lines.
              */
             discount_cents?: number;
+            /** @description Sale-level discount as a percentage, from 0 to 100, instead of discount_cents. It applies after the discounts of the lines. */
+            discount_percent?: string;
             /** @description Sale lines. */
             items: components["schemas"]["SaleItemInputBody"][];
             /**
@@ -1699,6 +1722,11 @@ export interface components {
             payments: components["schemas"]["SalePaymentInputBody"][];
             /** @description Open cash register session ID. */
             session_id: string;
+            /**
+             * Format: int64
+             * @description Total the client showed, before cash rounding. When sent, a sale with another total returns 409 with the right one. Not included in idempotency hash.
+             */
+            total_cents?: number;
         };
         DepositCashInputBody: {
             /**
@@ -1744,6 +1772,16 @@ export interface components {
              * @description Internal sale number.
              */
             sale_number: number;
+        };
+        DiscountPolicyOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/DiscountPolicyOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Percentage off its list price that a cashier may give on a line without a supervisor's PIN (2-decimal string). */
+            cashier_limit_percent: string;
         };
         DisposeBatchInputBody: {
             /**
@@ -3387,6 +3425,8 @@ export interface components {
              * @description Line-level discount in minor units (cents).
              */
             discount_cents?: number;
+            /** @description Line-level discount as a percentage of the line, from 0 to 100, instead of discount_cents. */
+            discount_percent?: string;
             /** @description Optional manual lot picks in base units. Omit for automatic FEFO allocation. */
             picks?: components["schemas"]["SaleBatchPickInputBody"][] | null;
             /** @description Active presentation ID. */
@@ -3597,6 +3637,16 @@ export interface components {
              * @description Sales total with tax, before cash rounding.
              */
             total_cents: number;
+        };
+        SetDiscountPolicyInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SetDiscountPolicyInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description From 0, which asks for a PIN for any discount, to 100. */
+            cashier_limit_percent: string;
         };
         SetPINInputBody: {
             /**
@@ -5051,6 +5101,68 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-discount-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountPolicyOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-discount-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDiscountPolicyInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountPolicyOutputBody"];
+                };
             };
             /** @description Error */
             default: {

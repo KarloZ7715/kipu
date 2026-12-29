@@ -98,7 +98,9 @@ type SaleItemInput struct {
 	PresentationID uuid.UUID
 	Quantity       string
 	DiscountCents  int64
-	Picks          []BatchPickInput
+	// DiscountPercent replaces DiscountCents.
+	DiscountPercent *string
+	Picks           []BatchPickInput
 }
 
 // PaymentInput is one payment entry in a sale request.
@@ -117,9 +119,15 @@ type CreateSaleInput struct {
 	CustomerID    *uuid.UUID
 	Buyer         *BuyerInput
 	DiscountCents int64
-	Items         []SaleItemInput
-	Payments      []PaymentInput
-	Approval      *SupervisorPIN
+	// DiscountPercent replaces DiscountCents. It applies after the discounts of
+	// the lines.
+	DiscountPercent *string
+	Items           []SaleItemInput
+	Payments        []PaymentInput
+	Approval        *SupervisorPIN
+	// TotalCents is the total the client showed, before cash rounding. When set,
+	// a sale with any other total fails with a TotalMismatchError.
+	TotalCents *int64
 }
 
 // SaleItemTaxDetail is one tax row recorded on a sale item.
@@ -236,6 +244,7 @@ type normalizedItem struct {
 	presentationID uuid.UUID
 	qtyMilli       int64
 	discountCents  int64
+	discountBps    int64
 	picks          []normalizedPick
 }
 
@@ -256,9 +265,11 @@ type normalizedSaleInput struct {
 	customerID          *uuid.UUID
 	buyer               *normalizedBuyer
 	discountCents       int64
+	discountBps         int64
 	items               []normalizedItem
 	payments            []normalizedPayment
 	approval            *SupervisorPIN
+	totalCents          *int64
 }
 
 var validBuyerIDTypes = []string{"cc", "ce", "nit", "ti", "passport", "pep", "ppt"}
@@ -276,6 +287,7 @@ func normalizeInput(in CreateSaleInput, now time.Time) (normalizedSaleInput, err
 		sessionID:     in.SessionID,
 		occurredAt:    now.UTC(),
 		discountCents: in.DiscountCents,
+		totalCents:    in.TotalCents,
 	}
 
 	if in.OccurredAt != nil {
@@ -301,11 +313,9 @@ func normalizeInput(in CreateSaleInput, now time.Time) (normalizedSaleInput, err
 		out.buyer = &b
 	}
 
-	if in.DiscountCents < 0 || in.DiscountCents > MaxMoneyCents {
-		return normalizedSaleInput{}, &ValidationError{
-			Field:   "discount_cents",
-			Message: fmt.Sprintf("must be between 0 and %d", MaxMoneyCents),
-		}
+	var err error
+	if out.discountBps, err = parseDiscount("", in.DiscountCents, in.DiscountPercent); err != nil {
+		return normalizedSaleInput{}, err
 	}
 
 	if len(in.Items) == 0 || len(in.Items) > maxSaleItems {
@@ -397,11 +407,9 @@ func normalizeItem(idx int, in SaleItemInput) (normalizedItem, error) {
 	if err != nil {
 		return normalizedItem{}, &ValidationError{Field: prefix + ".quantity", Message: err.Error()}
 	}
-	if in.DiscountCents < 0 || in.DiscountCents > MaxMoneyCents {
-		return normalizedItem{}, &ValidationError{
-			Field:   prefix + ".discount_cents",
-			Message: fmt.Sprintf("must be between 0 and %d", MaxMoneyCents),
-		}
+	discountBps, err := parseDiscount(prefix+".", in.DiscountCents, in.DiscountPercent)
+	if err != nil {
+		return normalizedItem{}, err
 	}
 	if len(in.Picks) > maxPicksPerItem {
 		return normalizedItem{}, &ValidationError{
@@ -433,6 +441,7 @@ func normalizeItem(idx int, in SaleItemInput) (normalizedItem, error) {
 		presentationID: in.PresentationID,
 		qtyMilli:       qtyMilli,
 		discountCents:  in.DiscountCents,
+		discountBps:    discountBps,
 		picks:          picks,
 	}, nil
 }
@@ -692,7 +701,19 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 				}
 				return fmt.Errorf("sales: item %d gross: %w", i, err)
 			}
-			if it.discountCents > gross {
+			discountCents := it.discountCents
+			if it.discountBps > 0 {
+				if discountCents, err = pos.PercentCents(gross, it.discountBps); err != nil {
+					return fmt.Errorf("sales: item %d discount: %w", i, err)
+				}
+			}
+			if it.discountBps > 0 && discountCents > MaxMoneyCents {
+				return &ValidationError{
+					Field:   fmt.Sprintf("items[%d].quantity", i),
+					Message: "line discount exceeds maximum supported value",
+				}
+			}
+			if discountCents > gross {
 				return &ValidationError{
 					Field:   fmt.Sprintf("items[%d].discount_cents", i),
 					Message: "discount exceeds line amount",
@@ -725,7 +746,7 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 				pres:         pres,
 				qtyMilli:     it.qtyMilli,
 				baseQtyMilli: baseQtyMilli,
-				discount:     it.discountCents,
+				discount:     discountCents,
 				picks:        invPicks,
 			}
 			posLines[i] = pos.LineInput{
@@ -734,7 +755,7 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 				TaxType:          pos.TaxType(pres.TaxType),
 				TaxRateBps:       taxRateBps,
 				PriceIncludesTax: pres.PriceIncludesTax,
-				DiscountCents:    it.discountCents,
+				DiscountCents:    discountCents,
 			}
 			saleLines[i] = inventory.SaleLine{
 				LocationID: reg.LocationID,
@@ -745,7 +766,14 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 		}
 
 		regime := pos.TaxRegime(profile.TaxRegime)
-		totals, err := pos.CalculateDiscountedSale(regime, posLines, norm.discountCents)
+		saleDiscountCents := norm.discountCents
+		if norm.discountBps > 0 {
+			saleDiscountCents, err = pos.SalePercentCents(posLines, norm.discountBps)
+		}
+		var totals pos.SaleTotals
+		if err == nil {
+			totals, err = pos.CalculateDiscountedSale(regime, posLines, saleDiscountCents)
+		}
 		if err != nil {
 			if errors.Is(err, pos.ErrDiscountTooLarge) {
 				return ErrDiscountTooLarge
@@ -758,11 +786,15 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 			}
 			return fmt.Errorf("sales: calculate pricing: %w", err)
 		}
-		if totals.SubtotalCents > MaxMoneyCents || totals.TotalCents > MaxMoneyCents {
+		if totals.SubtotalCents > MaxMoneyCents || totals.TotalCents > MaxMoneyCents || saleDiscountCents > MaxMoneyCents {
 			return &ValidationError{
 				Field:   "items",
-				Message: fmt.Sprintf("sale total must not exceed %d", MaxMoneyCents),
+				Message: fmt.Sprintf("sale total and discount must not exceed %d", MaxMoneyCents),
 			}
+		}
+
+		if norm.totalCents != nil && *norm.totalCents != totals.TotalCents {
+			return &TotalMismatchError{TotalCents: totals.TotalCents}
 		}
 
 		posPayments := make([]pos.PaymentInput, len(norm.payments))
@@ -810,7 +842,7 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 			SubtotalCents:     totals.SubtotalCents,
 			TaxTotalCents:     totals.TaxTotalCents,
 			TotalCents:        totals.TotalCents,
-			DiscountCents:     norm.discountCents,
+			DiscountCents:     saleDiscountCents,
 			CashRoundingCents: paySummary.CashRoundingCents,
 			OccurredAt:        norm.occurredAt,
 			CreatedBy:         principal.UserID,
@@ -841,6 +873,12 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 					Message: "stock balance exceeds supported range",
 				}
 			}
+			return err
+		}
+
+		// After every other check, so a supervisor is only called for a sale that
+		// is otherwise right.
+		if err := checkDiscountLimit(ctx, q, principal, approval != nil, posLines, totals); err != nil {
 			return err
 		}
 

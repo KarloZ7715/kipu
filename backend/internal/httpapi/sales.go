@@ -34,10 +34,11 @@ type SaleBatchPickInputBody struct {
 
 // SaleItemInputBody is one line of a POST /sales request.
 type SaleItemInputBody struct {
-	PresentationID uuid.UUID                `json:"presentation_id" doc:"Active presentation ID."`
-	Quantity       string                   `json:"quantity" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Positive quantity in presentations (up to 3 decimals)."`
-	DiscountCents  int64                    `json:"discount_cents,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Line-level discount in minor units (cents)."`
-	Picks          []SaleBatchPickInputBody `json:"picks,omitempty" maxItems:"100" doc:"Optional manual lot picks in base units. Omit for automatic FEFO allocation."`
+	PresentationID  uuid.UUID                `json:"presentation_id" doc:"Active presentation ID."`
+	Quantity        string                   `json:"quantity" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Positive quantity in presentations (up to 3 decimals)."`
+	DiscountCents   int64                    `json:"discount_cents,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Line-level discount in minor units (cents)."`
+	DiscountPercent *string                  `json:"discount_percent,omitempty" pattern:"^[0-9]{1,3}(\\.[0-9]{1,2})?$" doc:"Line-level discount as a percentage of the line, from 0 to 100, instead of discount_cents."`
+	Picks           []SaleBatchPickInputBody `json:"picks,omitempty" maxItems:"100" doc:"Optional manual lot picks in base units. Omit for automatic FEFO allocation."`
 }
 
 // SalePaymentInputBody is one payment entry of a POST /sales request.
@@ -50,15 +51,17 @@ type SalePaymentInputBody struct {
 
 type createSaleInput struct {
 	Body struct {
-		ClientSaleID  uuid.UUID              `json:"client_sale_id" doc:"Client-generated UUID for idempotent retries."`
-		SessionID     uuid.UUID              `json:"session_id" doc:"Open cash register session ID."`
-		OccurredAt    *time.Time             `json:"occurred_at,omitempty" doc:"Optional sale timestamp (RFC 3339). Defaults to server time."`
-		CustomerID    *uuid.UUID             `json:"customer_id,omitempty" doc:"Optional active customer ID. Required for store_credit or on_account payments."`
-		Buyer         *SaleBuyerInputBody    `json:"buyer,omitempty" doc:"Optional buyer identification snapshot."`
-		DiscountCents int64                  `json:"discount_cents,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Sale-level discount in minor units (cents), distributed proportionally across lines."`
-		Items         []SaleItemInputBody    `json:"items" nullable:"false" minItems:"1" maxItems:"200" doc:"Sale lines."`
-		Payments      []SalePaymentInputBody `json:"payments" nullable:"false" minItems:"0" maxItems:"20" doc:"Payments covering total_cents + cash_rounding_cents."`
-		Approval      *SupervisorPINBody     `json:"approval,omitempty" doc:"Optional supervisor PIN approval. Not included in idempotency hash."`
+		ClientSaleID    uuid.UUID              `json:"client_sale_id" doc:"Client-generated UUID for idempotent retries."`
+		SessionID       uuid.UUID              `json:"session_id" doc:"Open cash register session ID."`
+		OccurredAt      *time.Time             `json:"occurred_at,omitempty" doc:"Optional sale timestamp (RFC 3339). Defaults to server time."`
+		CustomerID      *uuid.UUID             `json:"customer_id,omitempty" doc:"Optional active customer ID. Required for store_credit or on_account payments."`
+		Buyer           *SaleBuyerInputBody    `json:"buyer,omitempty" doc:"Optional buyer identification snapshot."`
+		DiscountCents   int64                  `json:"discount_cents,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Sale-level discount in minor units (cents), distributed proportionally across lines."`
+		DiscountPercent *string                `json:"discount_percent,omitempty" pattern:"^[0-9]{1,3}(\\.[0-9]{1,2})?$" doc:"Sale-level discount as a percentage, from 0 to 100, instead of discount_cents. It applies after the discounts of the lines."`
+		TotalCents      *int64                 `json:"total_cents,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Total the client showed, before cash rounding. When sent, a sale with another total returns 409 with the right one. Not included in idempotency hash."`
+		Items           []SaleItemInputBody    `json:"items" nullable:"false" minItems:"1" maxItems:"200" doc:"Sale lines."`
+		Payments        []SalePaymentInputBody `json:"payments" nullable:"false" minItems:"0" maxItems:"20" doc:"Payments covering total_cents + cash_rounding_cents."`
+		Approval        *SupervisorPINBody     `json:"approval,omitempty" doc:"Optional supervisor PIN approval. Not included in idempotency hash."`
 	}
 }
 
@@ -257,10 +260,11 @@ func registerSales(api huma.API, db database.Beginner) {
 				}
 			}
 			items[i] = sales.SaleItemInput{
-				PresentationID: it.PresentationID,
-				Quantity:       it.Quantity,
-				DiscountCents:  it.DiscountCents,
-				Picks:          picks,
+				PresentationID:  it.PresentationID,
+				Quantity:        it.Quantity,
+				DiscountCents:   it.DiscountCents,
+				DiscountPercent: it.DiscountPercent,
+				Picks:           picks,
 			}
 		}
 
@@ -283,15 +287,17 @@ func registerSales(api huma.API, db database.Beginner) {
 		}
 
 		detail, created, err := sales.CreateSale(ctx, db, sales.CreateSaleInput{
-			ClientSaleID:  input.Body.ClientSaleID,
-			SessionID:     input.Body.SessionID,
-			OccurredAt:    input.Body.OccurredAt,
-			CustomerID:    input.Body.CustomerID,
-			Buyer:         buyer,
-			DiscountCents: input.Body.DiscountCents,
-			Items:         items,
-			Payments:      payments,
-			Approval:      approval,
+			ClientSaleID:    input.Body.ClientSaleID,
+			SessionID:       input.Body.SessionID,
+			OccurredAt:      input.Body.OccurredAt,
+			CustomerID:      input.Body.CustomerID,
+			Buyer:           buyer,
+			DiscountCents:   input.Body.DiscountCents,
+			DiscountPercent: input.Body.DiscountPercent,
+			TotalCents:      input.Body.TotalCents,
+			Items:           items,
+			Payments:        payments,
+			Approval:        approval,
 		})
 		if err != nil {
 			return nil, mapSalesError(err)
@@ -475,6 +481,7 @@ func mapSalesError(err error) error {
 	var (
 		ve           *sales.ValidationError
 		insufficient *inventory.InsufficientStockError
+		mismatch     *sales.TotalMismatchError
 	)
 	switch {
 	case errors.As(err, &ve):
@@ -506,6 +513,15 @@ func mapSalesError(err error) error {
 			Location: "body.payments",
 			Message:  msg,
 		})
+	case errors.As(err, &mismatch):
+		const msg = "sale total changed"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{
+			Location: "body.total_cents",
+			Message:  msg,
+			Value:    map[string]int64{"total_cents": mismatch.TotalCents},
+		})
+	case errors.Is(err, sales.ErrApprovalRequired):
+		return huma.Error403Forbidden("supervisor approval required")
 	case errors.Is(err, sales.ErrDiscountTooLarge):
 		const msg = "discount exceeds the amount it applies to"
 		return huma.Error422UnprocessableEntity(msg, &huma.ErrorDetail{

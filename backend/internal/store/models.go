@@ -354,14 +354,15 @@ type Supplier struct {
 }
 
 type Tenant struct {
-	ID                 uuid.UUID
-	Status             string
-	EnabledModules     json.RawMessage
-	AllowNegativeStock bool
-	DianConfig         json.RawMessage
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	AdminUserLimit     *int32
+	ID                     uuid.UUID
+	Status                 string
+	EnabledModules         json.RawMessage
+	AllowNegativeStock     bool
+	DianConfig             json.RawMessage
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	AdminUserLimit         *int32
+	CashierDiscountPercent pgtype.Numeric
 }
 
 type TenantFiscalProfile struct {
