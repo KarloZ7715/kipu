@@ -1,5 +1,7 @@
+import { useGetIdentity } from '@refinedev/core'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { HelpNotePopover } from '@/components/brand/help-note-popover'
 import { CostAdjustmentForm } from '@/components/inventory/cost-adjustment-form'
 import { PaperNote } from '@/components/inventory/form-parts'
 import {
@@ -9,7 +11,7 @@ import { PurchaseSheetHeader } from '@/components/inventory/purchase-sheet-heade
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
-import { dateInColombia, formatLongDate } from '@/lib/dates'
+import { dateInColombia, formatLongDate, formatShortDate } from '@/lib/dates'
 import {
   formatQuantityParts,
   formatUnitCostParts,
@@ -21,7 +23,9 @@ import {
   formatCop,
   getBaseUnitShortLabel,
 } from '@/lib/money'
+import { taxTag } from '@/lib/purchase-draft'
 import { cn } from '@/lib/utils'
+import type { Principal } from '@/providers/auth-provider'
 import {
   getPurchaseDetail,
   type ReversalBalance,
@@ -29,8 +33,11 @@ import {
 
 type PurchaseDetailSheetProps = {
   purchaseId: string | null
-  movementId: string | null
-  currentProductId: string
+  /** The kardex movement the sheet was opened from, to mark its line. */
+  movementId?: string | null
+  currentProductId?: string | null
+  /** Defaults to owners and admins, the only roles the API allows. */
+  canReverse?: boolean
   onClose: () => void
 }
 
@@ -64,7 +71,11 @@ function PurchaseViews({
   purchaseId,
   movementId,
   currentProductId,
+  canReverse,
 }: PurchaseDetailSheetProps) {
+  const { data: user } = useGetIdentity<Principal>()
+  const mayReverse =
+    canReverse ?? (user?.role === 'owner' || user?.role === 'admin')
   const [view, setView] = useState<View>({ name: 'detail' })
   const [switched, setSwitched] = useState(false)
   const [correctedCosts, setCorrectedCosts] = useState<Record<string, string>>(
@@ -83,6 +94,12 @@ function PurchaseViews({
     setSwitched(true)
     setView(next)
   }
+
+  const incCents =
+    data?.items.reduce(
+      (sum, i) => (i.tax_type === 'inc' ? sum + i.tax_amount_cents : sum),
+      0,
+    ) ?? 0
 
   // A reversal row's movement is not a purchase line.
   const hasMovementLine = data?.items.some((i) => i.movement_id === movementId)
@@ -229,10 +246,16 @@ function PurchaseViews({
 
               {data.reversal && (
                 <div className="rounded-lg border border-border bg-background px-4 py-3">
-                  <p className="text-[13px] font-semibold text-foreground tabular-nums">
-                    Reversada el{' '}
-                    {formatLongDate(dateInColombia(data.reversal.created_at))} por{' '}
-                    {data.reversal.created_by_name}
+                  <p className="flex items-center gap-2 text-[13px] font-semibold text-foreground tabular-nums">
+                    <span>
+                      Reversada el{' '}
+                      {formatLongDate(dateInColombia(data.reversal.created_at))}{' '}
+                      por {data.reversal.created_by_name}
+                    </span>
+                    <HelpNotePopover title="¿Qué pasó aquí?" size="tall">
+                      Esta mercancía ya no cuenta en tu inventario. Puedes volver
+                      a registrar la misma factura.
+                    </HelpNotePopover>
                   </p>
                   <p className="font-hand text-[19px] leading-6 font-bold break-words text-anil">
                     {data.reversal.reason}
@@ -285,6 +308,15 @@ function PurchaseViews({
                               {item.product_name}
                             </span>
                             <small>{item.presentation_name}</small>
+                            {item.lot_code && (
+                              <small>
+                                Lote{' '}
+                                <span className="font-mono">{item.lot_code}</span>
+                                {item.expires_on &&
+                                  `, vence ${formatShortDate(item.expires_on)}`}
+                              </small>
+                            )}
+                            <small>{taxTag(item.tax_type, item.tax_rate)}</small>
                           </td>
                           <td className="kx-r">
                             {presQty}
@@ -316,19 +348,33 @@ function PurchaseViews({
                 </table>
               </div>
 
-              <div className="flex items-baseline justify-between border-t border-border pt-3.5">
-                <span className="text-sm font-bold text-foreground">
-                  Total de la compra
-                </span>
-                <span className="text-xl font-extrabold tracking-tight tabular-nums text-foreground">
-                  {formatCop(data.total_cents)}
-                </span>
-              </div>
+              <dl className="flex flex-col gap-1 border-t border-border pt-3.5 text-sm tabular-nums">
+                {[
+                  ['Subtotal', data.subtotal_cents] as const,
+                  ['IVA', data.tax_total_cents - incCents] as const,
+                  ...(incCents > 0
+                    ? [['Impoconsumo', incCents] as const]
+                    : []),
+                ].map(([label, cents]) => (
+                  <div key={label} className="flex justify-between">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="font-medium">{formatCop(cents)}</dd>
+                  </div>
+                ))}
+                <div className="mt-1 flex items-baseline justify-between">
+                  <dt className="font-bold text-foreground">
+                    Total de la compra
+                  </dt>
+                  <dd className="text-xl font-extrabold tracking-tight text-foreground">
+                    {formatCop(data.total_cents)}
+                  </dd>
+                </div>
+              </dl>
             </div>
           )}
           </div>
 
-          {data?.status === 'received' && (
+          {data?.status === 'received' && mayReverse && (
             <div className="flex shrink-0 justify-end border-t border-border bg-card px-5 py-4">
               <Button
                 variant="outline"

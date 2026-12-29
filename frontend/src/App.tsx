@@ -12,8 +12,17 @@ import { ProductsPage } from '@/pages/catalog/products-page'
 import { HomePage } from '@/pages/home'
 import { LoginPage } from '@/pages/login'
 import { PasswordSetupPage } from '@/pages/password-setup'
+import { NewPurchasePage } from '@/pages/purchasing/new-purchase-page'
+import { PurchasesPage } from '@/pages/purchasing/purchases-page'
+import { SuppliersPage } from '@/pages/purchasing/suppliers-page'
 import { authProvider } from '@/providers/auth-provider'
 import { dataProvider } from '@/providers/data-provider'
+
+// Refetching the session on reconnect would swap the page for the loading
+// screen and drop whatever was being typed.
+const REACT_QUERY_CONFIG = {
+  defaultOptions: { queries: { refetchOnReconnect: false } },
+}
 
 function AuthLoading() {
   return (
@@ -50,10 +59,20 @@ export default function App() {
               name: 'categories',
               list: '/catalogo/categorias',
             },
+            {
+              name: 'purchases',
+              list: '/compras',
+              create: '/compras/nueva',
+            },
+            {
+              name: 'suppliers',
+              list: '/compras/proveedores',
+            },
           ]}
           options={{
             syncWithLocation: false,
             disableTelemetry: true,
+            reactQuery: { clientConfig: REACT_QUERY_CONFIG },
           }}
         >
           <Routes>
@@ -82,6 +101,9 @@ export default function App() {
               />
               <Route path="catalogo/importar" element={<ImportCatalogPage />} />
               <Route path="catalogo/categorias" element={<CategoriesPage />} />
+              <Route path="compras" element={<PurchasesPage />} />
+              <Route path="compras/nueva" element={<NewPurchasePage />} />
+              <Route path="compras/proveedores" element={<SuppliersPage />} />
               <Route
                 path="negocio/perfil-fiscal"
                 element={<FiscalProfilePage />}

@@ -1519,6 +1519,73 @@
   }
 }
 
+/* Purchasing empty states: opt-in motion that settles in under 4s, never loops */
+@media (prefers-reduced-motion: no-preference) {
+  .pc-swing {
+    transform-box: view-box;
+    animation: pc-swing 3300ms 300ms backwards;
+  }
+  .pc-clipboard {
+    --a: 4.5deg;
+    transform-origin: 238px 17px;
+  }
+  .pc-bookmark {
+    --a: -7deg;
+    transform-origin: 188px 50.6px;
+  }
+  .pc-write {
+    stroke-dasharray: 1 2;
+    animation: pc-write 700ms var(--ease-tie) 900ms backwards;
+  }
+  .pc-tab {
+    animation: pc-tab 260ms var(--ease-stroke) calc(260ms + var(--i) * 45ms)
+      backwards;
+  }
+}
+/* Damped pendulum: equal half-periods, each peak about 60% of the previous one */
+@keyframes pc-swing {
+  0% {
+    transform: rotate(var(--a));
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  16.6% {
+    transform: rotate(calc(var(--a) * -0.6));
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  33.3% {
+    transform: rotate(calc(var(--a) * 0.36));
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  50% {
+    transform: rotate(calc(var(--a) * -0.22));
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  66.6% {
+    transform: rotate(calc(var(--a) * 0.13));
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  83.3% {
+    transform: rotate(calc(var(--a) * -0.08));
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+@keyframes pc-write {
+  from {
+    stroke-dashoffset: 1.1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes pc-tab {
+  from {
+    transform: translateX(-20px);
+  }
+}
+
 /* Always keep reduced-motion overrides last */
 @media (prefers-reduced-motion: reduce) {
   .stroke,

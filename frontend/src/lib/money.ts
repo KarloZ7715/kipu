@@ -89,7 +89,7 @@ const MAX_COP_CENTS = 99_999_999_999n
  * Exact symmetric half-up rounding for (a * b) / denom using BigInt,
  * matching mulDivHalfUp in backend/internal/pos/pricing.go.
  */
-function mulDivHalfUp(a: bigint, b: bigint, denom: bigint): bigint {
+export function mulDivHalfUp(a: bigint, b: bigint, denom: bigint): bigint {
   let num = a * b
   const negative = num < 0n
   if (negative) num = -num
@@ -181,7 +181,7 @@ export function formatFactor(raw: string): string {
   return `${formattedWhole},${trimmedFrac}`
 }
 
-function addThousandsSeparators(whole: bigint): string {
+export function addThousandsSeparators(whole: bigint | string): string {
   const str = whole.toString()
   let out = ''
   for (let i = 0; i < str.length; i += 1) {
@@ -197,9 +197,13 @@ function addThousandsSeparators(whole: bigint): string {
  */
 export function formatCop(cents: number): string {
   if (!Number.isSafeInteger(cents)) return '$ 0'
-  const big = BigInt(cents)
-  const negative = big < 0n
-  const abs = negative ? -big : big
+  return formatCopBigInt(BigInt(cents))
+}
+
+/** Like formatCop, for amounts computed in BigInt that may exceed a safe number. */
+export function formatCopBigInt(cents: bigint): string {
+  const negative = cents < 0n
+  const abs = negative ? -cents : cents
   const pesos = abs / 100n
   const rem = Number(abs % 100n)
   const body =

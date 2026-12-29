@@ -130,6 +130,52 @@ export function ShelfIcon({ active = false }: { active?: boolean }) {
   )
 }
 
+export function PurchasesBoxIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M10 2.2 L10 6.6 M8 4.9 C8.8 5.5 9.5 6.2 10 7 C10.6 6.2 11.2 5.5 12 4.9" />
+        <path d="M3.4 8.9 C7.8 8.6 12.2 9.2 16.6 8.8 C16.8 11.7 16.5 14.6 16.7 17.4 C12.2 17.7 7.8 17.2 3.3 17.5 C3.2 14.6 3.6 11.8 3.4 8.9 Z" />
+        <path d="M3.4 8.9 C2.8 7.7 2 6.7 1.2 5.9 M16.6 8.8 C17.2 7.7 18 6.7 18.8 5.8" />
+      </g>
+      <path d="M6.2 13.6 C7.6 13.4 9 13.8 10.4 13.5" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+export function SuppliersBookIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M4.4 2.8 C7.6 2.5 10.8 3 14 2.7 C14.9 2.7 15.4 3.2 15.3 4.1 C15.1 8 15.5 12 15.3 15.9 C15.3 16.8 14.8 17.3 13.9 17.3 C10.8 17.5 7.6 17.1 4.5 17.4 C3.6 17.4 3.1 16.9 3.1 16 C3.3 12 2.9 8 3.1 4.1 C3.1 3.3 3.6 2.8 4.4 2.8 Z" />
+        <path d="M9.2 6 C10.5 6 11.1 6.8 11.1 7.8 C11.1 8.9 10.4 9.7 9.2 9.7 C8 9.7 7.3 8.9 7.3 7.8 C7.3 6.8 8 6 9.2 6 Z M6 13.9 C6.2 12.2 7.4 11.6 9.2 11.6 C11 11.6 12.2 12.2 12.4 13.9" />
+        <path d="M17.8 9.1 L17.8 10.9 M17.8 13.4 L17.8 15.2" />
+      </g>
+      <path d="M17.8 4.8 L17.8 6.6" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
 export function DrawerCabinetIcon({ active = false }: { active?: boolean }) {
   return (
     <svg

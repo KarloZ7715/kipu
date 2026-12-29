@@ -91,7 +91,7 @@ export function HelpNotePopover({
         delay={250}
         closeDelay={100}
         aria-label={`Ayuda: ${title}`}
-        className="inline-flex size-4.5 cursor-pointer items-center justify-center rounded-full border border-border-strong/70 bg-paper-note text-[11px] font-bold text-maiz-ink transition-colors hover:border-monte hover:text-monte focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-monte"
+        className="relative inline-flex size-4.5 shrink-0 cursor-pointer before:absolute before:-inset-[11px] before:content-[''] items-center justify-center rounded-full border border-border-strong/70 bg-paper-note text-[11px] font-bold text-maiz-ink transition-colors hover:border-monte hover:text-monte focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-monte"
       >
         ?
       </Popover.Trigger>
