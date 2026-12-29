@@ -16,6 +16,8 @@ export function useRefreshStock() {
       'negative-stock',
       'low-stock',
       'stock-counts',
+      'expiring-batches',
+      'purchase-product',
     ]) {
       void queryClient.invalidateQueries({ queryKey: [key] })
     }

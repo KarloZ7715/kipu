@@ -191,6 +191,7 @@ type StockAlertsOutput struct {
 		NegativeCount        int64 `json:"negative_count" doc:"Balances below zero."`
 		LowCount             int64 `json:"low_count" doc:"Active products at or under their minimum."`
 		ProductsWithMinStock int64 `json:"products_with_min_stock" doc:"Active products with a minimum; low stock is only detected for them."`
+		ExpiredCount         int64 `json:"expired_count" doc:"Lot balances with stock that already expired, one per lot and location, inactive products included."`
 	}
 }
 
@@ -431,6 +432,7 @@ func registerStock(api huma.API, db database.Beginner) {
 		out.Body.NegativeCount = alerts.NegativeCount
 		out.Body.LowCount = alerts.LowCount
 		out.Body.ProductsWithMinStock = alerts.ProductsWithMinStock
+		out.Body.ExpiredCount = alerts.ExpiredCount
 		return out, nil
 	})
 }

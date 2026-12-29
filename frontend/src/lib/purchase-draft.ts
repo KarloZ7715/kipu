@@ -172,6 +172,41 @@ export function incrementQuantity(raw: string): string {
   return formatDecimalInput(`${milli / 1_000n}.${fraction}`)
 }
 
+/** The scan that can still be taken back as a box of another lot. */
+export type LotSplit = { lineKey: string; previousQuantity: string }
+
+/**
+ * Takes the unit the last scan added out of a line and puts it on a new line
+ * right below, with its lot still to be typed. Null when the line is gone.
+ */
+export function splitLotLine(
+  lines: readonly DraftLine[],
+  split: LotSplit,
+): { lines: DraftLine[]; added: DraftLine } | null {
+  const at = lines.findIndex((l) => l.key === split.lineKey)
+  if (at < 0) return null
+  const original = lines[at]
+  const added: DraftLine = {
+    ...original,
+    key: crypto.randomUUID(),
+    quantity: '1',
+    lotCode: '',
+    expiresOn: '',
+  }
+  // A line without a quantity before the scan goes back to none, never to 0.
+  const previous =
+    quantityMilli(split.previousQuantity) === 0n ? '' : split.previousQuantity
+  return {
+    lines: [
+      ...lines.slice(0, at),
+      { ...original, quantity: previous },
+      added,
+      ...lines.slice(at + 1),
+    ],
+    added,
+  }
+}
+
 export function hasUnsavedData(draft: PurchaseDraft): boolean {
   return Boolean(
     draft.unconfirmed ||

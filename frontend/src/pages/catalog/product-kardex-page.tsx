@@ -317,7 +317,11 @@ function KardexMovementRow({
 
       <td role="cell" className="kx-what">
         <div className="kx-what-in">
-          <span className="kx-kind">{meta.rowLabel ?? meta.label}</span>
+          <span className="kx-kind">
+            {m.source?.type === 'supplier_return'
+              ? 'Devolución'
+              : (meta.rowLabel ?? meta.label)}
+          </span>
           {showingAllSedes && (
             <span className="kx-sede-in">{m.location_name}</span>
           )}

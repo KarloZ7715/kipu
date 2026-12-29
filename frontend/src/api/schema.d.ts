@@ -3712,6 +3712,11 @@ export interface components {
             readonly $schema?: string;
             /**
              * Format: int64
+             * @description Lot balances with stock that already expired, one per lot and location, inactive products included.
+             */
+            expired_count: number;
+            /**
+             * Format: int64
              * @description Active products at or under their minimum.
              */
             low_count: number;

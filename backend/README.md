@@ -122,7 +122,7 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 - `GET /inventory/counts`: counts newest first, filtered by `location_id` and `only_differences` (`owner`, `admin`, `warehouse`).
 - `GET /inventory/negative-stock`: balances below zero with `since` and the last purchase that was not reversed (`owner`, `admin`, `warehouse`).
 - `GET /inventory/low-stock`: active products with `min_stock > 0` whose unexpired stock over every location is from zero to the minimum (`owner`, `admin`, `warehouse`).
-- `GET /inventory/stock-alerts`: how many rows the two lists have, and how many active products have a minimum (`owner`, `admin`, `warehouse`).
+- `GET /inventory/stock-alerts`: how many rows the two lists have, how many active products have a minimum, and `expired_count`, the lot balances with stock that already expired, one per lot and location, as `expiring-batches` lists them (`owner`, `admin`, `warehouse`).
 - `GET /fiscal-profiles`, `POST /fiscal-profiles`: the business's fiscal history and a new change from a date (`owner` only). Profiles are never edited: a repeated start date returns `409`, and so does a change before the person type is confirmed with a correction.
 - `POST /fiscal-profiles/{id}/corrections`: confirms or corrects a profile with a new revision on its same start date (`owner` only). Correcting a revision that is no longer in force returns `409`.
 - `POST /fiscal-profiles/identity-corrections`: corrects a mistyped document or person type in every profile, with a reason (`owner` only). The NIT must match its check digit.

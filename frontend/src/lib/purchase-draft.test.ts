@@ -20,6 +20,7 @@ import {
   purchaseRefusal,
   type PurchaseDraft,
   saveDraft,
+  splitLotLine,
   syncConversionFactors,
   validateDraft,
 } from '@/lib/purchase-draft'
@@ -454,5 +455,53 @@ describe('a product that cannot be bought', () => {
     expect(purchaseRefusal({ name: 'Jarabe', is_active: true })).toBe(
       'Jarabe no tiene una presentación activa para comprar.',
     )
+  })
+})
+
+describe('splitLotLine ("Es otro lote")', () => {
+  const scanned = lotLine({
+    key: 'a',
+    quantity: '3',
+    cost: '8400',
+    includesTax: true,
+  })
+  const split = (previousQuantity: string, quantity = '3') =>
+    splitLotLine([{ ...scanned, quantity }, lotLine({ key: 'z' })], {
+      lineKey: 'a',
+      previousQuantity,
+    })!
+
+  it('moves the scanned unit to a new line right below, lot to be typed', () => {
+    const { lines, added } = split('2')
+    expect(lines.map((l) => l.key)).toEqual(['a', added.key, 'z'])
+    expect(lines[0]).toMatchObject({
+      quantity: '2',
+      lotCode: scanned.lotCode,
+      expiresOn: scanned.expiresOn,
+    })
+    expect(added).toMatchObject({
+      presentationId: scanned.presentationId,
+      cost: '8400',
+      includesTax: true,
+      taxType: scanned.taxType,
+      quantity: '1',
+      lotCode: '',
+      expiresOn: '',
+    })
+  })
+
+  it('restores the quantity exactly as it was typed', () => {
+    expect(split('2,5', '3,5').lines[0].quantity).toBe('2,5')
+  })
+
+  it('leaves no quantity, never 0, when there was none', () => {
+    expect(split('', '1').lines[0].quantity).toBe('')
+    expect(split('0', '1').lines[0].quantity).toBe('')
+  })
+
+  it('does nothing once the line is gone', () => {
+    expect(
+      splitLotLine([], { lineKey: 'a', previousQuantity: '1' }),
+    ).toBeNull()
   })
 })

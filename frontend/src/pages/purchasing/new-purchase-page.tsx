@@ -53,11 +53,13 @@ import {
   isTaxOverride,
   lineFromLookup,
   lineFromProduct,
+  type LotSplit,
   MAX_LINES,
   NO_ERRORS,
   normalizeLotCode,
   planProductLink,
   purchaseRefusal,
+  splitLotLine,
   type PurchaseDraft,
 } from '@/lib/purchase-draft'
 import type { Principal } from '@/providers/auth-provider'
@@ -120,6 +122,9 @@ function Reception({
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [scanNotice, setScanNotice] = useState<ScanNotice | null>(null)
   const [announcement, setAnnouncement] = useState('')
+  // Only while the scan is fresh, so it is not part of the saved draft.
+  const [lotSplit, setLotSplit] = useState<LotSplit | null>(null)
+  const [splitDone, setSplitDone] = useState('')
   const [supplierDialog, setSupplierDialog] = useState<SupplierDialogState>({
     open: false,
   })
@@ -189,7 +194,24 @@ function Reception({
     submission.setNotice(null)
   }
 
+  /** An edit by hand settles what the last scan meant. */
+  const settleSplit = (key: string, patch: Partial<DraftLine>) => {
+    const line = getDraft().lines.find((l) => l.key === key)
+    if (!line || submission.isBusy()) return
+    const changed =
+      (patch.quantity !== undefined && patch.quantity !== line.quantity) ||
+      (patch.presentationId !== undefined &&
+        patch.presentationId !== line.presentationId) ||
+      // Leaving the field only tidies the code.
+      (patch.lotCode !== undefined &&
+        normalizeLotCode(patch.lotCode) !== normalizeLotCode(line.lotCode))
+    if (!changed) return
+    setSplitDone('')
+    setLotSplit((current) => (current?.lineKey === key ? null : current))
+  }
+
   const patchLine = (key: string, patch: Partial<DraftLine>) => {
+    settleSplit(key, patch)
     edit((current) => ({
       ...current,
       lines: current.lines.map((l) =>
@@ -241,7 +263,10 @@ function Reception({
       return
     }
     const line = lineFromLookup(found)
-    if (appendLine(line)) focusLine(line.key)
+    if (appendLine(line)) {
+      setLotSplit(null)
+      focusLine(line.key)
+    }
   }
 
   /** From a scan: every read of a presentation counts one more. */
@@ -259,6 +284,7 @@ function Reception({
       return
     }
     setScanNotice(null)
+    setSplitDone('')
     const existing = getDraft().lines.findLast(
       (l) => l.presentationId === found.presentation_id,
     )
@@ -267,6 +293,11 @@ function Reception({
       : lineFromLookup(found, '1')
     if (existing) patchLine(line.key, { quantity: line.quantity })
     else if (!appendLine(line)) return
+    setLotSplit(
+      existing?.requiresLot && normalizeLotCode(existing.lotCode)
+        ? { lineKey: existing.key, previousQuantity: existing.quantity }
+        : null,
+    )
 
     setAnnouncement(
       `${line.productName}, ${line.presentationName}, cantidad ${formatDecimalInput(line.quantity)}`,
@@ -280,6 +311,25 @@ function Reception({
         { duration: 600, easing: 'ease-out' },
       ),
     )
+  }
+
+  /** The box just scanned belongs to another lot: give it its own line. */
+  const splitLot = () => {
+    if (!lotSplit || submission.isBusy()) return
+    const { lines } = getDraft()
+    const result = splitLotLine(lines, lotSplit)
+    if (!result) return
+    // Before taking the unit out of its line, so it is never lost.
+    if (lines.length >= MAX_LINES) {
+      appendLine(result.added)
+      return
+    }
+    edit((current) => ({ ...current, lines: result.lines }))
+    setLotSplit(null)
+    const message = `1 ${result.added.presentationName} pasó a una línea nueva. Escribe el lote.`
+    setAnnouncement(message)
+    setSplitDone(message)
+    focusLine(result.added.key, 'lotCode')
   }
 
   const handleScan = async (code: string) => {
@@ -477,8 +527,10 @@ function Reception({
   }, [unsaved])
 
   const submitRef = useRef(submission.submit)
+  const splitRef = useRef(splitLot)
   useEffect(() => {
     submitRef.current = submission.submit
+    splitRef.current = splitLot
   })
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -486,6 +538,15 @@ function Reception({
       if (event.key === 'F2') {
         event.preventDefault()
         searchRef.current?.focus()
+      } else if (
+        event.code === 'KeyL' &&
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.repeat
+      ) {
+        event.preventDefault()
+        splitRef.current()
       } else if (
         event.key === 'Enter' &&
         (event.ctrlKey || event.metaKey) &&
@@ -515,6 +576,8 @@ function Reception({
 
   const discard = () => {
     edit(() => emptyDraft(today))
+    setLotSplit(null)
+    setSplitDone('')
     setErrors(NO_ERRORS)
     setScanNotice(null)
     submission.setNotice(null)
@@ -798,7 +861,11 @@ function Reception({
               onPatch={patchLine}
               onPresentation={changePresentation}
               onLotBlur={(line) => void fillExpiry(line)}
+              splitKey={lotSplit?.lineKey ?? null}
+              onSplit={splitLot}
               onRemove={(key) => {
+                if (lotSplit?.lineKey === key) setLotSplit(null)
+                setSplitDone('')
                 edit((current) => ({
                   ...current,
                   lines: current.lines.filter((l) => l.key !== key),
@@ -821,6 +888,14 @@ function Reception({
         {errors.header.lines && (
           <p role="alert" className="text-sm text-destructive">
             {errors.header.lines}
+          </p>
+        )}
+        {splitDone && (
+          <p
+            aria-hidden="true"
+            className="self-start rounded-lg bg-monte-tint px-3 py-2 text-sm text-monte"
+          >
+            {splitDone}
           </p>
         )}
         <p aria-live="polite" className="sr-only">

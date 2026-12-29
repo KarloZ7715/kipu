@@ -64,10 +64,26 @@ describe('reasons', () => {
   it('offers Vencido only for an expired lot, which leaves no other way', () => {
     expect(
       codes(reasonOptions('out', { requiresLot: true, isExpired: true })),
-    ).toEqual(['expired', 'shrinkage', 'damage', 'theft'])
+    ).toEqual(['expired', 'supplier_return', 'theft'])
     expect(
       codes(reasonOptions('out', { requiresLot: true, isExpired: false })),
     ).not.toContain('expired')
+  })
+
+  it('offers a return to the supplier only for what leaves a lot', () => {
+    const lot = { requiresLot: true, isExpired: false }
+    expect(codes(reasonOptions('out', lot))).toContain('supplier_return')
+    expect(codes(reasonOptions('in', lot))).not.toContain('supplier_return')
+    expect(codes(reasonOptions('out', plain))).not.toContain('supplier_return')
+  })
+
+  it('records a return as its own kind of disposal, with approval', () => {
+    const route = routeAdjustment('out', 'supplier_return', true)
+    expect(route).toEqual({
+      endpoint: 'batch-disposals',
+      kind: 'supplier_return',
+    })
+    expect(needsApproval('owner', route)).toBe(true)
   })
 
   it('routes each reason to its endpoint and type', () => {
@@ -86,6 +102,7 @@ describe('reasons', () => {
     for (const reason of ['expired', 'shrinkage', 'damage', 'theft'] as const) {
       expect(routeAdjustment('out', reason, true)).toEqual({
         endpoint: 'batch-disposals',
+        kind: 'writeoff',
         reasonCode: reason,
       })
     }
@@ -127,6 +144,32 @@ describe('balances of a product', () => {
         stock_version: null,
       },
     ])
+  })
+
+  it('drops the empty lots left after lot tracking is turned off', () => {
+    const balance = (batch_id: string | null, quantity: string) => ({
+      batch_id,
+      expires_on: batch_id && '2027-01-01',
+      is_expired: false,
+      location_id: 'main',
+      location_name: 'Principal',
+      lot_code: batch_id && 'A1',
+      quantity,
+      stock_version: null,
+    })
+    const own = balance(null, '4.000')
+    expect(
+      stockBalances({
+        requires_lot: false,
+        batches: [balance('old', '0.000'), own],
+      }),
+    ).toEqual([own])
+    expect(
+      stockBalances({
+        requires_lot: false,
+        batches: [balance('old', '0.000')],
+      }),
+    ).toMatchObject([{ batch_id: null, quantity: '0.000' }])
   })
 
   it('leaves a lot-tracked product without lots empty', () => {
