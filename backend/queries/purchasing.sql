@@ -159,6 +159,8 @@ WHERE p.tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.narg(location_id)::uuid IS NULL OR p.location_id = sqlc.narg(location_id)::uuid)
   AND (sqlc.narg(date_from)::date IS NULL OR p.purchased_on >= sqlc.narg(date_from)::date)
   AND (sqlc.narg(date_to)::date IS NULL OR p.purchased_on <= sqlc.narg(date_to)::date)
+  AND (sqlc.narg(invoice_pattern)::text IS NULL
+       OR p.supplier_invoice_number ILIKE sqlc.narg(invoice_pattern)::text ESCAPE '\')
 ORDER BY p.purchased_on DESC, p.created_at DESC, p.id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
@@ -168,7 +170,9 @@ WHERE p.tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.narg(supplier_id)::uuid IS NULL OR p.supplier_id = sqlc.narg(supplier_id)::uuid)
   AND (sqlc.narg(location_id)::uuid IS NULL OR p.location_id = sqlc.narg(location_id)::uuid)
   AND (sqlc.narg(date_from)::date IS NULL OR p.purchased_on >= sqlc.narg(date_from)::date)
-  AND (sqlc.narg(date_to)::date IS NULL OR p.purchased_on <= sqlc.narg(date_to)::date);
+  AND (sqlc.narg(date_to)::date IS NULL OR p.purchased_on <= sqlc.narg(date_to)::date)
+  AND (sqlc.narg(invoice_pattern)::text IS NULL
+       OR p.supplier_invoice_number ILIKE sqlc.narg(invoice_pattern)::text ESCAPE '\');
 
 -- Purchase items ------------------------------------------------------------
 

@@ -4782,6 +4782,8 @@ export interface operations {
                 date_from?: string;
                 /** @description Filter purchased_on <= YYYY-MM-DD. */
                 date_to?: string;
+                /** @description Filter by supplier invoice number (case-insensitive substring match). */
+                invoice_number?: string;
                 /** @description Maximum items to return. */
                 limit?: number;
                 /** @description Number of items to skip. */

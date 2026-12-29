@@ -191,8 +191,10 @@ type listPurchasesInput struct {
 	LocationID string `query:"location_id" format:"uuid" doc:"Filter by location UUID."`
 	DateFrom   string `query:"date_from" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Filter purchased_on >= YYYY-MM-DD."`
 	DateTo     string `query:"date_to" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Filter purchased_on <= YYYY-MM-DD."`
-	Limit      int32  `query:"limit" default:"50" minimum:"1" maximum:"200" doc:"Maximum items to return."`
-	Offset     int32  `query:"offset" default:"0" minimum:"0" doc:"Number of items to skip."`
+	// InvoiceNumber is matched literally: LIKE wildcards have no special meaning.
+	InvoiceNumber string `query:"invoice_number" maxLength:"64" doc:"Filter by supplier invoice number (case-insensitive substring match)."`
+	Limit         int32  `query:"limit" default:"50" minimum:"1" maximum:"200" doc:"Maximum items to return."`
+	Offset        int32  `query:"offset" default:"0" minimum:"0" doc:"Number of items to skip."`
 }
 
 type reversePurchaseInput struct {
@@ -365,12 +367,13 @@ func registerPurchasing(api huma.API, db database.Beginner) {
 		}
 
 		page, err := purchasing.ListPurchases(ctx, db, p.TenantID, purchasing.ListPurchasesFilter{
-			SupplierID: supplierID,
-			LocationID: locationID,
-			DateFrom:   input.DateFrom,
-			DateTo:     input.DateTo,
-			Limit:      input.Limit,
-			Offset:     input.Offset,
+			SupplierID:    supplierID,
+			LocationID:    locationID,
+			DateFrom:      input.DateFrom,
+			DateTo:        input.DateTo,
+			Limit:         input.Limit,
+			Offset:        input.Offset,
+			InvoiceNumber: input.InvoiceNumber,
 		})
 		if err != nil {
 			return nil, mapPurchasingQueryError(err)
@@ -575,10 +578,18 @@ func mapPurchasingError(err error) error {
 
 	var ce *purchasing.ConflictError
 	if errors.As(err, &ce) {
-		return huma.Error409Conflict(conflictMessage(ce.Err), &huma.ErrorDetail{
+		detail := &huma.ErrorDetail{
 			Location: "body." + ce.Field,
 			Message:  conflictMessage(ce.Err),
-		})
+		}
+		var expiry *inventory.BatchExpiryConflictError
+		if errors.As(ce.Err, &expiry) {
+			detail.Value = map[string]string{
+				"lot_code":   expiry.LotCode,
+				"expires_on": expiry.RegisteredExpiresOn.Format(time.DateOnly),
+			}
+		}
+		return huma.Error409Conflict(detail.Message, detail)
 	}
 
 	var blocked *inventory.ReversalBlockedError
