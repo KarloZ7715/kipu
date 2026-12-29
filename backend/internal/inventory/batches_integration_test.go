@@ -238,6 +238,34 @@ func TestSellStockSplitsAcrossLotsByExpiry(t *testing.T) {
 	}
 }
 
+func TestSellStockReportsExpiredStock(t *testing.T) {
+	tx := rolledBack(t, appPool(t, 0))
+	f := seed(t, tx, true, nil, nil, nil)
+	for product := range 3 {
+		f.trackLots(t, tx, product)
+	}
+	f.stockedLot(t, tx, 0, "OLD", -1, 5_000, cost)
+	f.stockedLot(t, tx, 1, "OLD-A", -2, 2_000, cost)
+	f.stockedLot(t, tx, 1, "OLD-B", -1, 3_000, cost)
+	f.stockedLot(t, tx, 1, "GOOD", 10, 4_000, cost)
+	f.stockedLot(t, tx, 2, "GOOD", 10, 4_000, cost)
+
+	for name, c := range map[string]struct {
+		product            int
+		available, expired int64
+	}{
+		"only expired": {0, 0, 5_000},
+		"partial":      {1, 4_000, 5_000},
+		"no expired":   {2, 4_000, 0},
+	} {
+		var insufficient *inventory.InsufficientStockError
+		_, err := f.sell(t, tx, f.line(c.product, 6_000))
+		if !errors.As(err, &insufficient) || insufficient.AvailableMilli != c.available || insufficient.ExpiredMilli != c.expired {
+			t.Errorf("%s: error = %#v, want %d available and %d expired", name, err, c.available, c.expired)
+		}
+	}
+}
+
 func TestSellStockWithPicks(t *testing.T) {
 	tx := rolledBack(t, appPool(t, 0))
 	f := seed(t, tx, true, nil, nil, nil)

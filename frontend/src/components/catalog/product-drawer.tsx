@@ -79,6 +79,11 @@ import {
   taxTypeAllowsIncludesTax,
 } from '@/lib/money'
 import {
+  type CreateDefaults,
+  INITIAL_CREATE_DEFAULTS,
+  nextCreateDefaults,
+} from '@/lib/product-defaults'
+import {
   type Category,
   createPresentation,
   deletePresentation,
@@ -110,22 +115,6 @@ export type ProductDrawerState =
       productId: string
       presentation: Presentation | null
     }
-
-type RememberedCreateDefaults = {
-  categoryId: string | null
-  baseUnit: BaseUnit
-  taxType: TaxType
-  taxRate: string
-  priceIncludesTax: boolean
-}
-
-const DEFAULT_CREATE_MEMORY: RememberedCreateDefaults = {
-  categoryId: null,
-  baseUnit: 'unit',
-  taxType: 'excluido',
-  taxRate: '0.00',
-  priceIncludesTax: true,
-}
 
 type NegativeStockOption = 'inherit' | 'allow' | 'disallow'
 
@@ -291,8 +280,8 @@ export function ProductDrawer({
     refreshStock()
     await onMutated()
   }
-  const [memory, setMemory] = useState<RememberedCreateDefaults>(
-    DEFAULT_CREATE_MEMORY,
+  const [memory, setMemory] = useState<CreateDefaults>(
+    INITIAL_CREATE_DEFAULTS,
   )
   const [drawerWidth, setDrawerWidth] = useState<number>(loadDrawerWidth)
   const [isResizing, setIsResizing] = useState(false)
@@ -505,9 +494,9 @@ function CreateProductView({
 }: {
   initialName?: string
   initialBarcode?: string
-  defaults: RememberedCreateDefaults
+  defaults: CreateDefaults
   categoryItems: Array<{ value: string | null; label: string }>
-  onRememberDefaults: (next: RememberedCreateDefaults) => void
+  onRememberDefaults: (next: CreateDefaults) => void
   onOpenProduct: (productId: string) => void
   onSaved: () => Promise<void>
   onClose: () => void
@@ -662,13 +651,15 @@ function CreateProductView({
         values: payload,
       })
 
-      onRememberDefaults({
-        categoryId,
-        baseUnit,
-        taxType,
-        taxRate: normalizedRate,
-        priceIncludesTax,
-      })
+      onRememberDefaults(
+        nextCreateDefaults({
+          categoryId,
+          baseUnit,
+          taxType,
+          taxRate: normalizedRate,
+          priceIncludesTax,
+        }),
+      )
 
       await onSaved()
       showSuccess(`Producto "${trimmedName}" creado`)
@@ -677,6 +668,7 @@ function CreateProductView({
 
       if (createAnother) {
         setName('')
+        setBaseUnit('unit')
         setBarcode('')
         setPriceInput('')
         setPresName('Unidad')

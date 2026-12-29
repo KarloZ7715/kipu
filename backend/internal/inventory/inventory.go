@@ -171,6 +171,9 @@ type InsufficientStockError struct {
 	AvailableMilli int64
 	// RequestedMilli is the quantity the movement removes, in thousandths.
 	RequestedMilli int64
+	// ExpiredMilli is the stock in expired lots at the location, which
+	// AvailableMilli leaves out. Only a sale without picks sets it.
+	ExpiredMilli int64
 }
 
 func (e *InsufficientStockError) Error() string {
