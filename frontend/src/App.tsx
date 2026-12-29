@@ -3,6 +3,7 @@ import routerProvider from '@refinedev/react-router'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { KipuToastProvider } from '@/components/brand/kipu-toasts'
 import { AppShell } from '@/components/layout/app-shell'
+import { NegocioRedirect } from '@/pages/business/negocio-redirect'
 import { FiscalProfilePage } from '@/pages/business/fiscal-profile-page'
 import { UsersPage } from '@/pages/business/users-page'
 import { CategoriesPage } from '@/pages/catalog/categories-page'
@@ -10,6 +11,8 @@ import { ImportCatalogPage } from '@/pages/catalog/import-catalog-page'
 import { ProductKardexPage } from '@/pages/catalog/product-kardex-page'
 import { ProductsPage } from '@/pages/catalog/products-page'
 import { HomePage } from '@/pages/home'
+import { StockAlertsPage } from '@/pages/inventory/stock-alerts-page'
+import { StockCountPage } from '@/pages/inventory/stock-count-page'
 import { LoginPage } from '@/pages/login'
 import { PasswordSetupPage } from '@/pages/password-setup'
 import { NewPurchasePage } from '@/pages/purchasing/new-purchase-page'
@@ -105,8 +108,16 @@ export default function App() {
               <Route path="compras/nueva" element={<NewPurchasePage />} />
               <Route path="compras/proveedores" element={<SuppliersPage />} />
               <Route
+                path="inventario"
+                element={<Navigate to="/inventario/alertas" replace />}
+              />
+              <Route path="inventario/alertas" element={<StockAlertsPage />} />
+              <Route path="inventario/conteo" element={<StockCountPage />} />
+              <Route path="negocio" element={<NegocioRedirect />} />
+              <Route path="negocio/fiscal" element={<FiscalProfilePage />} />
+              <Route
                 path="negocio/perfil-fiscal"
-                element={<FiscalProfilePage />}
+                element={<Navigate to="/negocio/fiscal" replace />}
               />
               <Route path="negocio/usuarios" element={<UsersPage />} />
             </Route>

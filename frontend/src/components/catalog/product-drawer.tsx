@@ -20,8 +20,10 @@ import {
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
+import { AdjustStockDialog } from '@/components/inventory/adjust-stock-dialog'
 import { PresentationCord } from '@/components/brand/kipu-svgs'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
+import { useRefreshStock } from '@/hooks/use-refresh-stock'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -283,6 +285,12 @@ export function ProductDrawer({
   onChangeState: (next: ProductDrawerState) => void
   onMutated: () => void | Promise<void>
 }) {
+  const refreshStock = useRefreshStock()
+  // A minimum or an active flag changes what the stock alerts show.
+  const mutated = async () => {
+    refreshStock()
+    await onMutated()
+  }
   const [memory, setMemory] = useState<RememberedCreateDefaults>(
     DEFAULT_CREATE_MEMORY,
   )
@@ -408,7 +416,7 @@ export function ProductDrawer({
               onChangeState({ open: true, mode: 'edit', productId })
             }
             onSaved={async () => {
-              await onMutated()
+              await mutated()
             }}
             onClose={onClose}
           />
@@ -441,10 +449,10 @@ export function ProductDrawer({
             }
             onSaved={async () => {
               await refetchProduct()
-              await onMutated()
+              await mutated()
             }}
             onDeleted={async () => {
-              await onMutated()
+              await mutated()
               onClose()
             }}
           />
@@ -468,7 +476,7 @@ export function ProductDrawer({
             }
             onSaved={async () => {
               await refetchProduct()
-              await onMutated()
+              await mutated()
               onChangeState({
                 open: true,
                 mode: 'edit',
@@ -833,8 +841,8 @@ function CreateProductView({
                   <FieldLabel htmlFor="create-min-stock">
                     <span>Stock mínimo ({getBaseUnitShortLabel(baseUnit)})</span>
                     <HelpNotePopover title="¿Cuándo te avisamos?">
-                      Te alertaremos cuando queden menos unidades que este
-                      número.
+                      Te avisamos cuando queden estas unidades o menos. En 0 no
+                      genera alerta.
                     </HelpNotePopover>
                   </FieldLabel>
                   <Input
@@ -1192,6 +1200,7 @@ function EditProductView({
     boolToNegStock(product?.allow_negative_stock),
   )
   const [moreOpen, setMoreOpen] = useState(false)
+  const [adjustOpen, setAdjustOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteBlockedHint, setDeleteBlockedHint] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1356,12 +1365,23 @@ function EditProductView({
           )}
           {!canEdit && <Badge variant="outline">Solo lectura</Badge>}
         </div>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <SheetDescription>
             {product.presentations.length === 1
               ? '1 presentación configurada'
               : `${product.presentations.length} presentaciones configuradas`}
           </SheetDescription>
+          {canViewKardex && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ml-auto h-10 shrink-0 px-2 text-xs font-semibold text-monte hover:bg-monte-tint hover:text-monte"
+              onClick={() => setAdjustOpen(true)}
+            >
+              Ajustar stock
+            </Button>
+          )}
           {canViewKardex && (
             <Button
               variant="ghost"
@@ -1377,6 +1397,14 @@ function EditProductView({
           )}
         </div>
       </SheetHeader>
+
+      {canViewKardex && (
+        <AdjustStockDialog
+          open={adjustOpen}
+          onOpenChange={setAdjustOpen}
+          productId={product.id}
+        />
+      )}
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-5">
         <form id="edit-product-form" onSubmit={handleSave}>
@@ -1501,8 +1529,8 @@ function EditProductView({
                         Stock mínimo ({getBaseUnitShortLabel(baseUnit)})
                       </span>
                       <HelpNotePopover title="¿Cuándo te avisamos?">
-                        Te alertaremos cuando queden menos unidades que este
-                        número.
+                        Te avisamos cuando queden estas unidades o menos. En 0 no
+                        genera alerta.
                       </HelpNotePopover>
                     </FieldLabel>
                     <Input

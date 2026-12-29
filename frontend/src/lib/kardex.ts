@@ -1,6 +1,9 @@
 import { addDays } from '@/lib/dates'
 import type { BaseUnit } from '@/lib/money'
-import type { KardexMovementType } from '@/providers/inventory-provider'
+import type {
+  KardexMovement,
+  KardexMovementType,
+} from '@/providers/inventory-provider'
 
 export type MovementDirection = 'in' | 'out' | 'loss' | 'cost'
 
@@ -72,6 +75,18 @@ export const MOVEMENT_TYPES: Record<KardexMovementType, MovementTypeMeta> = {
     dir: 'out',
     noneLabel: 'reversas de compra',
   },
+}
+
+export const REASON_LABELS: Record<
+  NonNullable<KardexMovement['reason_code']>,
+  string
+> = {
+  shrinkage: 'Merma',
+  damage: 'Daño',
+  theft: 'Robo',
+  expired: 'Vencido',
+  count_error: 'Error de conteo',
+  other: 'Otro',
 }
 
 export const INBOUND_TYPES: ReadonlyArray<MovementTypeMeta> = [

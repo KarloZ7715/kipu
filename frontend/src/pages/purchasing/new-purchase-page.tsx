@@ -2,7 +2,7 @@ import { useGetIdentity, useList, useOnError } from '@refinedev/core'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeftIcon } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
 import {
   ProductDrawer,
@@ -34,11 +34,13 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
+import { useKipuToast } from '@/hooks/use-kipu-toast'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { usePurchaseDraft } from '@/hooks/use-purchase-draft'
 import { usePurchaseSubmission } from '@/hooks/use-purchase-submission'
 import { useScanQueue } from '@/hooks/use-scan-queue'
 import { formatShortDate, todayInColombia } from '@/lib/dates'
+import { isValidUuid } from '@/lib/kardex'
 import { formatCopBigInt, formatDecimalInput } from '@/lib/money'
 import {
   type DraftErrors,
@@ -50,9 +52,11 @@ import {
   incrementQuantity,
   isTaxOverride,
   lineFromLookup,
+  lineFromProduct,
   MAX_LINES,
   NO_ERRORS,
   normalizeLotCode,
+  planProductLink,
   type PurchaseDraft,
 } from '@/lib/purchase-draft'
 import type { Principal } from '@/providers/auth-provider'
@@ -384,6 +388,65 @@ function Reception({
     refreshProducts,
     loadProducts,
   })
+  // `?producto=` adds that product once, then leaves the address.
+  const [params, setParams] = useSearchParams()
+  const linked = params.get('producto')
+  const [linkNotice, setLinkNotice] = useState<string | null>(null)
+  const { showSuccess } = useKipuToast()
+  const handledLink = useRef<string | null>(null)
+
+  const addLinkedProduct = async (productId: string) => {
+    const refusal = () => {
+      const plan = planProductLink(getDraft(), productId)
+      if (plan === 'unconfirmed') {
+        setLinkNotice(
+          'No agregamos el producto: primero confirma la compra pendiente con Registrar compra o descártala.',
+        )
+      } else if (plan === 'duplicate') {
+        showSuccess('Ese producto ya está en la compra.')
+      } else if (plan === 'full') {
+        setLinkNotice(
+          `No agregamos el producto: una compra admite máximo ${MAX_LINES} líneas.`,
+        )
+      }
+      return plan !== 'append'
+    }
+    if (refusal()) return
+    try {
+      const product = await queryClient.fetchQuery({
+        queryKey: productKey(productId),
+        queryFn: () => getProduct(productId),
+        staleTime: 0,
+      })
+      // The draft may have changed while the product loaded.
+      if (refusal()) return
+      const line = lineFromProduct(product)
+      if (!line) {
+        setLinkNotice(
+          `${product.name} no tiene una presentación activa para comprar.`,
+        )
+      } else if (appendLine(line)) {
+        setAnnouncement(`${line.productName} agregado a la compra.`)
+        focusLine(line.key)
+      }
+    } catch (err) {
+      checkError(err as Error)
+      setLinkNotice(
+        'No pudimos agregar el producto. Búscalo para sumarlo a la compra.',
+      )
+    }
+  }
+
+  useEffect(() => {
+    if (!linked) handledLink.current = null
+    if (!linked || handledLink.current === linked) return
+    handledLink.current = linked
+    const next = new URLSearchParams(params)
+    next.delete('producto')
+    setParams(next, { replace: true })
+    if (isValidUuid(linked)) queueMicrotask(() => void addLinkedProduct(linked))
+  })
+
   const { notice, isSubmitting, isChecking } = submission
   const busy = isSubmitting || isChecking
   const unconfirmed = draft.unconfirmed && !isSubmitting
@@ -654,6 +717,22 @@ function Reception({
             )}
           </div>
         </div>
+
+        {linkNotice && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-paper-note px-3 py-2 text-sm"
+          >
+            <p className="min-w-0 break-words">{linkNotice}</p>
+            <Button
+              variant="ghost"
+              className="h-11"
+              onClick={() => setLinkNotice(null)}
+            >
+              Cerrar
+            </Button>
+          </div>
+        )}
 
         {scanNotice && (scanNotice.kind !== 'busy' || busy) && (
           <div

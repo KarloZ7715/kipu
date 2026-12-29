@@ -78,8 +78,24 @@ export function emptyDraft(today: string): PurchaseDraft {
   }
 }
 
+type LookupFields = Pick<
+  LookupResult,
+  | 'product_id'
+  | 'product_name'
+  | 'base_unit'
+  | 'requires_lot'
+  | 'presentation_id'
+  | 'presentation_name'
+  | 'conversion_factor'
+  | 'tax_type'
+  | 'tax_rate'
+>
+
 /** A line for a presentation found by search or scan. */
-export function lineFromLookup(found: LookupResult, quantity = ''): DraftLine {
+export function lineFromLookup(
+  found: LookupFields,
+  quantity = '',
+): DraftLine {
   return {
     key: crypto.randomUUID(),
     productId: found.product_id,
@@ -97,6 +113,47 @@ export function lineFromLookup(found: LookupResult, quantity = ''): DraftLine {
     lotCode: '',
     expiresOn: '',
   }
+}
+
+export type ProductLinkPlan = 'unconfirmed' | 'duplicate' | 'full' | 'append'
+
+/** What `/compras/nueva?producto=` may do to the draft. */
+export function planProductLink(
+  draft: PurchaseDraft,
+  productId: string,
+): ProductLinkPlan {
+  if (draft.unconfirmed) return 'unconfirmed'
+  if (draft.lines.some((l) => l.productId === productId)) return 'duplicate'
+  return draft.lines.length >= MAX_LINES ? 'full' : 'append'
+}
+
+/**
+ * A line for a product's largest active presentation, or null when nothing of
+ * it can be bought.
+ */
+export function lineFromProduct(product: CatalogProduct): DraftLine | null {
+  if (!product.is_active) return null
+  let largest: CatalogProduct['presentations'][number] | null = null
+  let largestMilli = 0n
+  for (const presentation of product.presentations) {
+    const milli = parseDecimalToMilli(presentation.conversion_factor) ?? 0n
+    if (presentation.is_active && milli > largestMilli) {
+      largest = presentation
+      largestMilli = milli
+    }
+  }
+  if (!largest) return null
+  return lineFromLookup({
+    product_id: product.id,
+    product_name: product.name,
+    base_unit: product.base_unit,
+    requires_lot: product.requires_lot,
+    presentation_id: largest.id,
+    presentation_name: largest.name,
+    conversion_factor: largest.conversion_factor,
+    tax_type: largest.tax_type,
+    tax_rate: largest.tax_rate,
+  })
 }
 
 /** The typed quantity plus one; a missing or unreadable one becomes 1. */

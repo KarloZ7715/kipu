@@ -1,7 +1,7 @@
 import { useInvalidate } from '@refinedev/core'
 import { useQueryClient } from '@tanstack/react-query'
 
-/** Refetches everything a cost correction or a purchase reversal changes. */
+/** Refetches everything a stock movement or a catalog change affects. */
 export function useRefreshStock() {
   const queryClient = useQueryClient()
   const invalidate = useInvalidate()
@@ -12,6 +12,10 @@ export function useRefreshStock() {
       'product-batches',
       'purchase-detail',
       'purchases',
+      'stock-alerts',
+      'negative-stock',
+      'low-stock',
+      'stock-counts',
     ]) {
       void queryClient.invalidateQueries({ queryKey: [key] })
     }

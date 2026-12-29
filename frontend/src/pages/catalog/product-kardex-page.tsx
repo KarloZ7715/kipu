@@ -8,6 +8,7 @@ import {
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { RowRope } from '@/components/brand/row-rope'
+import { AdjustStockDialog } from '@/components/inventory/adjust-stock-dialog'
 import { ConnectionErrorIllustration } from '@/components/brand/connection-error-illustration'
 import {
   EmptyKardexIllustration,
@@ -54,6 +55,7 @@ import {
   OUTBOUND_TYPES,
   parseQtyToMilli,
   parseValidCalendarDate,
+  REASON_LABELS,
   significantDecimals,
   sumQtyStrings,
 } from '@/lib/kardex'
@@ -255,6 +257,12 @@ function KardexMovementRow({
     (m.source?.type === 'purchase' ? m.source.id : null)
   const canOpenPurchase = Boolean(canSeeCosts && purchaseId)
 
+  const facts = [
+    m.source?.type === 'count' ? 'Conteo físico' : null,
+    m.reason_code ? REASON_LABELS[m.reason_code] : null,
+    m.authorized_by_name ? `Aprobó: ${m.authorized_by_name}` : null,
+  ].filter(Boolean)
+
   const rowRef = useRef<HTMLTableRowElement | null>(null)
   const [rowSize, setRowSize] = useState({ w: 0, h: 0 })
 
@@ -360,6 +368,9 @@ function KardexMovementRow({
             <ReasonNote text={m.reason} />
           ) : null}
           {isReversal && m.reason ? <ReasonNote text={m.reason} /> : null}
+          {facts.length > 0 && (
+            <div className="kx-detail">{facts.join(' · ')}</div>
+          )}
         </div>
       </td>
 
@@ -451,6 +462,7 @@ export function ProductKardexPage() {
   )
   const [datesOpen, setDatesOpen] = useState(false)
   const [adjustOpen, setAdjustOpen] = useState(false)
+  const [stockOpen, setStockOpen] = useState(false)
   const [fromDraft, setFromDraft] = useState(dateFrom)
   const [toDraft, setToDraft] = useState(dateTo)
   const ledgerRef = useRef<HTMLDivElement | null>(null)
@@ -989,6 +1001,15 @@ export function ProductKardexPage() {
               </Select>
             </search>
           )}
+          {canAccess && !isNotFound && (
+            <Button
+              variant="outline"
+              className="h-10"
+              onClick={() => setStockOpen(true)}
+            >
+              Ajustar stock
+            </Button>
+          )}
           {canCorrectCost && (
             <Button
               variant="outline"
@@ -1404,10 +1425,23 @@ export function ProductKardexPage() {
         </div>
       )}
 
+      {canAccess && productId && (
+        <AdjustStockDialog
+          open={stockOpen}
+          onOpenChange={setStockOpen}
+          productId={productId}
+          preferredLocationId={locationFilter || undefined}
+        />
+      )}
+
       {canSeeCosts && productId && (
         <CostAdjustmentDialog
-          open={adjustOpen}
-          onOpenChange={setAdjustOpen}
+          // ?corregir=1 comes from the notice after stock came in without cost.
+          open={adjustOpen || searchParams.get('corregir') === '1'}
+          onOpenChange={(open) => {
+            setAdjustOpen(open)
+            if (!open) updateParams({ corregir: null })
+          }}
           productId={productId}
           productName={data?.product_name ?? 'Este producto'}
           preferredLocationId={locationFilter || undefined}

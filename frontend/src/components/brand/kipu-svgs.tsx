@@ -53,7 +53,7 @@ export function KipuLogo({
   )
 }
 
-export function Knot() {
+export function Knot({ fill = '#F2B632' }: { fill?: string }) {
   return (
     <g
       className="knot"
@@ -67,7 +67,7 @@ export function Knot() {
       />
       <path
         strokeWidth="1.75"
-        fill="#F2B632"
+        fill={fill}
         d="M0 -6.2 C3.6 -6.4 4.6 -3.6 4.4 0 C4.5 3.8 3.4 6.2 0 6.2 C-3.4 6.3 -4.5 3.6 -4.4 0 C-4.5 -3.8 -3.4 -6.1 0 -6.2 Z"
       />
       <path
@@ -195,6 +195,105 @@ export function DrawerCabinetIcon({ active = false }: { active?: boolean }) {
       <path d="M2.8 10.1 C7.6 9.8 12.4 10.3 17.2 10" />
       <path d="M8 6 C8.6 6.9 11.4 6.9 12 6" />
       <path d="M8 13.3 C8.6 14.2 11.4 14.2 12 13.3" />
+    </svg>
+  )
+}
+
+/** Inventario > Alertas: the counter bell, just rung. */
+export function AlertsIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M3.2 13.6 C3.3 8.9 6 6.3 9.8 6.3 C13.6 6.3 16.2 8.9 16.4 13.5" />
+        <path d="M9.8 6.2 L9.8 3.9 M8.1 3.6 C9.2 3.4 10.4 3.7 11.5 3.5" />
+        <path d="M1.9 13.7 C7.2 13.4 12.4 13.9 17.7 13.6" />
+        <path d="M3.7 16.9 C7.8 16.6 11.8 17.1 15.9 16.8" />
+      </g>
+      <path d="M14.9 3 C16.3 3.7 17.4 4.8 18 6.3" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+/** Inventario > Conteo: a tally on the clipboard, closed by its fifth stroke. */
+export function CountIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M7 3.9 C6 3.9 5.2 3.8 4.4 3.9 C3.6 3.9 3.1 4.4 3.1 5.2 C3.3 9 2.9 12.8 3.1 16.4 C3.1 17.2 3.6 17.7 4.4 17.7 C8.2 17.9 11.9 17.5 15.6 17.7 C16.4 17.7 16.9 17.2 16.9 16.4 C16.7 12.8 17.1 9 16.9 5.2 C16.9 4.4 16.4 3.9 15.6 3.9 C14.8 3.8 14 3.9 13 3.9" />
+        <path d="M7.1 2.4 C9 2.2 11 2.5 12.9 2.3 C13.1 3.4 12.9 4.5 13 5.6 C11 5.8 9 5.5 7 5.7 C6.9 4.6 7.2 3.5 7.1 2.4 Z" />
+        <path d="M7 9.3 C7.1 11.1 6.9 12.8 7 14.6 M10 9.2 C9.9 11 10.1 12.8 10 14.6 M13 9.3 C13.1 11.1 12.9 12.8 13 14.6" />
+      </g>
+      <path d="M5.4 13.5 C8.4 12.4 11.6 11.5 14.6 10.3" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+/** Negocio > Perfil fiscal: the registration paper with its seal. */
+export function FiscalIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M9.6 17.4 C8 17.5 6.2 17.3 4.5 17.4 C3.6 17.4 3.1 16.9 3.1 16 C3.3 12 2.9 8 3.1 4 C3.1 3.1 3.6 2.6 4.5 2.6 C6.7 2.4 9 2.7 11.2 2.6 L15.4 6.8 C15.5 7.6 15.4 8.3 15.4 9" />
+        <path d="M11.2 2.7 C11.3 4 11.1 5.4 11.3 6.7 C12.6 6.9 14 6.7 15.3 6.8" />
+        <path d="M6.2 10 C7.5 9.8 8.8 10.1 10 9.9 M6.2 13.2 C7 13.1 7.8 13.3 8.6 13.2" />
+        <path d="M12.8 17 L12.5 18.8 M16 17 L16.3 18.7" />
+      </g>
+      <path d="M14.4 11.6 C16 11.6 16.9 12.6 16.9 14 C16.9 15.5 15.9 16.4 14.4 16.4 C12.9 16.4 12 15.5 12 14 C12 12.6 12.9 11.6 14.4 11.6 Z" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+/** Negocio > Usuarios: two people behind the counter, one with a name badge. */
+export function UsersIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M7.4 3.5 C9.2 3.4 10.3 4.7 10.3 6.4 C10.3 8.2 9.2 9.4 7.4 9.4 C5.6 9.4 4.5 8.2 4.5 6.4 C4.5 4.7 5.6 3.5 7.4 3.5 Z" />
+        <path d="M1.9 16.8 C2 13.6 4 12 7.4 12 C10.8 12 12.8 13.6 12.9 16.8 C9.2 17 5.6 16.6 1.9 16.8 Z" />
+        <path d="M13 3.7 C14.6 3.8 15.6 4.9 15.6 6.5 C15.6 8 14.6 9.1 13.1 9.2" />
+        <path d="M14.9 12.1 C17 12.6 18.1 14.2 18.2 16.7" />
+      </g>
+      <path d="M6 14.6 C6.9 14.4 7.9 14.7 8.8 14.5" stroke="#F2B632" strokeWidth="2" />
     </svg>
   )
 }
