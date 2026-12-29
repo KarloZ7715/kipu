@@ -298,6 +298,53 @@ export function UsersIcon({ active = false }: { active?: boolean }) {
   )
 }
 
+/** Caja > Turno: the register with its drawer. */
+export function TillIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M4.6 9.6 C4.7 7.6 4.5 5.6 4.7 3.6 C8.2 3.4 11.8 3.7 15.3 3.5 C15.5 5.5 15.3 7.6 15.4 9.6" />
+        <path d="M2.7 9.7 C7.6 9.5 12.4 9.8 17.3 9.6 C17.5 12.1 17.2 14.6 17.4 17 C12.5 17.2 7.5 16.9 2.6 17.1 C2.5 14.6 2.8 12.2 2.7 9.7 Z" />
+        <path d="M7.4 6.5 C9.1 6.4 10.9 6.6 12.6 6.5" />
+      </g>
+      <path d="M8.2 13.4 C9.4 13.2 10.6 13.5 11.8 13.3" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+/** Caja > Historial: the days already closed, one under the other. */
+export function ShiftsIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M4.4 2.8 C8.1 2.6 11.9 2.9 15.6 2.7 C15.8 7.6 15.5 12.5 15.7 17.3 C14.6 16.7 13.7 16.2 12.7 17.2 C11.8 16.3 10.9 16.2 10 17.2 C9.1 16.2 8.2 16.3 7.3 17.2 C6.3 16.2 5.4 16.7 4.3 17.3 C4.5 12.5 4.2 7.6 4.4 2.8 Z" />
+        <path d="M7.1 6.4 C9 6.3 11 6.5 12.9 6.4 M7.1 9.4 C9 9.3 11 9.5 12.9 9.4" />
+      </g>
+      <path d="M7.3 12.5 C8.2 12.4 9.1 12.6 10 12.5" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
 export function TapeStrip({ className }: { className?: string }) {
   return (
     <svg

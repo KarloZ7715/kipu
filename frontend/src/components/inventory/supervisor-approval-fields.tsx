@@ -58,7 +58,7 @@ export function SupervisorApprovalFields({
     return (
       <PaperNote>
         Ningún supervisor tiene PIN.{' '}
-        {role === 'warehouse' ? (
+        {role !== 'owner' && role !== 'admin' ? (
           'Pide al propietario o administrador que lo cree en Negocio, Usuarios.'
         ) : (
           <Link
