@@ -8,6 +8,11 @@ Multi-tenant inventory, point of sale (POS), and operational finance platform fo
 - **Database:** PostgreSQL (multi-tenant with `tenant_id` and Row-Level Security)
 - **Frontend:** React, Vite, TypeScript (`Refine`, `shadcn/ui`, `TanStack`)
 
+## Documentation
+
+- [Backend](backend/README.md)
+- [Receipt printing](docs/receipt-printing.md)
+
 ## Status
 
 Early development.

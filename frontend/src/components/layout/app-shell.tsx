@@ -12,6 +12,7 @@ import {
   KipuLogo,
   NavCord,
   PurchasesBoxIcon,
+  ReceiptIcon,
   ShelfIcon,
   ShiftsIcon,
   SuppliersBookIcon,
@@ -53,9 +54,10 @@ const SECTIONS: Section[] = [
     roles: CASH_ROLES,
     items: [
       { to: '/caja', label: 'Turno', icon: TillIcon, end: true },
+      { to: '/caja/ventas', label: 'Ventas', icon: ReceiptIcon },
       {
         to: '/caja/turnos',
-        label: 'Historial',
+        label: 'Turnos',
         icon: ShiftsIcon,
         roles: MANAGER_ROLES,
       },
@@ -194,6 +196,8 @@ export function AppShell() {
 
   const tipText = pathname.startsWith('/caja/turnos') && allows(MANAGER_ROLES)
     ? 'Abre cualquier turno para revisar el cuadre, los retiros y las notas del cierre.'
+    : pathname.startsWith('/caja/ventas')
+    ? 'Si la impresora falla, la venta ya quedó guardada: ábrela aquí y reimprime el tiquete.'
     : pathname.startsWith('/caja')
     ? 'Cuenta el efectivo antes de cerrar: el conteo queda fijo y no se puede corregir.'
     : pathname.startsWith('/inventario')

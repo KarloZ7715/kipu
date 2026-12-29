@@ -22,6 +22,7 @@ import { PasswordSetupPage } from '@/pages/password-setup'
 import { NewPurchasePage } from '@/pages/purchasing/new-purchase-page'
 import { PurchasesPage } from '@/pages/purchasing/purchases-page'
 import { SuppliersPage } from '@/pages/purchasing/suppliers-page'
+import { SalesPage } from '@/pages/sales/sales-page'
 import { authProvider } from '@/providers/auth-provider'
 import { dataProvider } from '@/providers/data-provider'
 
@@ -109,6 +110,7 @@ export default function App() {
               <Route path="catalogo/importar" element={<ImportCatalogPage />} />
               <Route path="catalogo/categorias" element={<CategoriesPage />} />
               <Route path="caja" element={<ShiftPage />} />
+              <Route path="caja/ventas" element={<SalesPage />} />
               <Route path="caja/turnos" element={<CashSessionsPage />} />
               <Route
                 path="caja/turnos/:sessionId"

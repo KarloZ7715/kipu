@@ -248,6 +248,29 @@ export function CountIcon({ active = false }: { active?: boolean }) {
   )
 }
 
+/** Caja > Ventas: a receipt torn off the roll. */
+export function ReceiptIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M4.6 2.6 C8.2 2.4 11.8 2.7 15.4 2.5 C15.6 7.4 15.3 12.3 15.5 17.2 L13.3 15.7 L11.1 17.3 L8.9 15.7 L6.7 17.3 L4.5 15.8 C4.7 11.4 4.4 7 4.6 2.6 Z" />
+        <path d="M7.3 6.2 C9.1 6 10.9 6.3 12.7 6.1 M7.3 9.2 C8.4 9.1 9.5 9.3 10.6 9.2" />
+      </g>
+      <path d="M7.4 12.3 C9.2 12.1 11 12.4 12.8 12.2" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
 /** Negocio > Perfil fiscal: the registration paper with its seal. */
 export function FiscalIcon({ active = false }: { active?: boolean }) {
   return (
@@ -345,7 +368,7 @@ export function TillIcon({ active = false }: { active?: boolean }) {
   )
 }
 
-/** Caja > Historial: the days already closed, one under the other. */
+/** Caja > Turnos: the hours of a shift, closed with a check. */
 export function ShiftsIcon({ active = false }: { active?: boolean }) {
   return (
     <svg
@@ -360,10 +383,10 @@ export function ShiftsIcon({ active = false }: { active?: boolean }) {
       className="shrink-0"
     >
       <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
-        <path d="M4.4 2.8 C8.1 2.6 11.9 2.9 15.6 2.7 C15.8 7.6 15.5 12.5 15.7 17.3 C14.6 16.7 13.7 16.2 12.7 17.2 C11.8 16.3 10.9 16.2 10 17.2 C9.1 16.2 8.2 16.3 7.3 17.2 C6.3 16.2 5.4 16.7 4.3 17.3 C4.5 12.5 4.2 7.6 4.4 2.8 Z" />
-        <path d="M7.1 6.4 C9 6.3 11 6.5 12.9 6.4 M7.1 9.4 C9 9.3 11 9.5 12.9 9.4" />
+        <path d="M16.3 8.6 C15.8 4.9 13.1 2.6 9.5 2.6 C5.5 2.5 2.6 5.5 2.6 9.5 C2.5 13.6 5.4 16.5 9.4 16.5" />
+        <path d="M9.5 5.9 C9.6 7.2 9.4 8.5 9.5 9.8 C10.3 10.3 11 10.8 11.8 11.2" />
       </g>
-      <path d="M7.3 12.5 C8.2 12.4 9.1 12.6 10 12.5" stroke="#F2B632" strokeWidth="2" />
+      <path d="M11.7 15.1 C12.6 15.7 13.3 16.4 13.9 17.3 C14.9 15.3 16.3 13.6 18 12.3" stroke="#F2B632" strokeWidth="2" />
     </svg>
   )
 }
