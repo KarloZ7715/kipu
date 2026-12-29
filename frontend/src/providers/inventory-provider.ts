@@ -220,3 +220,46 @@ export async function disposeBatch(body: DisposeBatchPayload): Promise<void> {
     throw toHttpError(response.status, error, 'No pudimos registrar la baja.')
   }
 }
+
+export type ExpiringBatches =
+  components['schemas']['ExpiringBatchesOutputBody']
+export type ExpiringBatch = components['schemas']['ExpiringBatchBody']
+export type ExpiringBatchesQuery = NonNullable<
+  operations['list-expiring-batches']['parameters']['query']
+>
+export type LotTrackingPayload =
+  operations['configure-lot-tracking']['requestBody']['content']['application/json']
+
+export async function getExpiringBatches(
+  query: ExpiringBatchesQuery,
+): Promise<ExpiringBatches> {
+  const { data, error, response } = await apiClient.GET(
+    '/inventory/expiring-batches',
+    { params: { query } },
+  )
+  if (!response.ok || !data) {
+    throw toHttpError(response.status, error, ALERTS_FAILED)
+  }
+  return data
+}
+
+export async function setLotTracking(
+  productId: string,
+  body: LotTrackingPayload,
+): Promise<void> {
+  const { error, response } = await apiClient.PUT(
+    '/products/{id}/lot-tracking',
+    {
+      params: { path: { id: productId } },
+      body,
+      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
+    },
+  )
+  if (!response.ok) {
+    throw toHttpError(
+      response.status,
+      error,
+      'No pudimos cambiar el control por lotes.',
+    )
+  }
+}

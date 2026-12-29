@@ -42,6 +42,9 @@ type Props = {
   onPatch: (key: string, patch: Partial<DraftLine>) => void
   onPresentation: (key: string, presentationId: string) => void
   onLotBlur: (line: DraftLine) => void
+  /** The line whose last scanned unit can still move to a line of its own. */
+  splitKey: string | null
+  onSplit: () => void
   onRemove: (key: string) => void
 }
 
@@ -197,6 +200,8 @@ function lineParts(line: DraftLine, props: Props) {
     </>
   )
 
+  const split = props.splitKey === line.key
+
   const expiry = line.requiresLot && (
     <>
       <Input
@@ -246,13 +251,14 @@ function lineParts(line: DraftLine, props: Props) {
     cost,
     tax,
     lot,
+    split,
     expiry,
     subtotal,
     remove,
   }
 }
 
-function LotHelp() {
+export function LotHelp() {
   return (
     <HelpNotePopover title="¿Dónde veo el lote?">
       Viene impreso en el empaque, junto a LOT o L. Si llegaron dos lotes, usa
@@ -336,7 +342,24 @@ function LinesTable(props: Props) {
                 <td>{part.tax}</td>
                 {withLots && (
                   <>
-                    <td>{part.lot}</td>
+                    <td>
+                      {part.lot}
+                      {part.split && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-keyshortcuts="Alt+L"
+                          className="mt-1 border-monte/40 text-monte"
+                          onClick={props.onSplit}
+                        >
+                          Es otro lote
+                          <span className="font-normal text-muted-foreground">
+                            Alt+L
+                          </span>
+                        </Button>
+                      )}
+                    </td>
                     <td>{part.expiry}</td>
                   </>
                 )}
@@ -406,6 +429,24 @@ function LinesCards(props: Props) {
                   : 'Incompleta'}
               </span>
             </button>
+            {part.split && (
+              <div className="mx-3 mb-3 flex items-center justify-between gap-3 rounded-lg bg-monte-tint px-3 py-1.5">
+                <p className="min-w-0 text-sm break-words">
+                  Sumaste 1 a{' '}
+                  <span className="font-mono">
+                    {line.lotCode.toUpperCase()}
+                  </span>
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-11 shrink-0 text-monte"
+                  onClick={props.onSplit}
+                >
+                  Es otro lote
+                </Button>
+              </div>
+            )}
             {open && (
               <div className="flex flex-col gap-3 border-t border-border p-3">
                 {part.presentation}

@@ -1,11 +1,13 @@
 import {
   useCreate,
   useDelete,
+  useGetIdentity,
   useInvalidate,
   useOne,
   useOnError,
   useUpdate,
 } from '@refinedev/core'
+import { useQuery } from '@tanstack/react-query'
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
@@ -21,9 +23,21 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
 import { AdjustStockDialog } from '@/components/inventory/adjust-stock-dialog'
+import { LotActivationView } from '@/components/inventory/lot-activation-view'
+import { ProductLotsView } from '@/components/inventory/product-lots-view'
 import { PresentationCord } from '@/components/brand/kipu-svgs'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
 import { useRefreshStock } from '@/hooks/use-refresh-stock'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -78,6 +92,9 @@ import {
   type TaxType,
   taxTypeAllowsIncludesTax,
 } from '@/lib/money'
+import { parseQtyToMilli } from '@/lib/kardex'
+import { hasLotsModule, splitLots } from '@/lib/lots'
+import { formatMilli } from '@/lib/stock'
 import {
   type CreateDefaults,
   INITIAL_CREATE_DEFAULTS,
@@ -95,6 +112,8 @@ import {
   type ProductDetail,
   updatePresentation,
 } from '@/providers/data-provider'
+import type { Principal } from '@/providers/auth-provider'
+import { getProductBatches } from '@/providers/inventory-provider'
 
 export type ProductDrawerState =
   | { open: false }
@@ -114,6 +133,11 @@ export type ProductDrawerState =
       mode: 'presentation'
       productId: string
       presentation: Presentation | null
+    }
+  | {
+      open: true
+      mode: 'lots'
+      productId: string
     }
 
 type NegativeStockOption = 'inherit' | 'allow' | 'disallow'
@@ -444,8 +468,65 @@ export function ProductDrawer({
               await mutated()
               onClose()
             }}
+            onOpenLots={() =>
+              onChangeState({
+                open: true,
+                mode: 'lots',
+                productId: state.productId,
+              })
+            }
           />
         )}
+
+        {state.open &&
+          state.mode === 'lots' &&
+          (!matchedProduct ? (
+            <div className="flex flex-col gap-4 p-5">
+              <SheetHeader className="sr-only">
+                <SheetTitle>Cargando producto</SheetTitle>
+                <SheetDescription>Cargando los lotes</SheetDescription>
+              </SheetHeader>
+              <Skeleton className="h-6 w-48" />
+              <Skeleton className="h-32 w-full" />
+            </div>
+          ) : matchedProduct.requires_lot ? (
+            <ProductLotsView
+              key={state.productId}
+              productId={state.productId}
+              onBack={() =>
+                onChangeState({
+                  open: true,
+                  mode: 'edit',
+                  productId: state.productId,
+                })
+              }
+              onNavigate={onClose}
+              onTurnedOff={() => {
+                onChangeState({
+                  open: true,
+                  mode: 'edit',
+                  productId: state.productId,
+                })
+                void refetchProduct().then(() => mutated())
+              }}
+            />
+          ) : (
+            <LotActivationView
+              key={state.productId}
+              product={matchedProduct}
+              onBack={() =>
+                onChangeState({
+                  open: true,
+                  mode: 'edit',
+                  productId: state.productId,
+                })
+              }
+              onNavigate={onClose}
+              onActivated={() => {
+                void refetchProduct().then(() => mutated())
+              }}
+            />
+          ))}
 
         {state.open && state.mode === 'presentation' && (
           <PresentationFormView
@@ -512,6 +593,12 @@ function CreateProductView({
   const [moreOpen, setMoreOpen] = useState(false)
   const [minStock, setMinStock] = useState('0')
   const [negStock, setNegStock] = useState<NegativeStockOption>('inherit')
+  // Kept by "Guardar y crear otro": the switches stay in sight.
+  const [requiresLot, setRequiresLot] = useState(false)
+  const [isMedicine, setIsMedicine] = useState(false)
+  const { data: user } = useGetIdentity<Principal>()
+  const lotsModule = hasLotsModule(user)
+  const tracksLots = lotsModule && requiresLot
 
   // Initial presentation fields
   const [presName, setPresName] = useState('Unidad')
@@ -624,8 +711,12 @@ function CreateProductView({
         base_unit: baseUnit,
         ...(categoryId ? { category_id: categoryId } : {}),
         min_stock: normalizedMinStock ?? '0',
-        ...(negStock !== 'inherit'
+        // Stock tracked by lot is never sold below zero.
+        ...(negStock !== 'inherit' && !tracksLots
           ? { allow_negative_stock: negStock === 'allow' }
+          : {}),
+        ...(tracksLots
+          ? { requires_lot: true, is_medicine: isMedicine }
           : {}),
         ...(hasPresentationInput
           ? {
@@ -810,6 +901,62 @@ function CreateProductView({
             </Field>
           </div>
 
+          {lotsModule && (
+            <fieldset className="flex flex-col gap-3 rounded-lg border border-border bg-background/60 p-3.5">
+              <legend className="sr-only">Lotes</legend>
+              <p
+                aria-hidden="true"
+                className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+              >
+                Lotes
+              </p>
+              <Field orientation="horizontal">
+                <Switch
+                  id="create-is-medicine"
+                  checked={isMedicine}
+                  onCheckedChange={(checked) => {
+                    setIsMedicine(checked)
+                    if (checked) setRequiresLot(true)
+                  }}
+                />
+                <FieldLabel
+                  htmlFor="create-is-medicine"
+                  className="cursor-pointer font-normal"
+                >
+                  Es medicamento
+                </FieldLabel>
+              </Field>
+              <div className="flex flex-col gap-1">
+                <Field
+                  orientation="horizontal"
+                  data-disabled={isMedicine || undefined}
+                >
+                  <Switch
+                    id="create-requires-lot"
+                    checked={requiresLot}
+                    disabled={isMedicine}
+                    onCheckedChange={setRequiresLot}
+                  />
+                  <FieldLabel
+                    htmlFor="create-requires-lot"
+                    className="cursor-pointer font-normal"
+                  >
+                    Controlar por lote y vencimiento
+                  </FieldLabel>
+                  <HelpNotePopover title="¿Para qué sirve?">
+                    Kipu vende primero lo que vence antes y no deja vender lo
+                    vencido.
+                  </HelpNotePopover>
+                </Field>
+                {isMedicine && (
+                  <FieldDescription className="pl-11 text-xs">
+                    Obligatorio para medicamentos.
+                  </FieldDescription>
+                )}
+              </div>
+            </fieldset>
+          )}
+
           <Collapsible open={moreOpen} onOpenChange={setMoreOpen}>
             <CollapsibleTrigger
               render={
@@ -859,7 +1006,8 @@ function CreateProductView({
                   </FieldLabel>
                   <Select
                     items={NEGATIVE_STOCK_ITEMS}
-                    value={negStock}
+                    value={tracksLots ? 'disallow' : negStock}
+                    disabled={tracksLots}
                     onValueChange={(val) => {
                       if (val) setNegStock(val)
                     }}
@@ -877,6 +1025,11 @@ function CreateProductView({
                       </SelectGroup>
                     </SelectContent>
                   </Select>
+                  {tracksLots && (
+                    <FieldDescription className="text-xs">
+                      Con lotes no se vende sin existencias.
+                    </FieldDescription>
+                  )}
                 </Field>
               </div>
             </CollapsibleContent>
@@ -1159,6 +1312,7 @@ function EditProductView({
   onEditPresentation,
   onSaved,
   onDeleted,
+  onOpenLots,
 }: {
   product: ProductDetail | undefined
   isLoading: boolean
@@ -1171,6 +1325,7 @@ function EditProductView({
   onEditPresentation: (presentation: Presentation | null) => void
   onSaved: () => Promise<void>
   onDeleted: () => Promise<void>
+  onOpenLots: () => void
 }) {
   const { mutateAsync: updateProduct, mutation: updateMutation } =
     useUpdate<ProductDetail>()
@@ -1193,6 +1348,8 @@ function EditProductView({
   )
   const [moreOpen, setMoreOpen] = useState(false)
   const [adjustOpen, setAdjustOpen] = useState(false)
+  const [confirmLeave, setConfirmLeave] = useState(false)
+  const { data: user } = useGetIdentity<Principal>()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteBlockedHint, setDeleteBlockedHint] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1241,6 +1398,22 @@ function EditProductView({
   }
 
   const baseUnitLocked = product.presentations.length > 0
+  const minMilli = normalizeDecimalString(minStock || '0')
+  // Lot tracking is saved apart and reloads the form, which would drop these.
+  const dirty =
+    canEdit &&
+    (name !== product.name ||
+      categoryId !== product.category_id ||
+      baseUnit !== product.base_unit ||
+      isActive !== product.is_active ||
+      negStockToBool(negStock) !== product.allow_negative_stock ||
+      minMilli === null ||
+      parseDecimalToMilli(minMilli) !== parseDecimalToMilli(product.min_stock))
+  // The warehouse cannot turn lots on, and the cashier cannot read them.
+  const showLots = product.requires_lot
+    ? canViewKardex
+    : canEdit && hasLotsModule(user)
+  const openLots = () => (dirty ? setConfirmLeave(true) : onOpenLots())
   const sortedPresentations = [...product.presentations].sort((a, b) => {
     const am = parseDecimalToMilli(a.conversion_factor) ?? 0n
     const bm = parseDecimalToMilli(b.conversion_factor) ?? 0n
@@ -1574,6 +1747,30 @@ function EditProductView({
 
         <Separator />
 
+        {showLots && (
+          <>
+            <LotsRow product={product} onOpen={openLots} />
+            <Separator />
+          </>
+        )}
+
+        <AlertDialog open={confirmLeave} onOpenChange={setConfirmLeave}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Tienes cambios sin guardar</AlertDialogTitle>
+              <AlertDialogDescription>
+                Si sales ahora, lo que cambiaste en este producto se pierde.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Seguir editando</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={onOpenLots}>
+                Salir sin guardar
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
         {/* Presentations list + Static Quipu Cord */}
         <section aria-labelledby="presentations-heading" className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
@@ -1759,6 +1956,54 @@ function EditProductView({
           </Button>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Where a product stands on lots, and the way to them. */
+function LotsRow({
+  product,
+  onOpen,
+}: {
+  product: ProductDetail
+  onOpen: () => void
+}) {
+  const { data } = useQuery({
+    queryKey: ['product-batches', product.id],
+    queryFn: () => getProductBatches(product.id),
+    enabled: product.requires_lot,
+    retry: false,
+  })
+  const lots = data ? splitLots(data.batches).lotCount : null
+  const expired = data ? parseQtyToMilli(data.expired) : 0n
+
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <p className="min-w-0 text-sm">
+        <span className="font-bold">Lotes y vencimiento</span>
+        <span className="text-muted-foreground">
+          {!product.requires_lot
+            ? ' · Sin control'
+            : lots !== null &&
+              ` · ${lots === 1 ? '1 lote' : `${lots} lotes`}`}
+        </span>
+        {expired > 0n && (
+          <span className="font-semibold text-destructive">
+            {' · '}
+            {formatMilli(expired)} {getBaseUnitShortLabel(product.base_unit)}{' '}
+            vencidas
+          </span>
+        )}
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-9 shrink-0"
+        onClick={onOpen}
+      >
+        {product.requires_lot ? 'Ver lotes' : 'Activar'}
+      </Button>
     </div>
   )
 }

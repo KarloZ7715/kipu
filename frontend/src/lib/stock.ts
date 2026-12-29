@@ -39,8 +39,11 @@ export function projectStock(
   }
 }
 
+/** A return is not a reason code: it is its own kind of disposal. */
+export type AdjustReason = ReasonCode | 'supplier_return'
+
 export type ReasonOption = {
-  code: ReasonCode
+  code: AdjustReason
   label: string
   disabled?: boolean
 }
@@ -61,8 +64,15 @@ export function reasonOptions(
   const expired = requiresLot && isExpired
   return [
     ...(expired ? [option('expired')] : []),
-    ...WRITEOFF_REASONS.map(option),
-    // An expired lot only leaves as a write-off a supervisor approves.
+    ...(requiresLot
+      ? [{ code: 'supplier_return' as const, label: 'Devolución al proveedor' }]
+      : []),
+    ...WRITEOFF_REASONS.map((code) => ({
+      ...option(code),
+      // Stock that expired was not damaged or lost to shrinkage.
+      disabled: expired && code !== 'theft',
+    })),
+    // An expired lot only leaves as a disposal a supervisor approves.
     ...ADJUSTMENT_REASONS.map((code) => ({
       ...option(code),
       disabled: expired,
@@ -77,15 +87,17 @@ export type AdjustmentRoute =
     }
   | {
       endpoint: 'batch-disposals'
+      kind: 'writeoff'
       reasonCode: NonNullable<
         components['schemas']['DisposeBatchInputBody']['reason_code']
       >
     }
+  | { endpoint: 'batch-disposals'; kind: 'supplier_return' }
 
 /** Which endpoint records a reason. */
 export function routeAdjustment(
   direction: Direction,
-  reason: ReasonCode,
+  reason: AdjustReason,
   requiresLot: boolean,
 ): AdjustmentRoute {
   if (direction === 'in') {
@@ -94,7 +106,12 @@ export function routeAdjustment(
   if (reason === 'count_error' || reason === 'other') {
     return { endpoint: 'adjustments', type: 'adjustment_out' }
   }
-  if (requiresLot) return { endpoint: 'batch-disposals', reasonCode: reason }
+  if (reason === 'supplier_return') {
+    return { endpoint: 'batch-disposals', kind: 'supplier_return' }
+  }
+  if (requiresLot) {
+    return { endpoint: 'batch-disposals', kind: 'writeoff', reasonCode: reason }
+  }
   return { endpoint: 'adjustments', type: 'writeoff' }
 }
 
@@ -135,11 +152,15 @@ type ProductBatches = components['schemas']['ProductBatchesOutputBody']
  * The balances that can be counted or adjusted. A product without lots has no
  * balance row until its first movement, which is a balance of zero. Its
  * `location_id` is empty: writes omit it and the server uses the only location.
+ * After lots are turned off the server still lists the old, empty lots, which
+ * no longer take stock.
  */
 export function stockBalances(
   stock: Pick<ProductBatches, 'requires_lot' | 'batches'>,
 ): ProductBatches['batches'] {
-  if (stock.batches.length > 0 || stock.requires_lot) return stock.batches
+  if (stock.requires_lot) return stock.batches
+  const own = stock.batches.filter((b) => b.batch_id === null)
+  if (own.length > 0) return own
   return [
     {
       batch_id: null,

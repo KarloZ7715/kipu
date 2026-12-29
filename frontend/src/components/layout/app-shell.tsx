@@ -22,6 +22,7 @@ import {
 } from '@/components/brand/kipu-svgs'
 import { Button } from '@/components/ui/button'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
+import { alertsBadge } from '@/lib/lots'
 import { clearAllDrafts } from '@/lib/purchase-draft'
 import { type Role, ROLE_LABELS } from '@/lib/roles'
 import type { Principal } from '@/providers/auth-provider'
@@ -183,12 +184,15 @@ export function AppShell() {
     enabled: allows(STOCK_ROLES),
     retry: false,
   })
-  const negative = alerts.data?.negative_count ?? 0
+  const attention = alertsBadge(
+    alerts.data?.negative_count ?? 0,
+    alerts.data?.expired_count ?? 0,
+  )
   const badge = (to: string) =>
-    to === '/inventario/alertas' && negative > 0 ? (
+    to === '/inventario/alertas' && attention.count > 0 ? (
       <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-[11px] font-bold text-destructive-foreground tabular-nums">
-        {negative}
-        <span className="sr-only"> en negativo</span>
+        <span aria-hidden="true">{attention.count}</span>
+        <span className="sr-only">{attention.label}</span>
       </span>
     ) : null
   const isKardexRoute = pathname.endsWith('/kardex')

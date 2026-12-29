@@ -750,6 +750,16 @@
 .kx-tab > * {
   white-space: nowrap;
 }
+/* Three tabs and a help button have to fit a 360px screen. */
+@media (width < 640px) {
+  .kx-tabs-tight {
+    gap: 2px;
+  }
+  .kx-tabs-tight .kx-tab {
+    gap: 4px;
+    padding-inline: 7px;
+  }
+}
 .kx-tab b {
   font-weight: 700;
   font-variant-numeric: tabular-nums;

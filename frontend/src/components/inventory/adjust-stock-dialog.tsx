@@ -35,8 +35,9 @@ import {
   parseApiDecimalToMicros,
   parseQtyToMilli,
 } from '@/lib/kardex'
-import { getBaseUnitShortLabel } from '@/lib/money'
+import { formatDecimalInput, getBaseUnitShortLabel } from '@/lib/money'
 import {
+  type AdjustReason,
   type Direction,
   formatMilli,
   needsApproval,
@@ -62,7 +63,9 @@ import { fieldProblems } from '@/providers/purchasing-provider'
 type Preselection = {
   preferredLocationId?: string
   preferredBatchId?: string
-  preferredReason?: ReasonCode
+  preferredReason?: AdjustReason
+  /** Stock in base units to start with, as the API writes it. */
+  preferredQuantity?: string
 }
 
 type AdjustStockDialogProps = Preselection & {
@@ -181,6 +184,7 @@ function AdjustForm({
   preferredLocationId,
   preferredBatchId,
   preferredReason,
+  preferredQuantity,
   onSaved,
   onClose,
   onLockedChange,
@@ -216,10 +220,12 @@ function AdjustForm({
     preferredBatchId ?? (byLot && lots.length === 1 ? lots[0].batch_id : null),
   )
   const [direction, setDirection] = useState<Direction>('out')
-  const [picked, setPicked] = useState<ReasonCode | null>(
+  const [picked, setPicked] = useState<AdjustReason | null>(
     preferredReason ?? null,
   )
-  const [quantity, setQuantity] = useState('')
+  const [quantity, setQuantity] = useState(() =>
+    preferredQuantity ? formatDecimalInput(preferredQuantity) : '',
+  )
   const [note, setNote] = useState('')
   const [noteOpen, setNoteOpen] = useState(false)
   const [approval, setApproval] = useState<Approval>(EMPTY_APPROVAL)
@@ -264,7 +270,8 @@ function AdjustForm({
       ? projectStock(todayMilli, direction, typed)
       : null
   const exceeds = Boolean(projection?.exceeds)
-  const noteRequired = reason === 'other'
+  const returning = reason === 'supplier_return'
+  const noteRequired = reason === 'other' || returning
   const noteShown = noteRequired || noteOpen || Boolean(note) || !approving
 
   const pinFields = approvalErrors(approval)
@@ -278,7 +285,9 @@ function AdjustForm({
         : undefined,
     note:
       submitted && noteRequired && !note.trim()
-        ? 'Escribe la nota para el motivo Otro.'
+        ? returning
+          ? 'Escribe la nota de la devolución.'
+          : 'Escribe la nota para el motivo Otro.'
         : undefined,
   }
   const approvalShownErrors = {
@@ -323,9 +332,11 @@ function AdjustForm({
       })
     } else {
       showSuccess(
-        route?.endpoint === 'batch-disposals'
-          ? 'Baja registrada'
-          : 'Ajuste guardado',
+        returning
+          ? 'Devolución registrada'
+          : route?.endpoint === 'batch-disposals'
+            ? 'Baja registrada'
+            : 'Ajuste guardado',
       )
     }
   }
@@ -425,8 +436,9 @@ function AdjustForm({
         await disposeBatch({
           ...shared,
           batch_id: balance.batch_id!,
-          kind: 'writeoff',
-          reason_code: route.reasonCode,
+          ...(route.kind === 'writeoff'
+            ? { kind: route.kind, reason_code: route.reasonCode }
+            : { kind: route.kind }),
           ...(note.trim() ? { reason: note.trim() } : {}),
           approval: pin,
         })
@@ -436,7 +448,8 @@ function AdjustForm({
           product_id: productId,
           ...(balance.batch_id ? { batch_id: balance.batch_id } : {}),
           type: route.type,
-          reason_code: reason,
+          // Only a disposal takes a return.
+          reason_code: reason as ReasonCode,
           ...(note.trim() ? { note: note.trim() } : {}),
           ...(approving ? { approval: pin } : {}),
         })
@@ -511,7 +524,7 @@ function AdjustForm({
                                 </span>
                               )}
                               {b.is_expired && (
-                                <span className="font-semibold text-maiz-ink">
+                                <span className="rounded-full bg-destructive-tint px-2 text-[11px] font-semibold text-destructive">
                                   Vencido
                                 </span>
                               )}
@@ -593,7 +606,7 @@ function AdjustForm({
               value={reason ? [reason] : []}
               disabled={frozen}
               onValueChange={(values) => {
-                const next = values[0] as ReasonCode | undefined
+                const next = values[0] as AdjustReason | undefined
                 if (!next) return
                 setPicked(next)
                 edited()
@@ -615,7 +628,7 @@ function AdjustForm({
             </ToggleGroup>
             {options.some((o) => o.disabled) && (
               <p className="text-xs text-muted-foreground">
-                Un lote vencido solo sale como baja autorizada.
+                Un lote vencido solo sale como baja o devolución.
               </p>
             )}
             {errors.reason && <FieldError>{errors.reason}</FieldError>}
@@ -683,7 +696,11 @@ function AdjustForm({
                 edited()
               }}
               error={errors.note}
-              placeholder="Ej. Se rompieron al descargar"
+              placeholder={
+                returning
+                  ? 'Ej. Se devuelve al distribuidor con la factura'
+                  : 'Ej. Se rompieron al descargar'
+              }
             />
           ) : (
             <Button
@@ -740,9 +757,11 @@ function AdjustForm({
           {pending && <Spinner data-icon="inline-start" />}
           {unconfirmed
             ? 'Reintentar'
-            : route?.endpoint === 'batch-disposals'
-              ? 'Dar de baja'
-              : 'Guardar ajuste'}
+            : returning
+              ? 'Registrar devolución'
+              : route?.endpoint === 'batch-disposals'
+                ? 'Dar de baja'
+                : 'Guardar ajuste'}
         </Button>
       </div>
     </form>

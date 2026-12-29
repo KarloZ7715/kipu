@@ -56,6 +56,12 @@ const balanceKey = (b: ProductBatch) => `${b.location_id}:${b.batch_id ?? ''}`
 const footerClass =
   'flex shrink-0 flex-col-reverse gap-2 border-t border-border px-5 py-4 sm:flex-row sm:justify-end'
 
+function correctable(stock: ProductBatches): ProductBatches['batches'] {
+  return stock.requires_lot
+    ? stock.batches
+    : stock.batches.filter((b) => b.batch_id === null)
+}
+
 export function CostAdjustmentForm(props: CostAdjustmentFormProps) {
   const { data, isError, refetch } = useQuery({
     queryKey: ['product-batches', props.productId],
@@ -63,7 +69,8 @@ export function CostAdjustmentForm(props: CostAdjustmentFormProps) {
     retry: false,
   })
 
-  if (data && data.batches.length > 0) {
+  // Like stockBalances: once lots are off, the old empty ones take no changes.
+  if (data && correctable(data).length > 0) {
     return <BalanceForm {...props} stock={data} reload={() => refetch()} />
   }
 
@@ -133,7 +140,8 @@ function BalanceForm({
     }
   }, [])
 
-  const { batches, requires_lot: byLot } = stock
+  const { requires_lot: byLot } = stock
+  const batches = correctable(stock)
   const unit = getBaseUnitShortLabel(stock.base_unit)
 
   const [pickedKey, setPickedKey] = useState<string | null>(() => {
