@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -91,18 +92,18 @@ func (e *purchaseEnv) receive(t *testing.T, body map[string]any) PurchaseDetailB
 	return detail
 }
 
-// reject posts a purchase that must fail at location, and returns the message.
-func (e *purchaseEnv) reject(t *testing.T, body map[string]any, status int, location string) string {
+// reject posts a purchase that must fail at location, and returns that error.
+func (e *purchaseEnv) reject(t *testing.T, body map[string]any, status int, location string) huma.ErrorDetail {
 	t.Helper()
 	var problem huma.ErrorModel
 	raw := e.cash(t, http.MethodPost, "/purchases", body, e.owner, status, &problem)
 	for _, d := range problem.Errors {
 		if d.Location == location {
-			return d.Message
+			return *d
 		}
 	}
 	t.Fatalf("no error at %s: %s", location, raw)
-	return ""
+	return huma.ErrorDetail{}
 }
 
 func (e *purchaseEnv) count(t *testing.T, table string) (n int) {
@@ -235,7 +236,7 @@ func TestPurchaseLineValidation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			message := e.reject(t, e.purchaseBody(underIVA, tt.line), http.StatusUnprocessableEntity, "body.items[0]."+tt.field)
+			message := e.reject(t, e.purchaseBody(underIVA, tt.line), http.StatusUnprocessableEntity, "body.items[0]."+tt.field).Message
 			if tt.name == "expired" && !strings.Contains(message, "expired") {
 				t.Errorf("message = %q", message)
 			}
@@ -251,6 +252,19 @@ func TestPurchaseLineValidation(t *testing.T) {
 	it := d.Items[0]
 	if it.BatchID == nil || it.LotCode == nil || *it.LotCode != "AB 1" || it.ExpiresOn == nil || *it.ExpiresOn != today {
 		t.Fatalf("lot = %+v", it)
+	}
+}
+
+// requireExpiryConflict checks the message and the structured value of a lot
+// that is registered with another expiry date.
+func requireExpiryConflict(t *testing.T, d huma.ErrorDetail, lotCode, registered string) {
+	t.Helper()
+	if want := "lot " + lotCode + " is already registered with expiry date " + registered; d.Message != want {
+		t.Errorf("message = %q, want %q", d.Message, want)
+	}
+	want := map[string]any{"lot_code": lotCode, "expires_on": registered}
+	if got, ok := d.Value.(map[string]any); !ok || !maps.Equal(got, want) {
+		t.Errorf("value = %v, want %v", d.Value, want)
 	}
 }
 
@@ -273,17 +287,13 @@ func TestPurchaseLotExpiryConflictAndRetries(t *testing.T) {
 	}
 	purchases := e.count(t, "purchases")
 
-	message := e.reject(t, e.purchaseBody(underIVA, lot("L1", second)), http.StatusConflict, "body.items[0].expires_on")
-	if !strings.Contains(message, first) {
-		t.Errorf("message %q lacks the registered date %s", message, first)
-	}
+	conflict := e.reject(t, e.purchaseBody(underIVA, lot("l1", second)), http.StatusConflict, "body.items[0].expires_on")
+	requireExpiryConflict(t, conflict, "L1", first)
 	// Within one request, the first line registers the date.
-	message = e.reject(t, e.purchaseBody(underIVA,
+	conflict = e.reject(t, e.purchaseBody(underIVA,
 		line(other, 100, "lot_code", "Z", "expires_on", first), lot("L2", first), lot("l2", second),
 	), http.StatusConflict, "body.items[2].expires_on")
-	if !strings.Contains(message, first) {
-		t.Errorf("message %q lacks the first date %s", message, first)
-	}
+	requireExpiryConflict(t, conflict, "L2", first)
 
 	// Neither a retried ID nor a repeated invoice leaves a lot behind.
 	body = e.purchaseBody(underIVA, lot("NEW-1", first))

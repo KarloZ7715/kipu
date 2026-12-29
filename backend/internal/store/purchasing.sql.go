@@ -20,14 +20,17 @@ WHERE p.tenant_id = $1
   AND ($3::uuid IS NULL OR p.location_id = $3::uuid)
   AND ($4::date IS NULL OR p.purchased_on >= $4::date)
   AND ($5::date IS NULL OR p.purchased_on <= $5::date)
+  AND ($6::text IS NULL
+       OR p.supplier_invoice_number ILIKE $6::text ESCAPE '\')
 `
 
 type CountPurchasesFilteredParams struct {
-	TenantID   uuid.UUID
-	SupplierID *uuid.UUID
-	LocationID *uuid.UUID
-	DateFrom   pgtype.Date
-	DateTo     pgtype.Date
+	TenantID       uuid.UUID
+	SupplierID     *uuid.UUID
+	LocationID     *uuid.UUID
+	DateFrom       pgtype.Date
+	DateTo         pgtype.Date
+	InvoicePattern *string
 }
 
 func (q *Queries) CountPurchasesFiltered(ctx context.Context, arg CountPurchasesFilteredParams) (int64, error) {
@@ -37,6 +40,7 @@ func (q *Queries) CountPurchasesFiltered(ctx context.Context, arg CountPurchases
 		arg.LocationID,
 		arg.DateFrom,
 		arg.DateTo,
+		arg.InvoicePattern,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -639,18 +643,21 @@ WHERE p.tenant_id = $1
   AND ($3::uuid IS NULL OR p.location_id = $3::uuid)
   AND ($4::date IS NULL OR p.purchased_on >= $4::date)
   AND ($5::date IS NULL OR p.purchased_on <= $5::date)
+  AND ($6::text IS NULL
+       OR p.supplier_invoice_number ILIKE $6::text ESCAPE '\')
 ORDER BY p.purchased_on DESC, p.created_at DESC, p.id DESC
-LIMIT $7 OFFSET $6
+LIMIT $8 OFFSET $7
 `
 
 type ListPurchasesFilteredParams struct {
-	TenantID   uuid.UUID
-	SupplierID *uuid.UUID
-	LocationID *uuid.UUID
-	DateFrom   pgtype.Date
-	DateTo     pgtype.Date
-	PageOffset int32
-	PageLimit  int32
+	TenantID       uuid.UUID
+	SupplierID     *uuid.UUID
+	LocationID     *uuid.UUID
+	DateFrom       pgtype.Date
+	DateTo         pgtype.Date
+	InvoicePattern *string
+	PageOffset     int32
+	PageLimit      int32
 }
 
 type ListPurchasesFilteredRow struct {
@@ -684,6 +691,7 @@ func (q *Queries) ListPurchasesFiltered(ctx context.Context, arg ListPurchasesFi
 		arg.LocationID,
 		arg.DateFrom,
 		arg.DateTo,
+		arg.InvoicePattern,
 		arg.PageOffset,
 		arg.PageLimit,
 	)

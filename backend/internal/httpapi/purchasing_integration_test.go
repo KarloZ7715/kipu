@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -374,4 +377,96 @@ func TestPurchaseOfLotTrackedProductWithoutLotIsRejected(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("POST /purchases = %d, want 422; body=%s", rec.Code, rec.Body.String())
 	}
+}
+
+func TestListPurchasesByInvoiceNumber(t *testing.T) {
+	env, cookiesA, cookieB := setupCatalogTest(t)
+	seedDefaultLocation(t, env.tx, env.tenantA)
+	owner := cookiesA[auth.RoleOwner]
+
+	// Tenant B needs its own location, supplier, and product to post a purchase.
+	var meB struct {
+		TenantID uuid.UUID `json:"tenant_id"`
+	}
+	env.cash(t, http.MethodGet, "/auth/me", nil, cookieB, http.StatusOK, &meB)
+	seedDefaultLocation(t, env.tx, meB.TenantID)
+
+	seed := func(tenantID uuid.UUID, cookie *http.Cookie, supplierName string) (supplier, presentation uuid.UUID) {
+		var sup SupplierBody
+		env.cash(t, http.MethodPost, "/suppliers", map[string]any{"name": supplierName}, cookie, http.StatusCreated, &sup)
+		prod, err := catalog.CreateProduct(env.ctx, env.tx, tenantID, catalog.ProductInput{
+			Name: "Agua " + supplierName, BaseUnit: "unit", IsActive: true,
+		}, []catalog.PresentationInput{
+			{Name: "Unidad", ConversionFactor: "1", SalePriceCents: 100, PriceIncludesTax: true, TaxType: "excluido", TaxRate: "0", IsActive: true},
+		})
+		if err != nil {
+			t.Fatalf("seed product: %v", err)
+		}
+		return sup.ID, prod.Presentations[0].ID
+	}
+	receive := func(cookie *http.Cookie, supplier, presentation uuid.UUID, invoice string) uuid.UUID {
+		body := map[string]any{
+			"supplier_id": supplier, "purchased_on": "2026-12-20",
+			"items": []map[string]any{line(presentation, 100)},
+		}
+		if invoice != "" {
+			body["supplier_invoice_number"] = invoice
+		}
+		var detail PurchaseDetailBody
+		env.cash(t, http.MethodPost, "/purchases", body, cookie, http.StatusCreated, &detail)
+		return detail.ID
+	}
+
+	north, presentation := seed(env.tenantA, owner, "Norte")
+	south, _ := seed(env.tenantA, owner, "Sur")
+	otherSupplier, otherPresentation := seed(meB.TenantID, cookieB, "Norte")
+
+	plain := receive(owner, north, presentation, "FV-100")
+	percent := receive(owner, north, presentation, "A%1")
+	underscore := receive(owner, north, presentation, "B_1")
+	backslash := receive(owner, north, presentation, `C\1`)
+	lookalikes := receive(owner, north, presentation, "AX1-BX1-C1")
+	southern := receive(owner, south, presentation, "fv-100-S")
+	unnumbered := receive(owner, north, presentation, "")
+	foreign := receive(cookieB, otherSupplier, otherPresentation, "FV-100-TENANT-B")
+
+	all := []uuid.UUID{plain, percent, underscore, backslash, lookalikes, southern, unnumbered}
+	tests := []struct {
+		name   string
+		query  url.Values
+		cookie *http.Cookie
+		want   []uuid.UUID
+	}{
+		{"omitted keeps unnumbered purchases", nil, owner, all},
+		{"blank is ignored", url.Values{"invoice_number": {"  "}}, owner, all},
+		{"substring ignoring case", url.Values{"invoice_number": {" v-10 "}}, owner, []uuid.UUID{plain, southern}},
+		{"percent is literal", url.Values{"invoice_number": {"%"}}, owner, []uuid.UUID{percent}},
+		{"underscore is literal", url.Values{"invoice_number": {"_"}}, owner, []uuid.UUID{underscore}},
+		{"backslash is literal", url.Values{"invoice_number": {`\`}}, owner, []uuid.UUID{backslash}},
+		{"with supplier", url.Values{"invoice_number": {"FV-100"}, "supplier_id": {south.String()}}, owner, []uuid.UUID{southern}},
+		{"no match", url.Values{"invoice_number": {"TENANT-B"}}, owner, nil},
+		{"other tenant", url.Values{"invoice_number": {"FV-100"}}, cookieB, []uuid.UUID{foreign}},
+		{"longest allowed", url.Values{"invoice_number": {strings.Repeat("ñ", 64)}}, owner, nil},
+	}
+	sorted := func(ids []uuid.UUID) []uuid.UUID {
+		return slices.SortedFunc(slices.Values(ids), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var page struct {
+				Items []PurchaseBody `json:"items"`
+				Total int64          `json:"total"`
+			}
+			env.cash(t, http.MethodGet, "/purchases?"+tt.query.Encode(), nil, tt.cookie, http.StatusOK, &page)
+			got := make([]uuid.UUID, len(page.Items))
+			for i, p := range page.Items {
+				got[i] = p.ID
+			}
+			if !slices.Equal(sorted(got), sorted(tt.want)) || page.Total != int64(len(tt.want)) {
+				t.Errorf("items = %v, total = %d, want %v", got, page.Total, tt.want)
+			}
+		})
+	}
+
+	env.cash(t, http.MethodGet, "/purchases?invoice_number="+strings.Repeat("a", 65), nil, owner, http.StatusUnprocessableEntity, nil)
 }

@@ -92,8 +92,10 @@ type ListPurchasesFilter struct {
 	LocationID *uuid.UUID
 	DateFrom   string
 	DateTo     string
-	Limit      int32
-	Offset     int32
+	// InvoiceNumber matches part of the supplier invoice number, ignoring case.
+	InvoiceNumber string
+	Limit         int32
+	Offset        int32
 }
 
 // PurchasePage is a paginated list of purchases.
@@ -163,27 +165,39 @@ func ListPurchases(ctx context.Context, db database.Beginner, tenantID uuid.UUID
 		return PurchasePage{}, invalid("date_from", "must not be after date_to")
 	}
 
+	invoice, err := normalizeOptionalText("invoice_number", &f.InvoiceNumber, MaxInvoiceLength)
+	if err != nil {
+		return PurchasePage{}, err
+	}
+	var invoicePattern *string
+	if invoice != nil {
+		pattern := "%" + likeEscaper.Replace(*invoice) + "%"
+		invoicePattern = &pattern
+	}
+
 	var page PurchasePage
 	err = database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		total, err := q.CountPurchasesFiltered(ctx, store.CountPurchasesFilteredParams{
-			TenantID:   tenantID,
-			SupplierID: f.SupplierID,
-			LocationID: f.LocationID,
-			DateFrom:   dateFrom,
-			DateTo:     dateTo,
+			TenantID:       tenantID,
+			SupplierID:     f.SupplierID,
+			LocationID:     f.LocationID,
+			DateFrom:       dateFrom,
+			DateTo:         dateTo,
+			InvoicePattern: invoicePattern,
 		})
 		if err != nil {
 			return fmt.Errorf("purchasing: count purchases: %w", err)
 		}
 		rows, err := q.ListPurchasesFiltered(ctx, store.ListPurchasesFilteredParams{
-			TenantID:   tenantID,
-			SupplierID: f.SupplierID,
-			LocationID: f.LocationID,
-			DateFrom:   dateFrom,
-			DateTo:     dateTo,
-			PageLimit:  limit,
-			PageOffset: f.Offset,
+			TenantID:       tenantID,
+			SupplierID:     f.SupplierID,
+			LocationID:     f.LocationID,
+			DateFrom:       dateFrom,
+			DateTo:         dateTo,
+			PageLimit:      limit,
+			PageOffset:     f.Offset,
+			InvoicePattern: invoicePattern,
 		})
 		if err != nil {
 			return fmt.Errorf("purchasing: list purchases: %w", err)
