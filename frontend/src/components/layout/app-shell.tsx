@@ -6,18 +6,54 @@ import {
   DrawerCabinetIcon,
   KipuLogo,
   NavCord,
+  PurchasesBoxIcon,
   ShelfIcon,
+  SuppliersBookIcon,
   TapeStrip,
 } from '@/components/brand/kipu-svgs'
 import { Button } from '@/components/ui/button'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
+import { clearAllDrafts } from '@/lib/purchase-draft'
 import { ROLE_LABELS } from '@/lib/roles'
 import type { Principal } from '@/providers/auth-provider'
 
-const CATALOG_ITEMS = [
-  { to: '/catalogo/productos', label: 'Productos', icon: ShelfIcon },
-  { to: '/catalogo/categorias', label: 'Categorías', icon: DrawerCabinetIcon },
-] as const
+const SECTIONS = [
+  {
+    prefix: '/catalogo',
+    title: 'Catálogo',
+    navLabel: 'Secciones del catálogo',
+    items: [
+      { to: '/catalogo/productos', label: 'Productos', icon: ShelfIcon },
+      {
+        to: '/catalogo/categorias',
+        label: 'Categorías',
+        icon: DrawerCabinetIcon,
+      },
+    ],
+  },
+  {
+    prefix: '/compras',
+    title: 'Compras',
+    navLabel: 'Secciones de compras',
+    items: [
+      { to: '/compras', label: 'Compras', icon: PurchasesBoxIcon, end: true },
+      {
+        to: '/compras/proveedores',
+        label: 'Proveedores',
+        icon: SuppliersBookIcon,
+      },
+    ],
+  },
+]
+
+/** The curved underline of a top bar link. */
+function Underline() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 64 8" preserveAspectRatio="none">
+      <path pathLength={1} d="M2 5 C16 2 34 3 62 3.5" />
+    </svg>
+  )
+}
 
 export function AppShell() {
   const { pathname } = useLocation()
@@ -30,6 +66,7 @@ export function AppShell() {
     logout(undefined, {
       onSuccess: (result) => {
         if (result.success) {
+          clearAllDrafts()
           queryClient.clear()
           return
         }
@@ -45,16 +82,30 @@ export function AppShell() {
   }
 
   const isCatalogSection = pathname.startsWith('/catalogo')
+  const isPurchasingSection = pathname.startsWith('/compras')
+  const isSuppliersRoute = pathname.startsWith('/compras/proveedores')
+  const canPurchase = Boolean(user && user.role !== 'cashier')
+  // Receiving a purchase takes the whole screen.
+  const section =
+    pathname === '/compras/nueva' || (isPurchasingSection && !canPurchase)
+      ? undefined
+      : SECTIONS.find((item) => pathname.startsWith(item.prefix))
   const isKardexRoute = pathname.endsWith('/kardex')
   const isReadOnly = user?.role === 'cashier' || user?.role === 'warehouse'
 
-  const tipText = isKardexRoute
-    ? '¿El conteo no te cuadra? Empieza por las bajas y los ajustes.'
-    : isReadOnly
-      ? 'Puedes consultar precios, presentaciones y escanear códigos. Solo propietario o administrador puede editar.'
-      : pathname.startsWith('/catalogo/categorias')
-        ? 'Al eliminar una categoría tus productos no se borran: solo quedan sin categoría asignada.'
-        : 'Usa F2 para buscar al instante o escanea un código de barras con tu lector USB desde la lista de Productos.'
+  const tipText = isPurchasingSection
+    ? isSuppliersRoute
+      ? isReadOnly
+        ? 'Puedes consultar proveedores y registrar compras. Solo propietario o administrador puede crear o editar proveedores.'
+        : 'Al desactivar un proveedor ya no aparece en Nueva compra, pero conserva todo su historial de facturas.'
+      : 'En Nueva compra escanea códigos con tu lector USB en cualquier campo y usa Ctrl+Enter para registrar.'
+    : isKardexRoute
+      ? '¿El conteo no te cuadra? Empieza por las bajas y los ajustes.'
+      : isReadOnly
+        ? 'Puedes consultar precios, presentaciones y escanear códigos. Solo propietario o administrador puede editar.'
+        : pathname.startsWith('/catalogo/categorias')
+          ? 'Al eliminar una categoría tus productos no se borran: solo quedan sin categoría asignada.'
+          : 'Usa F2 para buscar al instante o escanea un código de barras con tu lector USB desde la lista de Productos.'
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
@@ -66,8 +117,8 @@ export function AppShell() {
       </a>
 
       {/* Hybrid TopBar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-3 sm:px-5 backdrop-blur-xs">
-        <div className="flex items-center gap-3 sm:gap-8">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-2 sm:px-5 backdrop-blur-xs">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-8">
           <NavLink
             to="/"
             className="brand-link flex items-center gap-2.5 text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-monte"
@@ -80,17 +131,11 @@ export function AppShell() {
 
           <nav
             aria-label="Principal"
-            className="flex items-center gap-3 sm:gap-6"
+            className="flex min-w-0 items-center gap-2.5 overflow-x-auto py-2.5 sm:gap-6"
           >
-            <NavLink to="/" end className="top-link">
+            <NavLink to="/" end className="top-link max-sm:hidden!">
               Inicio
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 64 8"
-                preserveAspectRatio="none"
-              >
-                <path pathLength={1} d="M2 5 C16 2 34 3 62 3.5" />
-              </svg>
+              <Underline />
             </NavLink>
             <Link
               to="/catalogo/productos"
@@ -98,36 +143,24 @@ export function AppShell() {
               aria-current={isCatalogSection ? 'page' : undefined}
             >
               Catálogo
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 64 8"
-                preserveAspectRatio="none"
-              >
-                <path pathLength={1} d="M2 5 C16 2 34 3 62 3.5" />
-              </svg>
+              <Underline />
             </Link>
+            {canPurchase && (
+              <NavLink to="/compras" className="top-link">
+                Compras
+                <Underline />
+              </NavLink>
+            )}
             {user?.role === 'owner' && (
               <NavLink to="/negocio/perfil-fiscal" className="top-link">
                 Negocio
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 64 8"
-                  preserveAspectRatio="none"
-                >
-                  <path pathLength={1} d="M2 5 C16 2 34 3 62 3.5" />
-                </svg>
+                <Underline />
               </NavLink>
             )}
             {(user?.role === 'owner' || user?.role === 'admin') && (
               <NavLink to="/negocio/usuarios" className="top-link">
                 Usuarios
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 64 8"
-                  preserveAspectRatio="none"
-                >
-                  <path pathLength={1} d="M2 5 C16 2 34 3 62 3.5" />
-                </svg>
+                <Underline />
               </NavLink>
             )}
           </nav>
@@ -152,6 +185,7 @@ export function AppShell() {
             disabled={isLoggingOut}
             onClick={handleLogout}
             aria-label="Cerrar sesión"
+            className="max-sm:relative max-sm:px-1.5 max-sm:after:absolute max-sm:after:-inset-2"
           >
             <LogOutIcon data-icon="inline-start" />
             <span className="hidden sm:inline">Salir</span>
@@ -160,19 +194,19 @@ export function AppShell() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* Slim Left Sidebar for Catalog (pinned to viewport on scroll) */}
-        {isCatalogSection && (
+        {/* Slim left sidebar of the section (pinned to viewport on scroll) */}
+        {section && (
           <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-52 shrink-0 flex-col justify-between overflow-y-auto border-r border-border bg-sidebar px-4 py-5 md:flex">
             <div className="flex flex-col gap-3">
               <p className="px-2 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-                Catálogo
+                {section.title}
               </p>
               <nav
-                aria-label="Secciones del catálogo"
+                aria-label={section.navLabel}
                 className="flex w-44 flex-col gap-1"
               >
-                {CATALOG_ITEMS.map(({ to, label, icon: Icon }) => (
-                  <NavLink key={to} to={to} className="nav-item">
+                {section.items.map(({ icon: Icon, label, ...link }) => (
+                  <NavLink key={link.to} {...link} className="nav-item">
                     {({ isActive }) => (
                       <>
                         <NavCord />
@@ -204,20 +238,21 @@ export function AppShell() {
           tabIndex={-1}
           className="min-w-0 flex-1 focus:outline-none"
         >
-          {/* Mobile catalog sub-nav */}
-          {isCatalogSection && (
-            <div className="flex items-center gap-2 border-b border-border bg-sidebar px-4 py-2 md:hidden">
-              {CATALOG_ITEMS.map((item) => (
+          {/* Mobile section sub-nav */}
+          {section && (
+            <div className="flex items-center gap-2 border-b border-border bg-sidebar px-4 py-1 md:hidden">
+              {section.items.map(({ to, label, ...item }) => (
                 <NavLink
-                  key={item.to}
-                  to={item.to}
+                  key={to}
+                  to={to}
+                  end={'end' in item}
                   className={({ isActive }) =>
                     isActive
-                      ? 'rounded-md bg-monte-tint px-3 py-1.5 text-xs font-bold text-monte'
-                      : 'rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground'
+                      ? 'inline-flex min-h-11 items-center rounded-md bg-monte-tint px-3 text-xs font-bold text-monte'
+                      : 'inline-flex min-h-11 items-center rounded-md px-3 text-xs font-medium text-muted-foreground'
                   }
                 >
-                  {item.label}
+                  {label}
                 </NavLink>
               ))}
             </div>

@@ -8,6 +8,8 @@ import {
 import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { PeelingTagIllustration } from '@/components/brand/kipu-svgs'
+import { EmptyCategoriesIllustration } from '@/components/brand/state-illustrations'
+import { LoadError } from '@/components/state-blocks'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
 import {
   AlertDialog,
@@ -189,14 +191,10 @@ export function CategoriesPage() {
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-2xs">
         {isError ? (
-          <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
-            <p className="text-sm font-semibold text-destructive">
-              No pudimos cargar las categorías.
-            </p>
-            <Button variant="outline" size="sm" onClick={() => refetch()}>
-              Reintentar
-            </Button>
-          </div>
+          <LoadError
+            title="No pudimos cargar las categorías"
+            onRetry={() => refetch()}
+          />
         ) : isLoading ? (
           <div className="flex flex-col gap-3 p-4">
             {Array.from({ length: 4 }).map((_, idx) => (
@@ -204,16 +202,17 @@ export function CategoriesPage() {
             ))}
           </div>
         ) : categories.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-            <h2 className="font-hand text-3xl font-bold text-monte">
+          <div className="kx-blank">
+            <EmptyCategoriesIllustration />
+            <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
               Aún no hay categorías
             </h2>
-            <p className="max-w-sm text-sm text-muted-foreground">
+            <p className="mt-1 max-w-[46ch] text-sm text-muted-foreground">
               Crea grupos como Bebidas, Abarrotes o Ferretería para encontrar
               tus productos más rápido.
             </p>
             {canEdit && (
-              <Button onClick={openCreate}>
+              <Button className="mt-4" onClick={openCreate}>
                 <PlusIcon data-icon="inline-start" />
                 Crear primera categoría
               </Button>

@@ -89,7 +89,7 @@ const MAX_COP_CENTS = 99_999_999_999n
  * Exact symmetric half-up rounding for (a * b) / denom using BigInt,
  * matching mulDivHalfUp in backend/internal/pos/pricing.go.
  */
-function mulDivHalfUp(a: bigint, b: bigint, denom: bigint): bigint {
+export function mulDivHalfUp(a: bigint, b: bigint, denom: bigint): bigint {
   let num = a * b
   const negative = num < 0n
   if (negative) num = -num
@@ -181,7 +181,7 @@ export function formatFactor(raw: string): string {
   return `${formattedWhole},${trimmedFrac}`
 }
 
-function addThousandsSeparators(whole: bigint): string {
+export function addThousandsSeparators(whole: bigint | string): string {
   const str = whole.toString()
   let out = ''
   for (let i = 0; i < str.length; i += 1) {
@@ -197,9 +197,13 @@ function addThousandsSeparators(whole: bigint): string {
  */
 export function formatCop(cents: number): string {
   if (!Number.isSafeInteger(cents)) return '$ 0'
-  const big = BigInt(cents)
-  const negative = big < 0n
-  const abs = negative ? -big : big
+  return formatCopBigInt(BigInt(cents))
+}
+
+/** Like formatCop, for amounts computed in BigInt that may exceed a safe number. */
+export function formatCopBigInt(cents: bigint): string {
+  const negative = cents < 0n
+  const abs = negative ? -cents : cents
   const pesos = abs / 100n
   const rem = Number(abs % 100n)
   const body =
@@ -226,16 +230,18 @@ export function formatCopInput(cents: number): string {
  * into exact integer minor units (cents). Never uses floats.
  * Dots are accepted ONLY as valid thousands separators (groups of 3 digits),
  * so "12500.50" or "12.50" is rejected instead of being multiplied by 100.
+ * Anything else is rejected rather than cleaned up: one leading "$", no inner
+ * spaces, no sign, and no invisible format characters.
  */
 export function parseCopInputToCents(raw: string): number | null {
-  const trimmed = raw.replace(/\$/g, '').replace(/\s+/g, '').trim()
-  if (!trimmed) return null
+  if (/\p{Cf}/u.test(raw)) return null
+  const trimmed = raw.trim().replace(/^\$\s*/, '')
 
   const parts = trimmed.split(',')
   if (parts.length > 2) return null
 
   const intPart = parts[0]
-  if (!/^(\d+|\d{1,3}(\.\d{3})+)$/.test(intPart)) return null
+  if (!/^(\d+|[1-9]\d{0,2}(\.\d{3})+)$/.test(intPart)) return null
   const intDigits = intPart.replace(/\./g, '')
 
   let fracCents = 0n

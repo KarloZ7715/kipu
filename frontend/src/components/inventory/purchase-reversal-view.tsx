@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { PaperNote, ReasonField } from '@/components/inventory/form-parts'
 import { PurchaseSheetHeader } from '@/components/inventory/purchase-sheet-header'
+import { LoadError } from '@/components/state-blocks'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
@@ -184,14 +185,11 @@ export function PurchaseReversalView({
 
         {!plan ? (
           isError && !checkingAlreadyReversed ? (
-            <div role="alert" className="flex flex-col items-start gap-3">
-              <p className="text-sm text-foreground">
-                No pudimos revisar si esta compra se puede reversar.
-              </p>
-              <Button variant="outline" onClick={() => refetch()}>
-                Reintentar
-              </Button>
-            </div>
+            <LoadError
+              compact
+              title="No pudimos revisar esta compra"
+              onRetry={() => refetch()}
+            />
           ) : (
             <div className="flex flex-col gap-3" aria-busy="true">
               <span className="sr-only" role="status">

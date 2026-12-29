@@ -10,12 +10,12 @@ import {
 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
+import { RestrictedAccess } from '@/components/state-blocks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
@@ -346,26 +346,9 @@ export function ImportCatalogPage() {
 
   if (identity && !canEdit) {
     return (
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-10">
-        <Card>
-          <CardHeader>
-            <CardTitle>Permisos requeridos</CardTitle>
-            <CardDescription>
-              Solo administradores y propietarios pueden importar productos.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button
-              variant="outline"
-              nativeButton={false}
-              render={<Link to="/catalogo/productos" />}
-            >
-              <ArrowLeftIcon data-icon="inline-start" />
-              Volver a productos
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      <RestrictedAccess title="Sin acceso a importar">
+        Solo administradores y propietarios pueden importar productos.
+      </RestrictedAccess>
     )
   }
 

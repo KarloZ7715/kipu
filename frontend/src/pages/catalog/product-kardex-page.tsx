@@ -4,18 +4,18 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
-  ShieldAlertIcon,
 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { RowRope } from '@/components/brand/row-rope'
+import { ConnectionErrorIllustration } from '@/components/brand/connection-error-illustration'
 import {
   EmptyKardexIllustration,
-  ErrorKardexIllustration,
   NoMatchKardexIllustration,
 } from '@/components/inventory/kardex-illustrations'
 import { CostAdjustmentDialog } from '@/components/inventory/cost-adjustment-dialog'
 import { PurchaseDetailSheet } from '@/components/inventory/purchase-detail-sheet'
+import { RestrictedAccess } from '@/components/state-blocks'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -695,28 +695,10 @@ export function ProductKardexPage() {
 
   if (user && !canAccess) {
     return (
-      <div className="mx-auto max-w-2xl px-6 py-16 text-center">
-        <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-          <ShieldAlertIcon className="size-5" aria-hidden="true" />
-        </div>
-        <h1 className="mt-4 text-xl font-extrabold tracking-tight text-foreground">
-          Sin acceso al kárdex
-        </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Solo propietario, administrador o bodega pueden consultar el historial
-          de movimientos de inventario.
-        </p>
-        <div className="mt-6">
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<Link to="/catalogo/productos" />}
-          >
-            <ChevronLeftIcon data-icon="inline-start" />
-            Volver a productos
-          </Button>
-        </div>
-      </div>
+      <RestrictedAccess title="Sin acceso al kárdex">
+        Solo propietario, administrador o bodega pueden consultar el historial
+        de movimientos de inventario.
+      </RestrictedAccess>
     )
   }
 
@@ -1076,9 +1058,9 @@ export function ProductKardexPage() {
             {isInvalidFilterError ? (
               <NoMatchKardexIllustration />
             ) : (
-              <ErrorKardexIllustration />
+              <ConnectionErrorIllustration />
             )}
-            <h2 className="mt-4 text-base font-bold text-foreground">
+            <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
               {isInvalidFilterError
                 ? 'Los filtros no son válidos'
                 : isNotFound
@@ -1136,7 +1118,7 @@ export function ProductKardexPage() {
         <div className="kx-ledger">
           <div className="kx-blank">
             <NoMatchKardexIllustration />
-            <h2 className="mt-4 text-base font-bold text-balance text-foreground">
+            <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
               {buildEmptyFilterMessage({
                 type: typeFilter,
                 locationName: activeLocation?.locationName ?? null,

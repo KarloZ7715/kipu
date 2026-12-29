@@ -130,6 +130,52 @@ export function ShelfIcon({ active = false }: { active?: boolean }) {
   )
 }
 
+export function PurchasesBoxIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M10 2.2 L10 6.6 M8 4.9 C8.8 5.5 9.5 6.2 10 7 C10.6 6.2 11.2 5.5 12 4.9" />
+        <path d="M3.4 8.9 C7.8 8.6 12.2 9.2 16.6 8.8 C16.8 11.7 16.5 14.6 16.7 17.4 C12.2 17.7 7.8 17.2 3.3 17.5 C3.2 14.6 3.6 11.8 3.4 8.9 Z" />
+        <path d="M3.4 8.9 C2.8 7.7 2 6.7 1.2 5.9 M16.6 8.8 C17.2 7.7 18 6.7 18.8 5.8" />
+      </g>
+      <path d="M6.2 13.6 C7.6 13.4 9 13.8 10.4 13.5" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+export function SuppliersBookIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M4.4 2.8 C7.6 2.5 10.8 3 14 2.7 C14.9 2.7 15.4 3.2 15.3 4.1 C15.1 8 15.5 12 15.3 15.9 C15.3 16.8 14.8 17.3 13.9 17.3 C10.8 17.5 7.6 17.1 4.5 17.4 C3.6 17.4 3.1 16.9 3.1 16 C3.3 12 2.9 8 3.1 4.1 C3.1 3.3 3.6 2.8 4.4 2.8 Z" />
+        <path d="M9.2 6 C10.5 6 11.1 6.8 11.1 7.8 C11.1 8.9 10.4 9.7 9.2 9.7 C8 9.7 7.3 8.9 7.3 7.8 C7.3 6.8 8 6 9.2 6 Z M6 13.9 C6.2 12.2 7.4 11.6 9.2 11.6 C11 11.6 12.2 12.2 12.4 13.9" />
+        <path d="M17.8 9.1 L17.8 10.9 M17.8 13.4 L17.8 15.2" />
+      </g>
+      <path d="M17.8 4.8 L17.8 6.6" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
 export function DrawerCabinetIcon({ active = false }: { active?: boolean }) {
   return (
     <svg
@@ -296,57 +342,200 @@ export function EmptyCatalogIllustration({ className }: { className?: string }) 
   )
 }
 
+/**
+ * No product matches the search or filters: the goods on the shelf were pushed to both sides
+ * to look for it, and only its place is left, with its price tag still hanging from the rail.
+ */
 export function EmptySearchIllustration({ className }: { className?: string }) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      width="76"
-      height="56"
-      viewBox="0 0 76 56"
+      width="272"
+      height="172"
+      viewBox="0 0 272 172"
       fill="none"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      className={className}
+      className={className ? `kx-ill ${className}` : 'kx-ill'}
     >
-      <g stroke="#1C1B18" strokeWidth="1.75">
+      <path
+        d="M14 160 C92 158.9 180 161.1 258 159.8"
+        stroke="#1C1B18"
+        strokeWidth={1.75}
+      />
+
+      {/* The place of the product that is not there */}
+      <g className="nm-place">
         <path
-          d="M6.6 38 C6.4 32.2 6.8 26.4 6.6 20.6 C11.6 20.2 16.6 20.9 21.6 20.5 C21.9 26.4 21.4 32.2 21.6 38 Z"
-          fill="#F8F5EF"
+          d="M108.4 31 C126.6 30.3 145.4 31.6 163.6 30.9 C164 34.6 163.8 38.4 164 42 C166 60 165.8 80 165.5 100 L106.5 100 C106.2 80 106 60 108 42 C108.2 38.4 108 34.6 108.4 31 Z"
+          fill="#FFF8E1"
+          stroke="#8A8377"
+          strokeWidth={1.5}
+          strokeDasharray="2 3.5"
         />
-        <path d="M14 20.6 L14 26" stroke="#1F5C43" />
         <path
-          d="M59 9.4 C59.1 12 58.8 14.2 58 16.2 C56.8 18.4 54.6 19.8 54.6 23 C54.8 28 54.4 33 54.6 38 L69.4 38 C69.6 33 69.2 28 69.4 23 C69.4 19.8 67.2 18.4 66 16.2 C65.2 14.2 64.9 12 65 9.4 Z"
+          d="M109 42 C127 41.4 145 42.6 163 41.9"
+          stroke="#DCD6CA"
+          strokeWidth={2}
+        />
+        <path
+          d="M118 60 C124 59.5 130 60.5 136 60"
+          stroke="#1F5C43"
+          strokeWidth={2.25}
+          strokeDasharray="3 4.5"
+        />
+        <path
+          d="M118 71.4 C130 70.8 142 72 154 71.4 M118 82 C126 81.5 134 82.5 142 82"
+          stroke="#DCD6CA"
+          strokeWidth={2}
+        />
+      </g>
+
+      {/* Goods pushed to the left */}
+      <g className="nm-aside nm-left" stroke="#1C1B18" strokeWidth={1.75}>
+        <g className="nm-rock">
+          <path
+            d="M35.8 27 C36 35 35.6 41 34.4 46 C32.4 51.6 28.8 55 28.8 62.4 L29 100 L53 100 L53.2 62.4 C53.2 55 49.6 51.6 47.6 46 C46.4 41 46 35 46.2 27 Z"
+            fill="#1F5C43"
+          />
+          <path
+            d="M28.9 62 C37 61.4 45 62.6 53.1 61.9 L53.1 80 C45 80.6 37 79.4 28.9 80.1 Z"
+            fill="#F8F5EF"
+            strokeWidth={1.5}
+          />
+          <path
+            d="M34.8 20.6 C39 20.1 43 21.1 47.2 20.6 L46.8 27 C43 27.4 39 26.6 35.2 27.1 Z"
+            fill="#F2B632"
+          />
+        </g>
+        <path
+          d="M60.6 56 C69.6 53.6 83.6 53.6 92.6 56 L92.8 100 L60.4 100 Z"
+          fill="#FFFFFF"
+        />
+        <path
+          d="M60.6 56 C60.6 51.4 92.6 51.4 92.6 56 C92.6 60.6 60.6 60.6 60.6 56 Z"
           fill="#E6EFE9"
         />
-        <path d="M58 9.4 C60.6 9.1 63.4 9.6 66 9.3" />
-        <path d="M3 38.6 C26 38 50 39.2 73 38.5" />
-        <path d="M8.6 39 L8.4 51 M67.4 39 L67.6 51" />
-      </g>
-      <path
-        d="M28 36 C27.7 28 28.3 19.4 28 11.4 C28 9.4 29 8.4 31 8.4 C35.6 8.2 40.4 8.6 45 8.4 C47 8.4 48 9.4 48 11.4 C48.3 19.4 47.7 28 48 36"
-        fill="#FFF8E1"
-        stroke="#8A8377"
-        strokeWidth="1.5"
-        strokeDasharray="2 3.5"
-      />
-      <path
-        d="M33.8 18.4 C34 15.4 35.8 13.8 38.2 13.8 C40.8 13.8 42.6 15.6 42.4 18 C42.2 21 38.2 21.6 38.2 25.6 M38.2 30.6 L38.25 30.7"
-        stroke="#1F5C43"
-        strokeWidth="2.5"
-      />
-      <g stroke="#1C1B18">
         <path
-          d="M26.6 42.2 C34.2 41.8 41.8 42.6 49.4 42.1 C49.7 45.8 49.2 49.6 49.4 53.3 C41.8 53.7 34.2 52.9 26.6 53.4 C26.3 49.7 26.8 45.9 26.6 42.2 Z"
+          d="M60.5 68 C69.6 70.8 83.6 70.8 92.6 68 L92.7 88 C83.6 90.8 69.6 90.8 60.5 88 Z"
           fill="#F2B632"
-          strokeWidth="1.5"
+          strokeWidth={1.5}
+        />
+      </g>
+
+      {/* Goods pushed to the right; the packet has nothing beside it and leans on the box */}
+      <g className="nm-aside nm-right" stroke="#1C1B18" strokeWidth={1.75}>
+        <path
+          d="M216.4 24.4 C223 23.8 230 25 236.6 24.4 C239 27 239.4 30 239.2 33 L239 44 L214 44 L213.8 33 C213.6 30 214 27 216.4 24.4 Z"
+          fill="#E6EFE9"
         />
         <path
-          d="M31 45.4 L31 50.2 M37 45.4 L37 50.2 M45 45.4 L45 50.2"
-          strokeWidth="1.25"
+          d="M215 18 C222.6 17.5 230.4 18.5 238 18 L237.8 24.4 C230.4 24.9 222.6 23.9 215.2 24.5 Z"
+          fill="#1F5C43"
         />
-        <path d="M34 45.6 L34 50 M41 45.6 L41 50" strokeWidth="2" />
+        <path
+          d="M208.4 44 C220.4 43.4 232.4 44.6 244.4 43.9 C244.9 62 244.2 81 244.5 100 L208.3 100 C208 81 208.8 62 208.4 44 Z"
+          fill="#F8F5EF"
+        />
+        <path
+          d="M208.4 58 C220.4 57.4 232.4 58.6 244.5 57.9 L244.5 80 C232.4 80.6 220.4 79.4 208.3 80.1 Z"
+          fill="#1F5C43"
+          strokeWidth={1.5}
+        />
+        <path
+          d="M216 69 C222.8 68.5 230 69.5 236.8 69"
+          stroke="#F2B632"
+          strokeWidth={2.5}
+        />
+        <g transform="rotate(16 192.4 100)">
+          <g className="nm-tip">
+            <path
+              d="M177.6 46 L180.1 43.4 L182.6 46 L185 43.4 L187.5 46 L190 43.4 L192.4 46 C192.8 63 192.2 81 192.4 100 L177.5 100 C177.2 81 177.9 63 177.6 46 Z"
+              fill="#FFFFFF"
+            />
+            <path
+              d="M177.5 64 C182.4 63.6 187.6 64.4 192.5 64 L192.4 86 C187.6 86.4 182.4 85.6 177.4 86 Z"
+              fill="#F2B632"
+              strokeWidth={1.5}
+            />
+            <path
+              d="M182.4 52.4 L182.4 58 M187.6 52.4 L187.6 58 M182.4 91.4 L182.4 95 M187.6 91.4 L187.6 95"
+              stroke="#8A8377"
+              strokeWidth={1.5}
+            />
+          </g>
+        </g>
       </g>
+
+      {/* Shelf: board, price rail and sides */}
+      <g stroke="#1C1B18" strokeWidth={1.75}>
+        <path
+          d="M22 100 C98 99 174 101.2 250 99.9 L250.2 109 C174 110 98 108 21.9 109.1 Z"
+          fill="#F8F5EF"
+        />
+        <path
+          d="M22 109 C98 108.2 174 110 250 109 L250.1 121 C174 121.9 98 119.9 21.9 121.1 Z"
+          fill="#1F5C43"
+        />
+        <path
+          d="M66 108 C73 107.6 80 108.4 87 108 L87.1 124.6 C80 125 73 124.2 65.9 124.7 Z M215 108 C222 107.6 229 108.4 236 108 L236.1 124.6 C229 125 222 124.2 214.9 124.7 Z"
+          fill="#FFFFFF"
+          strokeWidth={1.5}
+        />
+        <path
+          d="M16.4 78 C16.6 74.6 23.8 74.6 24 78 C24.4 105 23.8 132 24.2 159.7 L16.2 159.8 C15.9 132 16.7 105 16.4 78 Z M248.4 78 C248.6 74.6 255.8 74.6 256 78 C256.4 105 255.8 132 256.2 159.8 L248.2 159.9 C247.9 132 248.7 105 248.4 78 Z"
+          fill="#F8F5EF"
+        />
+      </g>
+      <path
+        d="M71 114 L79 113.9 M220 114 L228 113.9"
+        stroke="#8A8377"
+        strokeWidth={1.5}
+      />
+      <path
+        d="M71 119.4 L82 119.3 M220 119.4 L231 119.3"
+        stroke="#1F5C43"
+        strokeWidth={2}
+      />
+
+      {/* Its price tag */}
+      <g className="pc-swing nm-tag">
+        <path
+          d="M136 114.6 C135.6 119 136.4 123 136 128.4"
+          stroke="#F2B632"
+          strokeWidth={2}
+        />
+        <path
+          d="M113 124.4 C128 123.8 144 125 159 124.3 C161 124.4 162 125.4 162 127.4 C162.4 135 161.8 143 162.1 150.6 C162.1 152.6 161 153.6 159 153.6 C144 154.2 128 153 113 153.7 C111 153.7 110 152.6 110 150.6 C109.6 143 110.3 135 110 127.4 C110 125.4 111 124.5 113 124.4 Z"
+          fill="#F2B632"
+          stroke="#1C1B18"
+          strokeWidth={1.75}
+        />
+        <path d="M136 127.4 L136.1 127.5" stroke="#1C1B18" strokeWidth={3} />
+        <path
+          d="M117 133 L155 132.8 L155.1 148.6 L116.9 148.8 Z"
+          fill="#FFFFFF"
+          stroke="#1C1B18"
+          strokeWidth={1.25}
+        />
+        <path
+          d="M122 136.4 L122 145.4 M129.4 136.4 L129.4 145.4 M136.6 136.4 L136.6 145.4 M146 136.4 L146 145.4"
+          stroke="#1C1B18"
+          strokeWidth={2}
+          strokeLinecap="butt"
+        />
+        <path
+          d="M125.4 136.4 L125.4 145.4 M132.6 136.4 L132.6 145.4 M140 136.4 L140 145.4 M142.6 136.4 L142.6 145.4 M150 136.4 L150 145.4"
+          stroke="#1C1B18"
+          strokeWidth={1}
+          strokeLinecap="butt"
+        />
+      </g>
+      <path
+        d="M136 112.4 C137.6 112.3 138.4 113.3 138.3 114.7 C138.4 116.2 137.5 117 136 117 C134.5 117.1 133.6 116.1 133.7 114.7 C133.6 113.3 134.5 112.4 136 112.4 Z"
+        fill="#1C1B18"
+      />
     </svg>
   )
 }
