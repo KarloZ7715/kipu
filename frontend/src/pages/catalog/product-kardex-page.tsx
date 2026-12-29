@@ -14,6 +14,7 @@ import {
   ErrorKardexIllustration,
   NoMatchKardexIllustration,
 } from '@/components/inventory/kardex-illustrations'
+import { CostAdjustmentDialog } from '@/components/inventory/cost-adjustment-dialog'
 import { PurchaseDetailSheet } from '@/components/inventory/purchase-detail-sheet'
 import { Button } from '@/components/ui/button'
 import {
@@ -35,6 +36,7 @@ import { dateInColombia, todayInColombia } from '@/lib/dates'
 import {
   buildEmptyFilterMessage,
   COST_TYPES,
+  formatCostPair,
   formatLongDay,
   formatMarginDay,
   formatPlural,
@@ -58,6 +60,7 @@ import {
 import { type BaseUnit, getBaseUnitShortLabel } from '@/lib/money'
 import type { Principal } from '@/providers/auth-provider'
 import {
+  getProductBatches,
   getProductMovements,
   type KardexBalance,
   type KardexMovement,
@@ -145,6 +148,28 @@ function MissingAvgCostNote() {
   )
 }
 
+function CostChange({ cost }: { cost: NonNullable<KardexMovement['cost']> }) {
+  const { avg_cost_before: before, avg_cost_after: after } = cost
+  if (after === null) return <MissingAvgCostNote />
+  if (before === null) return <CostValue raw={after} />
+  const pair = formatCostPair(before, after)
+  return (
+    <span className="whitespace-nowrap">
+      <span className="text-muted-foreground">
+        <span className="sr-only">Antes </span>
+        {pair.before}
+      </span>{' '}
+      <span aria-hidden="true" className="text-muted-foreground">
+        →
+      </span>{' '}
+      <strong className="font-bold text-foreground">
+        <span className="sr-only">Ahora </span>
+        {pair.after}
+      </strong>
+    </span>
+  )
+}
+
 function ReasonNote({ text }: { text: string }) {
   const pRef = useRef<HTMLParagraphElement | null>(null)
   const [expanded, setExpanded] = useState(false)
@@ -201,6 +226,7 @@ type KardexMovementRowProps = {
   canSeeCosts: boolean
   showingAllSedes: boolean
   selected: boolean
+  lotCode?: string
   onOpenPurchase: (purchaseId: string, movementId: string) => void
 }
 
@@ -213,12 +239,14 @@ function KardexMovementRow({
   canSeeCosts,
   showingAllSedes,
   selected,
+  lotCode,
   onOpenPurchase,
 }: KardexMovementRowProps) {
   const meta = MOVEMENT_TYPES[m.type]
   const isIn = meta.dir === 'in'
   const isOut = meta.dir === 'out' || meta.dir === 'loss'
   const isReversal = m.type === 'purchase_reversal'
+  const isCostAdjustment = m.type === 'cost_adjustment'
   const fromPurchase =
     m.source?.type === 'purchase' || m.source?.type === 'purchase_reversal'
   // A reversal's source.id is the reversal's, not the purchase's.
@@ -285,6 +313,7 @@ function KardexMovementRow({
           {showingAllSedes && (
             <span className="kx-sede-in">{m.location_name}</span>
           )}
+          {lotCode && <span className="kx-code ml-1.5">{lotCode}</span>}
           {m.source && fromPurchase ? (
             <div className="kx-detail">
               {canOpenPurchase ? (
@@ -356,25 +385,29 @@ function KardexMovementRow({
         <QuantityCell raw={m.balance_after} places={places} />
       </td>
 
-      {canSeeCosts && (
-        <td role="cell" className="kx-r kx-cpu" data-unit={unitShort}>
-          {(isIn || isReversal) && m.cost ? (
-            <CostValue raw={m.cost.unit_cost} />
-          ) : null}
-        </td>
-      )}
-
-      {canSeeCosts && (
-        <td role="cell" className="kx-r kx-avg">
-          {m.cost ? (
-            m.cost.avg_cost_after === null ? (
-              <MissingAvgCostNote />
-            ) : (
-              <CostValue raw={m.cost.avg_cost_after} />
-            )
-          ) : null}
-        </td>
-      )}
+      {canSeeCosts &&
+        (isCostAdjustment ? (
+          <td role="cell" colSpan={2} className="kx-r kx-avg kx-adj">
+            {m.cost ? <CostChange cost={m.cost} /> : null}
+          </td>
+        ) : (
+          <>
+            <td role="cell" className="kx-r kx-cpu" data-unit={unitShort}>
+              {(isIn || isReversal) && m.cost ? (
+                <CostValue raw={m.cost.unit_cost} />
+              ) : null}
+            </td>
+            <td role="cell" className="kx-r kx-avg">
+              {m.cost ? (
+                m.cost.avg_cost_after === null ? (
+                  <MissingAvgCostNote />
+                ) : (
+                  <CostValue raw={m.cost.avg_cost_after} />
+                )
+              ) : null}
+            </td>
+          </>
+        ))}
 
       <td role="cell" className="kx-by">
         {m.created_by_name}
@@ -417,6 +450,7 @@ export function ProductKardexPage() {
     null,
   )
   const [datesOpen, setDatesOpen] = useState(false)
+  const [adjustOpen, setAdjustOpen] = useState(false)
   const [fromDraft, setFromDraft] = useState(dateFrom)
   const [toDraft, setToDraft] = useState(dateTo)
   const ledgerRef = useRef<HTMLDivElement | null>(null)
@@ -527,6 +561,27 @@ export function ProductKardexPage() {
     placeholderData: undefined,
     retry: false,
   })
+
+  const errorStatus =
+    error && typeof error === 'object' && 'statusCode' in error
+      ? (error as { statusCode?: number }).statusCode
+      : undefined
+  const isNotFound = errorStatus === 404
+
+  const batchesQuery = useQuery({
+    queryKey: ['product-batches', productId],
+    queryFn: () => getProductBatches(productId!),
+    enabled: Boolean(canSeeCosts && productId && !isNotFound),
+    retry: false,
+  })
+  const lotCodes = new Map(
+    batchesQuery.data?.batches.map((b) => [b.batch_id, b.lot_code]),
+  )
+  // A failed load keeps the button, so the dialog can offer a retry.
+  const canCorrectCost =
+    canSeeCosts &&
+    !isNotFound &&
+    (batchesQuery.isError || Boolean(batchesQuery.data?.batches.length))
 
   // Clamp out-of-range ?page= back to the last valid page automatically.
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1
@@ -700,6 +755,9 @@ export function ProductKardexPage() {
     !typeFilter &&
     !showingAllSedes &&
     page === 1 &&
+    // Each lot has its own average, so one figure would mislead.
+    !batchesQuery.isLoading &&
+    !batchesQuery.data?.requires_lot &&
     data.items[0]?.cost?.avg_cost_after
       ? data.items[0].cost.avg_cost_after
       : null
@@ -718,11 +776,6 @@ export function ProductKardexPage() {
         ? ` en ${activeLocation.locationName}`
         : ` entre ${locationSummaries.length} sedes`
 
-  const errorStatus =
-    error && typeof error === 'object' && 'statusCode' in error
-      ? (error as { statusCode?: number }).statusCode
-      : undefined
-  const isNotFound = errorStatus === 404
   const isInvalidFilterError = hasReversedDates || errorStatus === 422
 
   return (
@@ -785,175 +838,186 @@ export function ProductKardexPage() {
           )}
         </div>
 
-        {/* Filters */}
-        {!isCompletelyEmpty && !isNotFound && (
-          <search
-            aria-label="Filtrar movimientos"
-            className="flex flex-wrap items-center gap-2"
-          >
-            {hasFilterQuery && data && data.total > 0 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={clearFilters}
-                className="h-10 px-2.5 text-sm font-semibold text-monte hover:bg-monte-tint hover:text-monte"
-              >
-                Limpiar filtros
-              </Button>
-            )}
-
-            <Popover open={datesOpen} onOpenChange={handleDatesOpenChange}>
-              <PopoverTrigger
-                ref={datesBtnRef}
-                className="kx-pick-btn"
-                data-on={dateFrom || dateTo ? '' : undefined}
-              >
-                <span>{dateLabel}</span>
-                <ChevronDownIcon
-                  className="size-3.5 text-muted-foreground"
-                  aria-hidden="true"
-                />
-              </PopoverTrigger>
-              <PopoverContent
-                align="end"
-                sideOffset={6}
-                className="w-[316px] rounded-xl p-1.5"
-              >
-                <div className="grid grid-cols-2 gap-0.5">
-                  {presets.map((preset) => {
-                    const active =
-                      preset.from === dateFrom && preset.to === dateTo
-                    return (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          setFromDraft(preset.from)
-                          setToDraft(preset.to)
-                          setDatesOpen(false)
-                          updateFilters({
-                            date_from: preset.from || null,
-                            date_to: preset.to || null,
-                          })
-                        }}
-                        className={`flex items-center justify-between gap-1 rounded-md px-2.5 py-2 text-left text-sm whitespace-nowrap transition-colors hover:bg-background ${
-                          active
-                            ? 'font-bold text-monte'
-                            : 'font-medium text-foreground'
-                        }`}
-                      >
-                        <span>{preset.label}</span>
-                        {active && (
-                          <CheckIcon
-                            className="size-4 text-monte"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-                <div className="mt-1.5 grid grid-cols-2 gap-2 border-t border-border/60 p-2.5">
-                  <label className="text-xs font-semibold text-foreground/80">
-                    Desde
-                    <input
-                      type="date"
-                      value={fromDraft}
-                      max={toDraft || todayYmd}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        setFromDraft(val)
-                        if (!val || parseValidCalendarDate(val)) {
-                          commitDateDraft('date_from', val)
-                        }
-                      }}
-                      onBlur={(e) => commitDateDraft('date_from', e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          commitDateDraft('date_from', e.currentTarget.value)
-                        }
-                      }}
-                      className="mt-1 block h-9 w-full rounded-md border border-border bg-card px-2 text-[13px] font-normal text-foreground"
-                    />
-                  </label>
-                  <label className="text-xs font-semibold text-foreground/80">
-                    Hasta
-                    <input
-                      type="date"
-                      value={toDraft}
-                      min={fromDraft || undefined}
-                      max={todayYmd}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        setToDraft(val)
-                        if (!val || parseValidCalendarDate(val)) {
-                          commitDateDraft('date_to', val)
-                        }
-                      }}
-                      onBlur={(e) => commitDateDraft('date_to', e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          commitDateDraft('date_to', e.currentTarget.value)
-                        }
-                      }}
-                      className="mt-1 block h-9 w-full rounded-md border border-border bg-card px-2 text-[13px] font-normal text-foreground"
-                    />
-                  </label>
-                </div>
-              </PopoverContent>
-            </Popover>
-
-            <Select
-              value={typeFilter || ALL_TYPES_VALUE}
-              items={TYPE_SELECT_ITEMS}
-              onValueChange={(value) => {
-                updateFilters({
-                  type: !value || value === ALL_TYPES_VALUE ? null : value,
-                })
-              }}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Filters */}
+          {!isCompletelyEmpty && !isNotFound && (
+            <search
+              aria-label="Filtrar movimientos"
+              className="flex flex-wrap items-center gap-2"
             >
-              <SelectTrigger
-                aria-label="Tipo de movimiento"
-                data-on={typeFilter ? '' : undefined}
-                className="kx-select-trigger w-[196px]"
+              {hasFilterQuery && data && data.total > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearFilters}
+                  className="h-10 px-2.5 text-sm font-semibold text-monte hover:bg-monte-tint hover:text-monte"
+                >
+                  Limpiar filtros
+                </Button>
+              )}
+
+              <Popover open={datesOpen} onOpenChange={handleDatesOpenChange}>
+                <PopoverTrigger
+                  ref={datesBtnRef}
+                  className="kx-pick-btn"
+                  data-on={dateFrom || dateTo ? '' : undefined}
+                >
+                  <span>{dateLabel}</span>
+                  <ChevronDownIcon
+                    className="size-3.5 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  sideOffset={6}
+                  className="w-[316px] rounded-xl p-1.5"
+                >
+                  <div className="grid grid-cols-2 gap-0.5">
+                    {presets.map((preset) => {
+                      const active =
+                        preset.from === dateFrom && preset.to === dateTo
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setFromDraft(preset.from)
+                            setToDraft(preset.to)
+                            setDatesOpen(false)
+                            updateFilters({
+                              date_from: preset.from || null,
+                              date_to: preset.to || null,
+                            })
+                          }}
+                          className={`flex items-center justify-between gap-1 rounded-md px-2.5 py-2 text-left text-sm whitespace-nowrap transition-colors hover:bg-background ${
+                            active
+                              ? 'font-bold text-monte'
+                              : 'font-medium text-foreground'
+                          }`}
+                        >
+                          <span>{preset.label}</span>
+                          {active && (
+                            <CheckIcon
+                              className="size-4 text-monte"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-2 gap-2 border-t border-border/60 p-2.5">
+                    <label className="text-xs font-semibold text-foreground/80">
+                      Desde
+                      <input
+                        type="date"
+                        value={fromDraft}
+                        max={toDraft || todayYmd}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setFromDraft(val)
+                          if (!val || parseValidCalendarDate(val)) {
+                            commitDateDraft('date_from', val)
+                          }
+                        }}
+                        onBlur={(e) => commitDateDraft('date_from', e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            commitDateDraft('date_from', e.currentTarget.value)
+                          }
+                        }}
+                        className="mt-1 block h-9 w-full rounded-md border border-border bg-card px-2 text-[13px] font-normal text-foreground"
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-foreground/80">
+                      Hasta
+                      <input
+                        type="date"
+                        value={toDraft}
+                        min={fromDraft || undefined}
+                        max={todayYmd}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setToDraft(val)
+                          if (!val || parseValidCalendarDate(val)) {
+                            commitDateDraft('date_to', val)
+                          }
+                        }}
+                        onBlur={(e) => commitDateDraft('date_to', e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            commitDateDraft('date_to', e.currentTarget.value)
+                          }
+                        }}
+                        className="mt-1 block h-9 w-full rounded-md border border-border bg-card px-2 text-[13px] font-normal text-foreground"
+                      />
+                    </label>
+                  </div>
+                </PopoverContent>
+              </Popover>
+
+              <Select
+                value={typeFilter || ALL_TYPES_VALUE}
+                items={TYPE_SELECT_ITEMS}
+                onValueChange={(value) => {
+                  updateFilters({
+                    type: !value || value === ALL_TYPES_VALUE ? null : value,
+                  })
+                }}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end" alignItemWithTrigger={false}>
-                <SelectGroup>
-                  <SelectItem value={ALL_TYPES_VALUE}>
-                    Todos los movimientos
-                  </SelectItem>
-                </SelectGroup>
-                <SelectGroup>
-                  <SelectLabel>Entradas</SelectLabel>
-                  {INBOUND_TYPES.map((t) => (
-                    <SelectItem key={t.value} value={t.value}>
-                      {t.label}
+                <SelectTrigger
+                  aria-label="Tipo de movimiento"
+                  data-on={typeFilter ? '' : undefined}
+                  className="kx-select-trigger w-[196px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end" alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    <SelectItem value={ALL_TYPES_VALUE}>
+                      Todos los movimientos
                     </SelectItem>
-                  ))}
-                </SelectGroup>
-                <SelectGroup>
-                  <SelectLabel>Salidas</SelectLabel>
-                  {OUTBOUND_TYPES.map((t) => (
-                    <SelectItem key={t.value} value={t.value}>
-                      {t.filterHint ? `${t.label} (${t.filterHint})` : t.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-                <SelectGroup>
-                  <SelectLabel>Costos</SelectLabel>
-                  {COST_TYPES.map((t) => (
-                    <SelectItem key={t.value} value={t.value}>
-                      {t.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </search>
-        )}
+                  </SelectGroup>
+                  <SelectGroup>
+                    <SelectLabel>Entradas</SelectLabel>
+                    {INBOUND_TYPES.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>
+                        {t.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                  <SelectGroup>
+                    <SelectLabel>Salidas</SelectLabel>
+                    {OUTBOUND_TYPES.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>
+                        {t.filterHint ? `${t.label} (${t.filterHint})` : t.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                  <SelectGroup>
+                    <SelectLabel>Costos</SelectLabel>
+                    {COST_TYPES.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>
+                        {t.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </search>
+          )}
+          {canCorrectCost && (
+            <Button
+              variant="outline"
+              className="h-10"
+              onClick={() => setAdjustOpen(true)}
+            >
+              Corregir costo
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Multi-location folder-divider tabs */}
@@ -1253,6 +1317,7 @@ export function ProductKardexPage() {
                       unitShort={unitShort}
                       places={decimalPlaces}
                       canSeeCosts={canSeeCosts}
+                      lotCode={lotCodes.get(m.batch_id) ?? undefined}
                       showingAllSedes={showingAllSedes}
                       selected={
                         Boolean(compraParam) &&
@@ -1356,6 +1421,16 @@ export function ProductKardexPage() {
             </nav>
           )}
         </div>
+      )}
+
+      {canSeeCosts && productId && (
+        <CostAdjustmentDialog
+          open={adjustOpen}
+          onOpenChange={setAdjustOpen}
+          productId={productId}
+          productName={data?.product_name ?? 'Este producto'}
+          preferredLocationId={locationFilter || undefined}
+        />
       )}
 
       {canSeeCosts && productId && (

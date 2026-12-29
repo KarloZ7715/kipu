@@ -1,25 +1,31 @@
 import { useQuery } from '@tanstack/react-query'
-import { Button } from '@/components/ui/button'
+import { useState } from 'react'
+import { CostAdjustmentForm } from '@/components/inventory/cost-adjustment-form'
+import { PaperNote } from '@/components/inventory/form-parts'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  PurchaseReversalView,
+} from '@/components/inventory/purchase-reversal-view'
+import { PurchaseSheetHeader } from '@/components/inventory/purchase-sheet-header'
+import { Button } from '@/components/ui/button'
+import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { dateInColombia, formatLongDate } from '@/lib/dates'
 import {
   formatQuantityParts,
   formatUnitCostParts,
   isMultiUnitFactor,
+  reversalKey,
 } from '@/lib/kardex'
 import {
   type BaseUnit,
   formatCop,
   getBaseUnitShortLabel,
 } from '@/lib/money'
-import { getPurchaseDetail } from '@/providers/inventory-provider'
+import { cn } from '@/lib/utils'
+import {
+  getPurchaseDetail,
+  type ReversalBalance,
+} from '@/providers/inventory-provider'
 
 type PurchaseDetailSheetProps = {
   purchaseId: string | null
@@ -28,63 +34,140 @@ type PurchaseDetailSheetProps = {
   onClose: () => void
 }
 
-export function PurchaseDetailSheet({
-  purchaseId,
-  movementId,
-  currentProductId,
-  onClose,
-}: PurchaseDetailSheetProps) {
-  const open = purchaseId !== null
-
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['purchase-detail', purchaseId],
-    queryFn: () => getPurchaseDetail(purchaseId!),
-    enabled: open,
-    placeholderData: undefined,
-    retry: false,
-  })
-
-  // A reversal row's movement is not a purchase line.
-  const hasMovementLine = data?.items.some((i) => i.movement_id === movementId)
+export function PurchaseDetailSheet(props: PurchaseDetailSheetProps) {
+  const { purchaseId, onClose } = props
 
   return (
     <Sheet
-      open={open}
+      open={purchaseId !== null}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) onClose()
       }}
     >
       <SheetContent
         side="right"
-        className="overflow-y-auto p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[520px]"
+        className="gap-0 overflow-hidden overscroll-contain p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[520px]"
       >
-        <SheetHeader className="border-b border-border bg-card px-5 py-4 pr-12">
-          <SheetTitle className="text-[19px] leading-6 font-extrabold tracking-tight">
-            {isLoading ? (
-              <Skeleton className="h-6 w-44" />
-            ) : data ? (
-              data.supplier_invoice_number ? (
-                <span>
-                  Factura{' '}
-                  <span className="font-mono text-[17px] font-medium">
-                    {data.supplier_invoice_number}
-                  </span>
-                </span>
-              ) : (
-                <span>Compra sin factura</span>
-              )
-            ) : (
-              'Detalle de compra'
-            )}
-          </SheetTitle>
-          <SheetDescription>
-            {isLoading
-              ? 'Cargando detalle de compra...'
-              : (data?.supplier_name ?? 'Detalle de compra de solo lectura')}
-          </SheetDescription>
-        </SheetHeader>
+        {/* Remounted per purchase, so it always opens on the detail. */}
+        <PurchaseViews key={purchaseId} {...props} />
+      </SheetContent>
+    </Sheet>
+  )
+}
 
-        <div className="px-5 py-5">
+type View =
+  | { name: 'detail'; alreadyReversed?: boolean }
+  | { name: 'reversal' }
+  | { name: 'adjust-cost'; balance: ReversalBalance }
+
+function PurchaseViews({
+  purchaseId,
+  movementId,
+  currentProductId,
+}: PurchaseDetailSheetProps) {
+  const [view, setView] = useState<View>({ name: 'detail' })
+  const [switched, setSwitched] = useState(false)
+  const [correctedCosts, setCorrectedCosts] = useState<Record<string, string>>(
+    {},
+  )
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['purchase-detail', purchaseId],
+    queryFn: () => getPurchaseDetail(purchaseId!),
+    enabled: purchaseId !== null,
+    placeholderData: undefined,
+    retry: false,
+  })
+
+  const show = (next: View) => {
+    setSwitched(true)
+    setView(next)
+  }
+
+  // A reversal row's movement is not a purchase line.
+  const hasMovementLine = data?.items.some((i) => i.movement_id === movementId)
+
+  const header = (
+    <PurchaseSheetHeader
+      focusTitle={switched}
+      title={
+        isLoading ? (
+          <Skeleton className="h-6 w-44" />
+        ) : data ? (
+          data.supplier_invoice_number ? (
+            <span>
+              Factura{' '}
+              <span className="font-mono text-[17px] font-medium">
+                {data.supplier_invoice_number}
+              </span>
+            </span>
+          ) : (
+            <span>Compra sin factura</span>
+          )
+        ) : (
+          'Detalle de compra'
+        )
+      }
+      description={
+        isLoading
+          ? 'Cargando detalle de compra…'
+          : (data?.supplier_name ?? 'Detalle de compra de solo lectura')
+      }
+    />
+  )
+
+  return (
+    <div
+      key={view.name}
+      className={cn(
+        'flex min-h-0 flex-1 flex-col',
+        switched &&
+          'motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-[160ms]',
+      )}
+    >
+      {view.name === 'reversal' && data ? (
+        <PurchaseReversalView
+          purchase={data}
+          correctedCosts={correctedCosts}
+          onBack={() => show({ name: 'detail' })}
+          onAdjust={(balance) => show({ name: 'adjust-cost', balance })}
+          onReversed={() => show({ name: 'detail' })}
+          onAlreadyReversed={() =>
+            show({ name: 'detail', alreadyReversed: true })
+          }
+        />
+      ) : view.name === 'adjust-cost' ? (
+        <>
+          <PurchaseSheetHeader
+            focusTitle
+            back={{
+              label: 'Volver',
+              onClick: () => show({ name: 'reversal' }),
+            }}
+            title="Corregir costo promedio"
+            description={`${view.balance.product_name}. Las ventas ya registradas no cambian.`}
+          />
+          <CostAdjustmentForm
+            productId={view.balance.product_id}
+            preferredLocationId={view.balance.location_id}
+            preferredBatchId={view.balance.batch_id}
+            doneLabel="Volver"
+            footerClassName="bg-card"
+            onCancel={() => show({ name: 'reversal' })}
+            onSaved={(cost) => {
+              setCorrectedCosts((prev) => ({
+                ...prev,
+                [reversalKey(view.balance)]: cost,
+              }))
+              show({ name: 'reversal' })
+            }}
+          />
+        </>
+      ) : (
+        <>
+          {header}
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
           {isLoading && (
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-3 gap-3">
@@ -138,41 +221,24 @@ export function PurchaseDetailSheet({
                     {data.created_by_name}
                   </dd>
                 </div>
-                {data.reversal && (
-                  <>
-                    <div>
-                      <dt className="text-xs text-muted-foreground">Estado</dt>
-                      <dd className="text-sm font-semibold text-foreground">
-                        Reversada
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-muted-foreground">
-                        Fecha de reversa
-                      </dt>
-                      <dd className="text-sm font-semibold tabular-nums text-foreground">
-                        {formatLongDate(
-                          dateInColombia(data.reversal.created_at),
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-muted-foreground">Reversó</dt>
-                      <dd className="text-sm font-semibold text-foreground">
-                        {data.reversal.created_by_name}
-                      </dd>
-                    </div>
-                    <div className="w-full">
-                      <dt className="text-xs text-muted-foreground">
-                        Motivo de la reversa
-                      </dt>
-                      <dd className="text-sm font-semibold break-words text-foreground">
-                        {data.reversal.reason}
-                      </dd>
-                    </div>
-                  </>
-                )}
               </dl>
+
+              {view.name === 'detail' && view.alreadyReversed && (
+                <PaperNote>Esta compra ya estaba reversada.</PaperNote>
+              )}
+
+              {data.reversal && (
+                <div className="rounded-lg border border-border bg-background px-4 py-3">
+                  <p className="text-[13px] font-semibold text-foreground tabular-nums">
+                    Reversada el{' '}
+                    {formatLongDate(dateInColombia(data.reversal.created_at))} por{' '}
+                    {data.reversal.created_by_name}
+                  </p>
+                  <p className="font-hand text-[19px] leading-6 font-bold break-words text-anil">
+                    {data.reversal.reason}
+                  </p>
+                </div>
+              )}
 
               <div className="-mx-3 overflow-x-auto">
                 <table className="kx-purchase-lines w-full border-separate border-spacing-0 text-sm">
@@ -260,8 +326,21 @@ export function PurchaseDetailSheet({
               </div>
             </div>
           )}
-        </div>
-      </SheetContent>
-    </Sheet>
+          </div>
+
+          {data?.status === 'received' && (
+            <div className="flex shrink-0 justify-end border-t border-border bg-card px-5 py-4">
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => show({ name: 'reversal' })}
+              >
+                Reversar compra
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
   )
 }

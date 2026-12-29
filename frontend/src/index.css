@@ -1324,6 +1324,10 @@
   .kx-mv > .kx-avg {
     grid-area: 4 / 2;
   }
+  .kx-mv > .kx-avg.kx-adj {
+    grid-area: 4 / 1 / 5 / 3;
+    text-align: left;
+  }
   .kx-cpu::before {
     content: "Costó ";
     color: var(--muted-foreground);

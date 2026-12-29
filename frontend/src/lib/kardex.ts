@@ -232,6 +232,102 @@ export function formatUnitCostParts(raw: string): {
   }
 }
 
+// ---------- Exact unit-cost math (millionths of a peso) ----------
+
+export const MAX_MONEY_CENTS = 9_007_199_254_740_991n
+export const MAX_COST_MICROS = 999_999_999_999_999_999n
+
+/**
+ * Parses a typed es-CO unit cost ("$ 1.850,50", "1850,5") into millionths.
+ * Dots are only thousands separators, so "1850.50" is rejected.
+ */
+export function parseCostInputToMicros(raw: string): bigint | null {
+  const [intPart = '', fracPart, ...rest] = raw.replace(/[$\s]/g, '').split(',')
+  if (rest.length > 0 || !/^(\d+|\d{1,3}(\.\d{3})+)$/.test(intPart)) return null
+  if (fracPart !== undefined && !/^\d{1,6}$/.test(fracPart)) return null
+  const digits = intPart.replace(/\./g, '')
+  if (digits.length > 12) return null
+  return BigInt(digits) * 1_000_000n + BigInt((fracPart ?? '').padEnd(6, '0'))
+}
+
+export function formatMicrosToApiDecimal(micros: bigint): string {
+  return `${micros / 1_000_000n}.${String(micros % 1_000_000n).padStart(6, '0')}`
+}
+
+/** Parses a non-negative API cost string (up to 6 decimals). */
+export function parseApiDecimalToMicros(raw: string): bigint {
+  const [intPart = '0', fracPart = ''] = raw.trim().split('.')
+  return BigInt(intPart) * 1_000_000n + BigInt(fracPart.padEnd(6, '0').slice(0, 6))
+}
+
+/**
+ * Change in the value of the stock on hand, rounded like the backend (ties away
+ * from zero). Without stock the value does not change.
+ */
+export function computeValueDeltaCents(
+  qtyMilli: bigint,
+  currentMicros: bigint,
+  newMicros: bigint,
+): { deltaCents: bigint; overflow: boolean } {
+  if (qtyMilli <= 0n) return { deltaCents: 0n, overflow: false }
+  // thousandths x millionths = billionths of a peso; a cent is 10^7 of them.
+  const product = qtyMilli * (newMicros - currentMicros)
+  const abs = product < 0n ? -product : product
+  const rounded = (abs + 5_000_000n) / 10_000_000n
+  return {
+    deltaCents: product < 0n ? -rounded : rounded,
+    overflow: rounded > MAX_MONEY_CENTS,
+  }
+}
+
+/** Formats a non-negative cost in millionths as "$ 1.912,50". */
+export function formatCostMicros(micros: bigint, places = 2): string {
+  const step = 10n ** BigInt(6 - places)
+  const scaled = (micros + step / 2n) / step
+  const unit = 10n ** BigInt(places)
+  const frac = String(scaled % unit).padStart(places, '0')
+  return `$\u00A0${groupThousands(String(scaled / unit))},${frac}`
+}
+
+/**
+ * Formats two costs with 2 decimals, adding decimals only when different
+ * values would otherwise look the same.
+ */
+export function formatCostPair(
+  beforeRaw: string,
+  afterRaw: string,
+): { before: string; after: string } {
+  const beforeMicros = parseApiDecimalToMicros(beforeRaw)
+  const afterMicros = parseApiDecimalToMicros(afterRaw)
+  let places = 2
+  while (
+    places < 6 &&
+    beforeMicros !== afterMicros &&
+    formatCostMicros(beforeMicros, places) ===
+      formatCostMicros(afterMicros, places)
+  ) {
+    places += 1
+  }
+  return {
+    before: formatCostMicros(beforeMicros, places),
+    after: formatCostMicros(afterMicros, places),
+  }
+}
+
+/** Control characters are rejected by the API, so pasted ones become spaces. */
+export function sanitizeReason(raw: string): string {
+  return raw.replace(/\p{Cc}/gu, ' ')
+}
+
+/** One stock balance of a purchase: a product, or one of its lots, at a location. */
+export function reversalKey(row: {
+  location_id: string
+  product_id: string
+  batch_id: string | null
+}): string {
+  return `${row.location_id}:${row.product_id}:${row.batch_id ?? ''}`
+}
+
 export function formatPlural(n: number, one: string, many: string): string {
   return `${groupThousands(String(n))} ${n === 1 ? one : many}`
 }

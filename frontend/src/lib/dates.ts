@@ -39,6 +39,21 @@ export function dateInColombia(instant: string): string {
   return bogotaDate.format(new Date(instant))
 }
 
+const shortDate = new Intl.DateTimeFormat('es-CO', {
+  timeZone: 'UTC',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+})
+
+/** "2027-01-12" as "12 ene 2027". */
+export function formatShortDate(date: string): string {
+  return shortDate
+    .format(new Date(`${date}T00:00:00Z`))
+    .replace(/ de /g, ' ')
+    .replace('.', '')
+}
+
 /** "2026-12-26" as "26 de diciembre de 2026". */
 export function formatLongDate(date: string): string {
   return longDate.format(new Date(`${date}T00:00:00Z`))
