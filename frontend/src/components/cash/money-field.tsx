@@ -1,4 +1,4 @@
-import type { Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { useId } from 'react'
 import {
   Field,
@@ -8,13 +8,14 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 
-/** An amount in pesos. Parse it with parseCopInputToCents. */
+/** An amount in pesos of cash. Parse it with parseCashInput. */
 export function MoneyField({
   label,
   value,
   onChange,
   error,
   help,
+  note,
   disabled,
   autoFocus,
   ref,
@@ -24,6 +25,8 @@ export function MoneyField({
   onChange: (value: string) => void
   error?: string
   help?: string
+  /** A help popover beside the label. */
+  note?: ReactNode
   disabled?: boolean
   autoFocus?: boolean
   ref?: Ref<HTMLInputElement>
@@ -31,7 +34,10 @@ export function MoneyField({
   const id = useId()
   return (
     <Field data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="flex items-center gap-2">
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        {note}
+      </div>
       <div className="relative">
         <span
           aria-hidden="true"

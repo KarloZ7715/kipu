@@ -43,11 +43,15 @@ export function RestrictedAccess({
   children,
   as: Heading = 'h1',
   back = true,
+  backTo = '/catalogo/productos',
+  backLabel = 'Volver a productos',
 }: {
   title: string
   children: ReactNode
   as?: 'h1' | 'h2'
   back?: boolean
+  backTo?: string
+  backLabel?: string
 }) {
   return (
     <div className="kx-blank mx-auto max-w-2xl">
@@ -64,10 +68,10 @@ export function RestrictedAccess({
           size="lg"
           className="mt-4"
           nativeButton={false}
-          render={<Link to="/catalogo/productos" />}
+          render={<Link to={backTo} />}
         >
           <ChevronLeftIcon data-icon="inline-start" />
-          Volver a productos
+          {backLabel}
         </Button>
       )}
     </div>

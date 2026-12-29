@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { describeDiscrepancy, formatDateTime } from '@/lib/cash'
+import {
+  describeDiscrepancy,
+  describeOpening,
+  formatDateTime,
+  parseCashInput,
+} from '@/lib/cash'
 import { isRepeatedMovement, stillUnconfirmed } from '@/providers/cash-provider'
 
 describe('describeDiscrepancy', () => {
@@ -13,6 +18,39 @@ describe('describeDiscrepancy', () => {
       tone: 'over',
       label: 'Sobran $ 0,50',
     })
+  })
+})
+
+describe('parseCashInput', () => {
+  it('accepts up to $ 1.000.000.000', () => {
+    expect(parseCashInput('$ 1.000.000.000')).toEqual({
+      cents: 100_000_000_000,
+      overLimit: false,
+    })
+    expect(parseCashInput('0')).toEqual({ cents: 0, overLimit: false })
+  })
+
+  it('tells an amount over the limit from an unreadable one', () => {
+    for (const raw of ['1.000.000.000,01', '99999999999999999999']) {
+      expect(parseCashInput(raw)).toEqual({ cents: null, overLimit: true })
+    }
+    for (const raw of ['', 'abc', '12.50']) {
+      expect(parseCashInput(raw)).toEqual({ cents: null, overLimit: false })
+    }
+  })
+})
+
+describe('describeOpening', () => {
+  it('gives only the time when it was today', () => {
+    const sentence = describeOpening('Marta Rincón', new Date().toISOString())
+    expect(sentence).toMatch(/^La abrió Marta Rincón a las \d{1,2}:\d{2}\s/)
+    expect(sentence).not.toMatch(/\.\.$/)
+  })
+
+  it('gives the date of an earlier day', () => {
+    expect(describeOpening('Marta Rincón', '2020-06-15T12:00:00Z')).toMatch(
+      /^La abrió Marta Rincón el 15 .*2020.*\.$/,
+    )
   })
 })
 

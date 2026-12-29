@@ -2,13 +2,14 @@ import { useGetIdentity, useOnError } from '@refinedev/core'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { EmptyShiftsIllustration } from '@/components/brand/cash-illustrations'
 import { ResultBadge } from '@/components/cash/result-badge'
 import { ListSkeleton } from '@/components/purchasing/list-states'
 import { Pager } from '@/components/purchasing/pager'
 import { LoadError } from '@/components/state-blocks'
 import { formatDateTime } from '@/lib/cash'
 import { formatCop } from '@/lib/money'
-import { CashForbidden } from '@/pages/cash/shift-page'
+import { HistoryForbidden } from '@/pages/cash/shift-page'
 import type { Principal } from '@/providers/auth-provider'
 import { type CashSession, getCashSessions } from '@/providers/cash-provider'
 
@@ -54,7 +55,7 @@ export function CashSessionsPage() {
     document.title = 'Historial de turnos · Kipu'
   }, [])
   if (!user) return null
-  if (user.role !== 'owner' && user.role !== 'admin') return <CashForbidden />
+  if (user.role !== 'owner' && user.role !== 'admin') return <HistoryForbidden role={user.role} />
   return <Sessions />
 }
 
@@ -93,11 +94,21 @@ function Sessions() {
         ) : !data ? (
           <ListSkeleton />
         ) : data.items.length === 0 ? (
-          <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-            {page > 1
-              ? 'No hay turnos en esta página.'
-              : 'Aún no hay turnos. Aparecen aquí cuando abras una caja.'}
-          </p>
+          page > 1 ? (
+            <p className="px-5 py-10 text-center text-sm text-muted-foreground">
+              No hay turnos en esta página.
+            </p>
+          ) : (
+            <div className="kx-blank">
+              <EmptyShiftsIllustration />
+              <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
+                Aún no hay turnos
+              </h2>
+              <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">
+                Aparecen aquí cuando abras una caja.
+              </p>
+            </div>
+          )
         ) : (
           <ul>
             {data.items.map((session) => (

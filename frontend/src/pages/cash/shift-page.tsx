@@ -1,7 +1,15 @@
 import { useGetIdentity, useOnError } from '@refinedev/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import {
+  type FormEvent,
+  type MouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { Link } from 'react-router'
+import { NoRegisterIllustration } from '@/components/brand/cash-illustrations'
+import { HelpNotePopover } from '@/components/brand/help-note-popover'
 import { CashMovementDialog } from '@/components/cash/cash-movement-dialog'
 import { CloseSessionDialog } from '@/components/cash/close-session-dialog'
 import { MoneyField } from '@/components/cash/money-field'
@@ -12,8 +20,7 @@ import { FieldError } from '@/components/ui/field'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
-import { formatDateTime } from '@/lib/cash'
-import { parseCopInputToCents } from '@/lib/money'
+import { CASH_OVER_LIMIT, formatDateTime, parseCashInput } from '@/lib/cash'
 import type { Role } from '@/lib/roles'
 import { isUnconfirmed } from '@/lib/write-errors'
 import type { Principal } from '@/providers/auth-provider'
@@ -34,6 +41,20 @@ export function CashForbidden() {
   )
 }
 
+/** For the shift history, which a cashier does not see either. */
+export function HistoryForbidden({ role }: { role: Role }) {
+  if (role !== 'cashier') return <CashForbidden />
+  return (
+    <RestrictedAccess
+      title="Sin acceso al historial"
+      backTo="/caja"
+      backLabel="Volver a mi turno"
+    >
+      Solo el propietario o un administrador ven el historial de turnos.
+    </RestrictedAccess>
+  )
+}
+
 function OpenShiftForm({
   register,
   onOpened,
@@ -49,7 +70,7 @@ function OpenShiftForm({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const cents = parseCopInputToCents(opening)
+  const { cents, overLimit } = parseCashInput(opening)
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -91,10 +112,18 @@ function OpenShiftForm({
         onChange={setOpening}
         disabled={pending}
         help="El efectivo con el que arranca la caja. No se puede cambiar después."
+        note={
+          <HelpNotePopover title="¿Qué va en la base?">
+            El efectivo con el que arrancas para dar vueltas. Suma al esperado
+            del cierre.
+          </HelpNotePopover>
+        }
         error={
-          submitted && cents === null
-            ? 'Escribe la base, o 0 si la caja arranca vacía.'
-            : undefined
+          !submitted || cents !== null
+            ? undefined
+            : overLimit
+              ? CASH_OVER_LIMIT
+              : 'Escribe la base, o 0 si la caja arranca vacía.'
         }
       />
       {error && <FieldError>{error}</FieldError>}
@@ -110,6 +139,11 @@ type OpenDialog = {
   kind: 'in' | 'out' | 'close'
   sessionId: string
   registerName: string
+  registerId: string
+  openedByName: string
+  openedAt: string
+  /** The button that opened the dialog, to give the focus back to. */
+  trigger: HTMLElement
   /** Taken when opening: during an outage the identity becomes null, and the
    * dialog must stay with the ID of the operation to retry. */
   role: Role
@@ -140,6 +174,12 @@ export function ShiftPage() {
     document.title = 'Turno de caja · Kipu'
   }, [])
 
+  // The trigger is gone once the shift closes; the register's name takes over.
+  const restoreFocus = () =>
+    dialog?.trigger.isConnected
+      ? dialog.trigger
+      : document.getElementById(`register-${dialog?.registerId}`)
+
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['cash-registers'] })
     void queryClient.invalidateQueries({ queryKey: ['cash-sessions'] })
@@ -169,20 +209,30 @@ export function ShiftPage() {
       ) : !registers ? (
         <Skeleton className="h-48 w-full rounded-xl" aria-busy="true" />
       ) : registers.length === 0 ? (
-        <p className="rounded-xl border border-border bg-card px-5 py-10 text-center text-sm text-muted-foreground">
-          Tu negocio no tiene cajas activas.
-        </p>
+        <div className="kx-blank rounded-xl border border-border bg-card">
+          <NoRegisterIllustration />
+          <h2 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
+            Tu negocio no tiene cajas activas
+          </h2>
+        </div>
       ) : (
         registers.map((register) => {
           const session = register.open_session
-          const open = (kind: OpenDialog['kind']) =>
+          const open = (
+            kind: OpenDialog['kind'],
+            { currentTarget }: MouseEvent<HTMLElement>,
+          ) =>
             session &&
             user &&
             setDialog({
               kind,
+              trigger: currentTarget,
               role: user.role,
               sessionId: session.id,
+              registerId: register.id,
               registerName: register.name,
+              openedByName: session.opened_by_name,
+              openedAt: session.opened_at,
             })
           return (
             <section
@@ -194,6 +244,7 @@ export function ShiftPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <h2
                     id={`register-${register.id}`}
+                    tabIndex={-1}
                     className="text-base font-bold break-words"
                   >
                     {register.name}
@@ -213,11 +264,19 @@ export function ShiftPage() {
 
               {session ? (
                 <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => open('close')}>Cerrar turno</Button>
-                  <Button variant="outline" onClick={() => open('in')}>
+                  <Button onClick={(event) => open('close', event)}>
+                    Cerrar turno
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={(event) => open('in', event)}
+                  >
                     Entrada
                   </Button>
-                  <Button variant="outline" onClick={() => open('out')}>
+                  <Button
+                    variant="outline"
+                    onClick={(event) => open('out', event)}
+                  >
                     Retiro
                   </Button>
                   {isManager && (
@@ -249,7 +308,10 @@ export function ShiftPage() {
         <CloseSessionDialog
           sessionId={dialog.sessionId}
           registerName={dialog.registerName}
+          openedByName={dialog.openedByName}
+          openedAt={dialog.openedAt}
           canSeeReport={dialog.role !== 'cashier'}
+          finalFocus={restoreFocus}
           onClosed={refresh}
           onClose={() => {
             setDialog(null)
@@ -262,6 +324,7 @@ export function ShiftPage() {
           kind={dialog.kind}
           sessionId={dialog.sessionId}
           role={dialog.role}
+          finalFocus={restoreFocus}
           onClose={() => setDialog(null)}
           onSaved={(message) => {
             setDialog(null)

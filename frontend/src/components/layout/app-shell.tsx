@@ -1,6 +1,7 @@
 import { useGetIdentity, useLogout } from '@refinedev/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LogOutIcon } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import {
   AlertsIcon,
@@ -130,6 +131,14 @@ export function AppShell() {
   const queryClient = useQueryClient()
   const { showError } = useKipuToast()
 
+  // On narrow screens the top bar scrolls: keep the current section in sight.
+  const topNav = useRef<HTMLElement>(null)
+  useEffect(() => {
+    topNav.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [pathname, user?.role])
+
   const handleLogout = () => {
     logout(undefined, {
       onSuccess: (result) => {
@@ -181,7 +190,9 @@ export function AppShell() {
   const isKardexRoute = pathname.endsWith('/kardex')
   const isReadOnly = user?.role === 'cashier' || user?.role === 'warehouse'
 
-  const tipText = pathname.startsWith('/caja')
+  const tipText = pathname.startsWith('/caja/turnos') && allows(MANAGER_ROLES)
+    ? 'Abre cualquier turno para revisar el cuadre, los retiros y las notas del cierre.'
+    : pathname.startsWith('/caja')
     ? 'Cuenta el efectivo antes de cerrar: el conteo queda fijo y no se puede corregir.'
     : pathname.startsWith('/inventario')
     ? 'Escanea productos en Conteo para cuadrar existencias sin esperar al cierre.'
@@ -226,8 +237,9 @@ export function AppShell() {
           </NavLink>
 
           <nav
+            ref={topNav}
             aria-label="Principal"
-            className="flex min-w-0 items-center gap-2.5 overflow-x-auto py-2.5 [scrollbar-width:none] sm:gap-6"
+            className="flex min-w-0 items-center gap-2 overflow-x-auto py-2.5 [scrollbar-width:none] sm:gap-6"
           >
             <NavLink to="/" end className="top-link max-sm:hidden!">
               Inicio

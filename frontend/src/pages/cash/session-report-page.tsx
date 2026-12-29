@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeftIcon } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { NoRegisterIllustration } from '@/components/brand/cash-illustrations'
 import { PaymentTotals } from '@/components/cash/payment-totals'
 import { ResultBadge } from '@/components/cash/result-badge'
 import { ReasonField } from '@/components/inventory/form-parts'
@@ -12,11 +13,15 @@ import { FieldError } from '@/components/ui/field'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
-import { formatDateTime, PAYMENT_LABELS } from '@/lib/cash'
+import {
+  describeDiscrepancy,
+  formatDateTime,
+  PAYMENT_LABELS,
+} from '@/lib/cash'
 import { formatCop } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import { isUnconfirmed } from '@/lib/write-errors'
-import { CashForbidden } from '@/pages/cash/shift-page'
+import { HistoryForbidden } from '@/pages/cash/shift-page'
 import type { Principal } from '@/providers/auth-provider'
 import {
   addCashSessionNote,
@@ -53,6 +58,21 @@ function Line({
     >
       <dt>{label}</dt>
       <dd className="tabular-nums">{formatCop(cents)}</dd>
+    </div>
+  )
+}
+
+function Variance({ cents }: { cents: number }) {
+  const { tone } = describeDiscrepancy(cents)
+  return (
+    <div
+      className={cn(
+        'flex justify-between gap-4 text-sm font-bold',
+        tone === 'short' && 'text-destructive',
+      )}
+    >
+      <dt>{{ even: 'Cuadra', short: 'Faltan', over: 'Sobran' }[tone]}</dt>
+      <dd className="tabular-nums">{formatCop(Math.abs(cents))}</dd>
     </div>
   )
 }
@@ -184,6 +204,9 @@ function Report({
             {session.counted_cash_cents !== null && (
               <Line label="Contado" cents={session.counted_cash_cents} strong />
             )}
+            {session.discrepancy_cents !== null && (
+              <Variance cents={session.discrepancy_cents} />
+            )}
           </dl>
         </Block>
 
@@ -244,7 +267,9 @@ function Report({
             {report.movements.map((movement) => (
               <li key={movement.id} className="flex justify-between gap-4">
                 <div className="min-w-0">
-                  <p className="break-words">{movement.reason}</p>
+                  <p className="font-hand text-[20px] leading-6 font-bold break-words text-anil">
+                    {movement.reason}
+                  </p>
                   <p className="text-xs text-muted-foreground">
                     {movement.created_by_name} ·{' '}
                     {formatDateTime(movement.created_at)}
@@ -271,7 +296,9 @@ function Report({
             <ul className="flex flex-col gap-3 text-sm">
               {report.notes.map((note) => (
                 <li key={note.id}>
-                  <p className="break-words">{note.note}</p>
+                  <p className="font-hand text-[20px] leading-6 font-bold break-words text-anil">
+                    {note.note}
+                  </p>
                   <p className="text-xs text-muted-foreground">
                     {note.created_by_name} · {formatDateTime(note.created_at)}
                   </p>
@@ -301,7 +328,7 @@ export function CashSessionReportPage() {
     document.title = 'Turno · Kipu'
   }, [])
   if (!user) return null
-  if (user.role !== 'owner' && user.role !== 'admin') return <CashForbidden />
+  if (user.role !== 'owner' && user.role !== 'admin') return <HistoryForbidden role={user.role} />
   return <LoadedReport key={sessionId} sessionId={sessionId} />
 }
 
@@ -343,9 +370,12 @@ function LoadedReport({ sessionId }: { sessionId: string }) {
           }}
         />
       ) : notFound ? (
-        <p className="rounded-xl border border-border bg-card px-5 py-10 text-center text-sm text-muted-foreground">
-          No encontramos este turno.
-        </p>
+        <div className="kx-blank rounded-xl border border-border bg-card">
+          <NoRegisterIllustration />
+          <h1 className="mt-3.5 font-hand text-[31px] leading-[34px] font-bold text-balance text-monte">
+            No encontramos este turno
+          </h1>
+        </div>
       ) : error ? (
         <LoadError
           title="No pudimos cargar el turno"

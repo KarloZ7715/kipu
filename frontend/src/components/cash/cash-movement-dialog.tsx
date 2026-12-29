@@ -1,4 +1,5 @@
 import { useOnError } from '@refinedev/core'
+import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, useRef, useState } from 'react'
 import { MoneyField } from '@/components/cash/money-field'
 import { PaperNote, ReasonField } from '@/components/inventory/form-parts'
@@ -15,7 +16,12 @@ import {
 import { FieldError } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
 import { type Approval, approvalErrors, EMPTY_APPROVAL } from '@/lib/approval'
-import { formatCop, parseCopInputToCents } from '@/lib/money'
+import {
+  CASH_OVER_LIMIT,
+  parseCashInput,
+  UNCONFIRMED_MOVEMENT_KEY,
+} from '@/lib/cash'
+import { formatCop } from '@/lib/money'
 import type { Role } from '@/lib/roles'
 import { isUnconfirmed, pinErrorMessage } from '@/lib/write-errors'
 import {
@@ -25,6 +31,8 @@ import {
   stillUnconfirmed,
   withdrawCash,
 } from '@/providers/cash-provider'
+import { getCatalogErrorStatus } from '@/providers/data-provider'
+import { getSupervisors } from '@/providers/users-provider'
 
 const MAX_REASON = 200
 
@@ -50,12 +58,14 @@ export function CashMovementDialog({
   role,
   onClose,
   onSaved,
+  finalFocus,
 }: {
   kind: 'in' | 'out'
   sessionId: string
   role: Role
   onClose: () => void
   onSaved: (message: string) => void
+  finalFocus: () => HTMLElement | null
 }) {
   const copy = COPY[kind]
   const { mutate: checkError } = useOnError()
@@ -72,12 +82,23 @@ export function CashMovementDialog({
   const amountRef = useRef<HTMLInputElement>(null)
   const reasonRef = useRef<HTMLInputElement>(null)
   const pinRef = useRef<HTMLInputElement>(null)
+  const submitRef = useRef<HTMLButtonElement>(null)
 
-  const cents = parseCopInputToCents(amount)
+  const { cents, overLimit } = parseCashInput(amount)
   const needsApproval = kind === 'out' && role === 'cashier'
+  // Shares its data with SupervisorApprovalFields.
+  const supervisors = useQuery({
+    queryKey: ['supervisors'],
+    queryFn: getSupervisors,
+    enabled: needsApproval,
+    staleTime: 0,
+    retry: false,
+  })
+  const nobodyApproves = needsApproval && supervisors.data?.length === 0
   const pinFields = approvalErrors(approval)
-  const amountError =
-    cents === null || cents === 0
+  const amountError = overLimit
+    ? CASH_OVER_LIMIT
+    : cents === null || cents === 0
       ? 'Escribe un valor mayor a $ 0. Ejemplo: 20.000'
       : undefined
   const reasonError = !reason.trim()
@@ -91,7 +112,7 @@ export function CashMovementDialog({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
-    if (pending) return
+    if (pending || nobodyApproves) return
     setSubmitted(true)
     setFormError(null)
     if (amountError || cents === null) return amountRef.current?.focus()
@@ -100,6 +121,8 @@ export function CashMovementDialog({
       return pinRef.current?.focus()
     }
 
+    // Disabling the focused field would send the focus to the page.
+    submitRef.current?.focus()
     setPending(true)
     setPinError(null)
     try {
@@ -110,6 +133,9 @@ export function CashMovementDialog({
       }
       onSaved(copy.saved)
     } catch (err) {
+      if (unconfirmed && getCatalogErrorStatus(err) === 401) {
+        sessionStorage.setItem(UNCONFIRMED_MOVEMENT_KEY, '1')
+      }
       checkError(err)
       if (isRepeatedMovement(err)) {
         onSaved(copy.saved)
@@ -137,6 +163,7 @@ export function CashMovementDialog({
       }}
     >
       <DialogContent
+        finalFocus={finalFocus}
         showCloseButton={!locked}
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"
       >
@@ -201,7 +228,13 @@ export function CashMovementDialog({
             >
               {unconfirmed ? 'Cerrar' : 'Cancelar'}
             </Button>
-            <Button type="submit" disabled={pending}>
+            <Button
+              ref={submitRef}
+              type="submit"
+              disabled={pending || nobodyApproves}
+              focusableWhenDisabled={pending}
+              className="aria-disabled:opacity-50"
+            >
               {pending && <Spinner data-icon="inline-start" />}
               {unconfirmed
                 ? 'Reintentar'
