@@ -14,7 +14,7 @@ export function useKipuToast() {
       title: string
       before: string
       after: string
-      onUndo: () => void | Promise<void>
+      onUndo?: () => void | Promise<void>
     }) => {
       const id = manager.add({
         title: params.title,
@@ -24,11 +24,11 @@ export function useKipuToast() {
           before: params.before,
           after: params.after,
         },
-        actionProps: {
+        actionProps: params.onUndo && {
           children: 'Deshacer',
           onClick: async () => {
             manager.close(id)
-            await params.onUndo()
+            await params.onUndo?.()
           },
         },
       })
