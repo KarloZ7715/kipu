@@ -273,6 +273,29 @@ export function FiscalIcon({ active = false }: { active?: boolean }) {
   )
 }
 
+/** Negocio > Descuentos: a price tag with its string. */
+export function DiscountIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M9.4 3.1 C11.8 2.9 14.2 3.2 16.6 3 C16.9 5.5 16.7 8 16.8 10.4 L10.4 16.9 C9.8 17.4 9.1 17.4 8.5 16.9 L3 11.3 C2.5 10.7 2.5 10 3 9.4 Z" />
+        <path d="M13.4 5.6 C14.1 5.6 14.5 6 14.5 6.6 C14.5 7.3 14 7.6 13.4 7.6 C12.8 7.6 12.4 7.2 12.4 6.6 C12.4 6 12.8 5.6 13.4 5.6 Z" />
+      </g>
+      <path d="M7 10.2 C8 11.1 8.9 12.1 9.9 13" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
 /** Negocio > Usuarios: two people behind the counter, one with a name badge. */
 export function UsersIcon({ active = false }: { active?: boolean }) {
   return (

@@ -5,6 +5,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import {
   AlertsIcon,
   CountIcon,
+  DiscountIcon,
   DrawerCabinetIcon,
   FiscalIcon,
   KipuLogo,
@@ -78,6 +79,7 @@ const SECTIONS: Section[] = [
         roles: ['owner'],
       },
       { to: '/negocio/usuarios', label: 'Usuarios', icon: UsersIcon },
+      { to: '/negocio/descuentos', label: 'Descuentos', icon: DiscountIcon },
     ],
   },
   {
