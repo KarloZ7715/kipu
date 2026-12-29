@@ -11,13 +11,16 @@ import (
 )
 
 type canonicalRequest struct {
-	SessionID     uuid.UUID          `json:"session_id"`
-	OccurredAt    string             `json:"occurred_at"`
-	CustomerID    *uuid.UUID         `json:"customer_id"`
-	Buyer         *canonicalBuyer    `json:"buyer"`
-	DiscountCents int64              `json:"discount_cents"`
-	Items         []canonicalItem    `json:"items"`
-	Payments      []canonicalPayment `json:"payments"`
+	SessionID     uuid.UUID       `json:"session_id"`
+	OccurredAt    string          `json:"occurred_at"`
+	CustomerID    *uuid.UUID      `json:"customer_id"`
+	Buyer         *canonicalBuyer `json:"buyer"`
+	DiscountCents int64           `json:"discount_cents"`
+	// Omitted when zero, so the hashes of sales without percentages stay as
+	// they were before percentages existed.
+	DiscountBps int64              `json:"discount_bps,omitempty"`
+	Items       []canonicalItem    `json:"items"`
+	Payments    []canonicalPayment `json:"payments"`
 }
 
 type canonicalBuyer struct {
@@ -31,6 +34,7 @@ type canonicalItem struct {
 	PresentationID uuid.UUID       `json:"presentation_id"`
 	QtyMilli       int64           `json:"qty_milli"`
 	DiscountCents  int64           `json:"discount_cents"`
+	DiscountBps    int64           `json:"discount_bps,omitempty"`
 	Picks          []canonicalPick `json:"picks"`
 }
 
@@ -47,14 +51,16 @@ type canonicalPayment struct {
 }
 
 // computeRequestHash returns the 32-byte SHA-256 digest of the canonical
-// semantic fields of a CreateSale request. Supervisor approval (PIN) is
-// intentionally excluded so retries with or without a fresh PIN match.
+// semantic fields of a CreateSale request. Supervisor approval (PIN) and the
+// total the client expected are intentionally excluded: neither is part of the
+// sale, so retries with or without them match.
 func computeRequestHash(in normalizedSaleInput) ([]byte, error) {
 	c := canonicalRequest{
 		SessionID:     in.sessionID,
 		OccurredAt:    in.clientOccurredAt,
 		CustomerID:    in.customerID,
 		DiscountCents: in.discountCents,
+		DiscountBps:   in.discountBps,
 		Items:         make([]canonicalItem, len(in.items)),
 		Payments:      make([]canonicalPayment, len(in.payments)),
 	}
@@ -78,6 +84,7 @@ func computeRequestHash(in normalizedSaleInput) ([]byte, error) {
 			PresentationID: it.presentationID,
 			QtyMilli:       it.qtyMilli,
 			DiscountCents:  it.discountCents,
+			DiscountBps:    it.discountBps,
 			Picks:          picks,
 		}
 	}

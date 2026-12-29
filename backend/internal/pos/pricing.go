@@ -164,6 +164,58 @@ func CalculateDiscountedSale(regime TaxRegime, lines []LineInput, saleDiscountCe
 	return out, nil
 }
 
+// PercentCents returns bps of amountCents, rounded half up to a cent.
+func PercentCents(amountCents, bps int64) (int64, error) {
+	return mulDivHalfUp(amountCents, bps, RateScale)
+}
+
+// SalePercentCents returns bps of what lines cost after their own discounts:
+// the discount to give CalculateDiscountedSale for a percentage off the sale.
+func SalePercentCents(lines []LineInput, bps int64) (int64, error) {
+	var total int64
+	for i, line := range lines {
+		gross, err := checkLine(line)
+		if err != nil {
+			return 0, fmt.Errorf("line %d: %w", i, err)
+		}
+		if total, err = addChecked(total, gross-line.DiscountCents); err != nil {
+			return 0, err
+		}
+	}
+	return PercentCents(total, bps)
+}
+
+// WithinDiscountLimit reports whether no line of totals has more than limitBps
+// off its list price, between its own discount and its share of the sale's. It
+// looks at each line because giving one product away is a small discount on a
+// large sale. A line's own discount may reach the limit rounded to a cent, as a
+// percentage does. Only a share of the sale's discount may take the line less
+// than one and a half cents over: a percentage off the sale rounds up by up to
+// half a cent, and splitting it rounds a share up by less than one more.
+func WithinDiscountLimit(lines []LineInput, totals SaleTotals, limitBps int64) bool {
+	twice := big.NewInt(2 * RateScale)
+	tolerance := big.NewInt(3 * RateScale)
+	for i, lt := range totals.Lines {
+		own, err := PercentCents(lt.GrossCents, limitBps)
+		if err != nil || lines[i].DiscountCents > own {
+			return false
+		}
+		if lt.SaleDiscountCents == 0 {
+			continue
+		}
+		if limitBps == 0 {
+			return false
+		}
+		discount := new(big.Int).Add(big.NewInt(lines[i].DiscountCents), big.NewInt(lt.SaleDiscountCents))
+		// discount < gross * limitBps / RateScale + 1.5, without rounding.
+		allowed := new(big.Int).Mul(big.NewInt(lt.GrossCents), big.NewInt(2*limitBps))
+		if discount.Mul(discount, twice).Cmp(allowed.Add(allowed, tolerance)) >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // LineAmountCents returns quantity times unit price, rounded half up to a
 // cent, as PostgreSQL rounds round(quantity * price).
 func LineAmountCents(qtyMilli, unitPriceCents int64) (int64, error) {
