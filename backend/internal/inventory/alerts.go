@@ -173,10 +173,13 @@ type StockAlerts struct {
 	LowCount      int64
 	// ProductsWithMinStock is zero when low stock cannot be detected yet.
 	ProductsWithMinStock int64
+	// ExpiredCount is the lot balances with stock whose lot already expired.
+	ExpiredCount int64
 }
 
-// GetStockAlerts counts the rows of ListNegativeStock and ListLowStock, and the
-// active products that have a minimum.
+// GetStockAlerts counts the rows of ListNegativeStock and ListLowStock, the
+// active products that have a minimum, and the expired rows of
+// ListExpiringBatches, inactive products included.
 func GetStockAlerts(ctx context.Context, db database.Beginner, tenantID uuid.UUID) (StockAlerts, error) {
 	var alerts StockAlerts
 	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
@@ -190,6 +193,13 @@ func GetStockAlerts(ctx context.Context, db database.Beginner, tenantID uuid.UUI
 		}
 		if alerts.ProductsWithMinStock, err = q.CountProductsWithMinStock(ctx, tenantID); err != nil {
 			return fmt.Errorf("inventory: count products with a minimum: %w", err)
+		}
+		// Within -1 days means expired before today. Sharing the query keeps
+		// this count equal to the expired rows that list returns.
+		if alerts.ExpiredCount, err = q.CountExpiringBatches(ctx, store.CountExpiringBatchesParams{
+			TenantID: tenantID, WithinDays: -1, IncludeExpired: true,
+		}); err != nil {
+			return fmt.Errorf("inventory: count expired lots: %w", err)
 		}
 		return nil
 	})

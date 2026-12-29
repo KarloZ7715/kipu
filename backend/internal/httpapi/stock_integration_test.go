@@ -487,6 +487,88 @@ func TestStockAlerts(t *testing.T) {
 	}
 }
 
+// expired_count must equal the expired rows of GET /inventory/expiring-batches.
+func TestStockAlertsExpiredCount(t *testing.T) {
+	s := newCostShop(t)
+	s.setLots(t, true)
+	warehouse := s.cookies[auth.RoleWarehouse]
+	second := s.addLocation(t, "Second")
+	tracked := func(name string) uuid.UUID {
+		t.Helper()
+		return s.createProduct(t, s.owner, map[string]any{"name": name, "requires_lot": true}).ID
+	}
+	// lot registers a lot that expires `days` from the business date, with a
+	// balance at each location given.
+	lot := func(product uuid.UUID, code string, days int, balances map[uuid.UUID]int) {
+		t.Helper()
+		id := uuid.New()
+		if err := database.WithTenant(s.ctx, s.tx, s.tenantA, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(s.ctx, `INSERT INTO inventory_batches (tenant_id, id, product_id, lot_code, expires_on, created_by)
+				VALUES ($1, $2, $3, $4, business_date(now()) + $5::integer, $6)`,
+				s.tenantA, id, product, code, days, s.ownerAID); err != nil {
+				return err
+			}
+			for location, quantity := range balances {
+				if _, err := tx.Exec(s.ctx, `INSERT INTO stock_balances (tenant_id, location_id, product_id, batch_id, quantity)
+					VALUES ($1, $2, $3, $4, $5)`, s.tenantA, location, product, id, quantity); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want int64) {
+		t.Helper()
+		var alerts struct {
+			Expired int64 `json:"expired_count"`
+		}
+		s.cash(t, http.MethodGet, "/inventory/stock-alerts", nil, warehouse, http.StatusOK, &alerts)
+		var page struct {
+			Items []ExpiringBatchBody `json:"items"`
+		}
+		s.cash(t, http.MethodGet, "/inventory/expiring-batches?within_days=0", nil, warehouse, http.StatusOK, &page)
+		var listed int64
+		for _, item := range page.Items {
+			if item.DaysLeft < 0 {
+				listed++
+			}
+		}
+		if alerts.Expired != want || listed != want {
+			t.Errorf("expired_count = %d, listed = %d, want %d", alerts.Expired, listed, want)
+		}
+	}
+
+	check(0)
+	active := tracked("Active")
+	lot(active, "OLD", -1, map[uuid.UUID]int{s.location: 4, second: 2})
+	lot(active, "EMPTY", -30, map[uuid.UUID]int{s.location: 0})
+	// A lot is sellable through the whole of its expiry date.
+	lot(active, "TODAY", 0, map[uuid.UUID]int{s.location: 5})
+	lot(active, "LATER", 40, map[uuid.UUID]int{s.location: 5})
+	check(2)
+
+	// Inactive products keep their expired stock on the list, so they count.
+	inactive := tracked("Inactive")
+	lot(inactive, "GONE", -2, map[uuid.UUID]int{s.location: 1})
+	if err := database.WithTenant(s.ctx, s.tx, s.tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(s.ctx, "UPDATE products SET is_active = false WHERE id = $1", inactive)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(3)
+
+	var other struct {
+		Expired int64 `json:"expired_count"`
+	}
+	s.cash(t, http.MethodGet, "/inventory/stock-alerts", nil, s.other, http.StatusOK, &other)
+	if other.Expired != 0 {
+		t.Errorf("tenant B expired_count = %d, want 0", other.Expired)
+	}
+}
+
 func TestReplaysOutliveLotTrackingChanges(t *testing.T) {
 	s := newCostShop(t)
 	s.setLots(t, true)
