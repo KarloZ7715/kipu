@@ -44,6 +44,7 @@ type entry struct {
 	// the balance's average cost and leaves it unchanged.
 	unitCostMicros *int64
 	reason         *string
+	reasonCode     *string
 	authorizedBy   *uuid.UUID
 }
 
@@ -125,6 +126,7 @@ func (l ledger) write(ctx context.Context, b *balance, e entry, unitCost, avg in
 		SourceType:    &sourceType,
 		SourceID:      l.source.ID,
 		Reason:        e.reason,
+		ReasonCode:    e.reasonCode,
 		BalanceAfter:  toNumeric(next, qtyExp),
 		AvgCostBefore: toNumeric(b.avgMicros, costExp),
 		AvgCostAfter:  toNumeric(avg, costExp),

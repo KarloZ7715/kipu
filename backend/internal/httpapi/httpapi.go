@@ -88,6 +88,7 @@ func newAPI(db auth.DB, sessions *scs.SessionManager, opts ...Option) (huma.API,
 	registerCatalog(api, db)
 	registerCatalogImport(api, db)
 	registerInventory(api, db)
+	registerStock(api, db)
 	registerPurchasing(api, db)
 	registerFiscal(api, db)
 	registerCash(api, db)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,7 +37,10 @@ type BatchDisposalInput struct {
 	Kind       DisposalKind
 	// QtyMilli is positive, in thousandths of the product's base unit.
 	QtyMilli int64
-	Reason   string
+	// ReasonCode is optional, and only for a writeoff.
+	ReasonCode ReasonCode
+	// Reason is required without a ReasonCode.
+	Reason string
 }
 
 // BatchDisposalResult is a recorded disposal.
@@ -45,8 +49,8 @@ type BatchDisposalResult struct {
 	ProductID         uuid.UUID
 	UnitCostMicros    int64
 	BalanceAfterMilli int64
-	// Reason is the given one without surrounding spaces.
-	Reason       string
+	// Reason is the given one without surrounding spaces, or nil.
+	Reason       *string
 	AuthorizedBy uuid.UUID
 	CreatedAt    time.Time
 }
@@ -66,6 +70,17 @@ func ValidateBatchDisposalInput(in BatchDisposalInput) error {
 	case in.QtyMilli <= 0 || in.QtyMilli > maxQtyMilli:
 		return &ValidationError{Field: "quantity", Message: "must be positive and in range"}
 	}
+	if in.ReasonCode != "" {
+		if in.Kind != DisposalWriteoff {
+			return &ValidationError{Field: "reason_code", Message: "is only for write-offs"}
+		}
+		if err := checkReasonCode(in.ReasonCode, MovementWriteoff, true, false); err != nil {
+			return err
+		}
+		if strings.TrimSpace(in.Reason) == "" {
+			return nil
+		}
+	}
 	if _, problem := cleanReason(in.Reason); problem != "" {
 		return &ValidationError{Field: "reason", Message: problem}
 	}
@@ -84,7 +99,13 @@ func DisposeBatch(ctx context.Context, db database.Beginner, approval auth.Appro
 	if err := ValidateBatchDisposalInput(in); err != nil {
 		return BatchDisposalResult{}, err
 	}
-	reason, _ := cleanReason(in.Reason)
+	var reason, reasonCode *string
+	if text := strings.TrimSpace(in.Reason); text != "" {
+		reason = &text
+	}
+	if in.ReasonCode != "" {
+		reasonCode = ptrTo(string(in.ReasonCode))
+	}
 	source, movementType := SourceAdjustment, MovementWriteoff
 	if in.Kind == DisposalSupplierReturn {
 		source, movementType = SourceSupplierReturn, MovementAdjustmentOut
@@ -124,6 +145,9 @@ func DisposeBatch(ctx context.Context, db database.Beginner, approval auth.Appro
 		if exists {
 			return ErrDuplicateDisposalID
 		}
+		if in.ReasonCode == ReasonExpired && !batch.IsExpired {
+			return &ValidationError{Field: "reason_code", Message: "is only for an expired lot"}
+		}
 		authorizedBy, err := approval.Confirm(ctx, tx)
 		if err != nil {
 			return err
@@ -131,7 +155,7 @@ func DisposeBatch(ctx context.Context, db database.Beginner, approval auth.Appro
 
 		movement, err := l.record(ctx, b, entry{
 			id: &in.ID, typ: movementType, qtyMilli: -in.QtyMilli,
-			reason: &reason, authorizedBy: &authorizedBy,
+			reason: reason, reasonCode: reasonCode, authorizedBy: &authorizedBy,
 		})
 		if violates(err, "inventory_movements_pkey") {
 			return ErrDuplicateDisposalID

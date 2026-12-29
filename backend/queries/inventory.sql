@@ -8,13 +8,14 @@
 INSERT INTO inventory_movements (
     tenant_id, id, location_id, product_id, batch_id, movement_type,
     quantity_delta, unit_cost, created_by, authorized_by,
-    source_type, source_id, reason, balance_after, avg_cost_before, avg_cost_after
+    source_type, source_id, reason, reason_code, balance_after, avg_cost_before, avg_cost_after
 )
 VALUES (
     sqlc.arg(tenant_id), COALESCE(sqlc.narg(id)::uuid, gen_random_uuid()),
     sqlc.arg(location_id), sqlc.arg(product_id), sqlc.narg(batch_id), sqlc.arg(movement_type),
     sqlc.arg(quantity_delta), sqlc.arg(unit_cost), sqlc.arg(created_by), sqlc.narg(authorized_by),
-    sqlc.narg(source_type), sqlc.narg(source_id), sqlc.narg(reason), sqlc.arg(balance_after),
+    sqlc.narg(source_type), sqlc.narg(source_id), sqlc.narg(reason), sqlc.narg(reason_code),
+    sqlc.arg(balance_after),
     sqlc.narg(avg_cost_before), sqlc.narg(avg_cost_after)
 )
 RETURNING *;
@@ -24,6 +25,22 @@ SELECT EXISTS (
     SELECT 1 FROM inventory_movements
     WHERE tenant_id = $1 AND id = $2
 );
+
+-- name: GetMovement :one
+SELECT * FROM inventory_movements
+WHERE tenant_id = $1 AND id = $2;
+
+-- LatestStockVersion identifies the last change to a balance's quantity: cost
+-- adjustments are left out. Run it in a statement after LockStockBalance.
+-- name: LatestStockVersion :one
+SELECT id FROM inventory_movements
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND product_id = sqlc.arg(product_id)
+  AND location_id = sqlc.arg(location_id)
+  AND batch_id IS NOT DISTINCT FROM sqlc.narg(batch_id)
+  AND movement_type <> 'cost_adjustment'
+ORDER BY seq DESC
+LIMIT 1;
 
 -- name: BatchCreateMovements :batchexec
 INSERT INTO inventory_movements (
@@ -53,6 +70,7 @@ SELECT m.id,
        m.source_type,
        m.source_id,
        m.reason,
+       m.reason_code,
        m.created_by,
        u.full_name AS created_by_name,
        m.authorized_by,
@@ -434,7 +452,9 @@ SELECT sb.location_id,
        b.created_at AS batch_created_at,
        COALESCE(b.expires_on < business_date(now()), false)::boolean AS is_expired,
        sb.quantity,
-       sb.avg_cost
+       sb.avg_cost,
+       -- The same rule as LatestStockVersion, read with the quantity it versions.
+       v.id AS stock_version
 FROM stock_balances AS sb
 JOIN products AS p
     ON p.tenant_id = sb.tenant_id AND p.id = sb.product_id
@@ -442,6 +462,19 @@ JOIN locations AS l
     ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
 LEFT JOIN inventory_batches AS b
     ON b.tenant_id = sb.tenant_id AND b.id = sb.batch_id
+LEFT JOIN LATERAL (
+    SELECT m.id FROM inventory_movements AS m
+    WHERE m.tenant_id = sb.tenant_id
+      AND m.product_id = sb.product_id
+      AND m.location_id = sb.location_id
+      AND m.batch_id IS NOT DISTINCT FROM sb.batch_id
+      AND m.movement_type <> 'cost_adjustment'
+    ORDER BY m.seq DESC
+    LIMIT 1
+) AS latest ON true
+-- Joining the table again is what makes sqlc type stock_version as nullable.
+LEFT JOIN inventory_movements AS v
+    ON v.tenant_id = sb.tenant_id AND v.id = latest.id
 WHERE sb.tenant_id = sqlc.arg(tenant_id)
   AND sb.product_id = sqlc.arg(product_id)
   AND (sqlc.narg(location_id)::uuid IS NULL OR sb.location_id = sqlc.narg(location_id)::uuid)

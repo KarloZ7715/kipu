@@ -78,6 +78,7 @@ type KardexMovement struct {
 	QuantityDelta string
 	BalanceAfter  string
 	Reason        *string
+	ReasonCode    *string
 	CreatedBy     uuid.UUID
 	CreatedByName string
 	// LotCode and BatchExpiresOn (YYYY-MM-DD) are set when BatchID is.
@@ -335,6 +336,7 @@ func ListProductMovements(
 				QuantityDelta: qtyDelta,
 				BalanceAfter:  balAfter,
 				Reason:        r.Reason,
+				ReasonCode:    r.ReasonCode,
 				CreatedBy:     r.CreatedBy,
 				CreatedByName: r.CreatedByName,
 

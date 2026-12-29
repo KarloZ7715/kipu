@@ -63,11 +63,14 @@ const (
 	SourceSupplierReturn SourceType = "supplier_return"
 	// SourcePurchaseReversal undoes a purchase. See ReversePurchase.
 	SourcePurchaseReversal SourceType = "purchase_reversal"
+	// SourceCount applies the difference found by a physical count. See
+	// CountStock.
+	SourceCount SourceType = "count"
 )
 
 // Source identifies the document or operation that caused a batch of
-// movements. ID is required for SourcePurchase, SourcePurchaseReversal, and
-// SourceSale, must be nil for SourceCatalogImport, SourceLotAssignment, and
+// movements. ID is required for SourcePurchase, SourcePurchaseReversal,
+// SourceSale, and SourceCount, must be nil for SourceCatalogImport, SourceLotAssignment, and
 // SourceSupplierReturn, and is optional for SourceAdjustment.
 type Source struct {
 	Type SourceType
@@ -79,7 +82,7 @@ func (s Source) validate() error {
 		return fmt.Errorf("%w: source_id must be nil or non-zero", ErrInvalidMovement)
 	}
 	switch s.Type {
-	case SourcePurchase, SourcePurchaseReversal, SourceSale:
+	case SourcePurchase, SourcePurchaseReversal, SourceSale, SourceCount:
 		if s.ID == nil {
 			return fmt.Errorf("%w: %s requires source_id", ErrInvalidMovement, s.Type)
 		}
@@ -134,8 +137,8 @@ var (
 	// ErrNoPrincipal is returned when the context has no authenticated user to
 	// record as the movements' author.
 	ErrNoPrincipal = errors.New("inventory: no authenticated user in context")
-	// ErrForbidden is returned when the user's role cannot correct costs.
-	ErrForbidden = errors.New("inventory: only an owner or admin can correct costs")
+	// ErrForbidden is returned when the user's role cannot do the operation.
+	ErrForbidden = errors.New("inventory: the user's role does not allow this")
 	// ErrInvalidMovement is returned for a movement with an unknown type, a
 	// quantity whose sign does not match its type, or a value out of range.
 	ErrInvalidMovement = errors.New("inventory: invalid movement")
@@ -317,6 +320,8 @@ func ApplyMovements(ctx context.Context, tx pgx.Tx, source Source, movements []M
 		return nil, fmt.Errorf("%w: a supplier return needs an approval", ErrInvalidMovement)
 	case SourcePurchaseReversal:
 		return nil, fmt.Errorf("%w: a purchase is reversed as a whole", ErrInvalidMovement)
+	case SourceCount:
+		return nil, fmt.Errorf("%w: a count is recorded with its adjustment", ErrInvalidMovement)
 	}
 	reasons := make([]*string, len(movements))
 	for i, m := range movements {

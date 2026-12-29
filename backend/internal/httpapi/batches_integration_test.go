@@ -397,7 +397,7 @@ func TestDisposeBatch(t *testing.T) {
 		var got BatchDisposalBody
 		body := env.cash(t, http.MethodPost, path, request, cookies[role], http.StatusCreated, &got)
 		if got.ID != request["id"] || got.ProductID != s.product || got.BatchID != s.expired || got.LocationID != s.location ||
-			got.Kind != kind || got.Quantity != "1.000" || got.BalanceAfter != left[i] || got.Reason != "Vencido" ||
+			got.Kind != kind || got.Quantity != "1.000" || got.BalanceAfter != left[i] || got.Reason == nil || *got.Reason != "Vencido" ||
 			got.AuthorizedBy != supervisor || got.CreatedAt.IsZero() {
 			t.Errorf("%s disposal = %+v", role, got)
 		}

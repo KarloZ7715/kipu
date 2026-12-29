@@ -111,16 +111,17 @@ const createMovement = `-- name: CreateMovement :one
 INSERT INTO inventory_movements (
     tenant_id, id, location_id, product_id, batch_id, movement_type,
     quantity_delta, unit_cost, created_by, authorized_by,
-    source_type, source_id, reason, balance_after, avg_cost_before, avg_cost_after
+    source_type, source_id, reason, reason_code, balance_after, avg_cost_before, avg_cost_after
 )
 VALUES (
     $1, COALESCE($2::uuid, gen_random_uuid()),
     $3, $4, $5, $6,
     $7, $8, $9, $10,
     $11, $12, $13, $14,
-    $15, $16
+    $15,
+    $16, $17
 )
-RETURNING tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at, seq, source_type, source_id, reason, balance_after, avg_cost_after, authorized_by, avg_cost_before
+RETURNING tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at, seq, source_type, source_id, reason, balance_after, avg_cost_after, authorized_by, avg_cost_before, reason_code
 `
 
 type CreateMovementParams struct {
@@ -137,6 +138,7 @@ type CreateMovementParams struct {
 	SourceType    *string
 	SourceID      *uuid.UUID
 	Reason        *string
+	ReasonCode    *string
 	BalanceAfter  pgtype.Numeric
 	AvgCostBefore pgtype.Numeric
 	AvgCostAfter  pgtype.Numeric
@@ -161,6 +163,7 @@ func (q *Queries) CreateMovement(ctx context.Context, arg CreateMovementParams) 
 		arg.SourceType,
 		arg.SourceID,
 		arg.Reason,
+		arg.ReasonCode,
 		arg.BalanceAfter,
 		arg.AvgCostBefore,
 		arg.AvgCostAfter,
@@ -185,6 +188,7 @@ func (q *Queries) CreateMovement(ctx context.Context, arg CreateMovementParams) 
 		&i.AvgCostAfter,
 		&i.AuthorizedBy,
 		&i.AvgCostBefore,
+		&i.ReasonCode,
 	)
 	return i, err
 }
@@ -305,6 +309,75 @@ func (q *Queries) GetInventoryBatchByLot(ctx context.Context, arg GetInventoryBa
 	return i, err
 }
 
+const getMovement = `-- name: GetMovement :one
+SELECT tenant_id, id, location_id, product_id, batch_id, movement_type, quantity_delta, unit_cost, created_by, created_at, seq, source_type, source_id, reason, balance_after, avg_cost_after, authorized_by, avg_cost_before, reason_code FROM inventory_movements
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetMovementParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetMovement(ctx context.Context, arg GetMovementParams) (InventoryMovement, error) {
+	row := q.db.QueryRow(ctx, getMovement, arg.TenantID, arg.ID)
+	var i InventoryMovement
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.LocationID,
+		&i.ProductID,
+		&i.BatchID,
+		&i.MovementType,
+		&i.QuantityDelta,
+		&i.UnitCost,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.Seq,
+		&i.SourceType,
+		&i.SourceID,
+		&i.Reason,
+		&i.BalanceAfter,
+		&i.AvgCostAfter,
+		&i.AuthorizedBy,
+		&i.AvgCostBefore,
+		&i.ReasonCode,
+	)
+	return i, err
+}
+
+const latestStockVersion = `-- name: LatestStockVersion :one
+SELECT id FROM inventory_movements
+WHERE tenant_id = $1
+  AND product_id = $2
+  AND location_id = $3
+  AND batch_id IS NOT DISTINCT FROM $4
+  AND movement_type <> 'cost_adjustment'
+ORDER BY seq DESC
+LIMIT 1
+`
+
+type LatestStockVersionParams struct {
+	TenantID   uuid.UUID
+	ProductID  uuid.UUID
+	LocationID uuid.UUID
+	BatchID    *uuid.UUID
+}
+
+// LatestStockVersion identifies the last change to a balance's quantity: cost
+// adjustments are left out. Run it in a statement after LockStockBalance.
+func (q *Queries) LatestStockVersion(ctx context.Context, arg LatestStockVersionParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, latestStockVersion,
+		arg.TenantID,
+		arg.ProductID,
+		arg.LocationID,
+		arg.BatchID,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const listExpiringBatches = `-- name: ListExpiringBatches :many
 SELECT b.id AS batch_id,
        b.lot_code,
@@ -404,7 +477,9 @@ SELECT sb.location_id,
        b.created_at AS batch_created_at,
        COALESCE(b.expires_on < business_date(now()), false)::boolean AS is_expired,
        sb.quantity,
-       sb.avg_cost
+       sb.avg_cost,
+       -- The same rule as LatestStockVersion, read with the quantity it versions.
+       v.id AS stock_version
 FROM stock_balances AS sb
 JOIN products AS p
     ON p.tenant_id = sb.tenant_id AND p.id = sb.product_id
@@ -412,6 +487,18 @@ JOIN locations AS l
     ON l.tenant_id = sb.tenant_id AND l.id = sb.location_id
 LEFT JOIN inventory_batches AS b
     ON b.tenant_id = sb.tenant_id AND b.id = sb.batch_id
+LEFT JOIN LATERAL (
+    SELECT m.id FROM inventory_movements AS m
+    WHERE m.tenant_id = sb.tenant_id
+      AND m.product_id = sb.product_id
+      AND m.location_id = sb.location_id
+      AND m.batch_id IS NOT DISTINCT FROM sb.batch_id
+      AND m.movement_type <> 'cost_adjustment'
+    ORDER BY m.seq DESC
+    LIMIT 1
+) AS latest ON true
+LEFT JOIN inventory_movements AS v
+    ON v.tenant_id = sb.tenant_id AND v.id = latest.id
 WHERE sb.tenant_id = $1
   AND sb.product_id = $2
   AND ($3::uuid IS NULL OR sb.location_id = $3::uuid)
@@ -435,10 +522,12 @@ type ListProductBatchesRow struct {
 	IsExpired      bool
 	Quantity       pgtype.Numeric
 	AvgCost        pgtype.Numeric
+	StockVersion   *uuid.UUID
 }
 
 // ListProductBatches returns one row per lot and location. A lot-tracked
 // product may keep an empty balance without a lot from before; it is left out.
+// Joining the table again is what makes sqlc type stock_version as nullable.
 func (q *Queries) ListProductBatches(ctx context.Context, arg ListProductBatchesParams) ([]ListProductBatchesRow, error) {
 	rows, err := q.db.Query(ctx, listProductBatches, arg.TenantID, arg.ProductID, arg.LocationID)
 	if err != nil {
@@ -458,6 +547,7 @@ func (q *Queries) ListProductBatches(ctx context.Context, arg ListProductBatches
 			&i.IsExpired,
 			&i.Quantity,
 			&i.AvgCost,
+			&i.StockVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -542,6 +632,7 @@ SELECT m.id,
        m.source_type,
        m.source_id,
        m.reason,
+       m.reason_code,
        m.created_by,
        u.full_name AS created_by_name,
        m.authorized_by,
@@ -608,6 +699,7 @@ type ListProductMovementsRow struct {
 	SourceType            *string
 	SourceID              *uuid.UUID
 	Reason                *string
+	ReasonCode            *string
 	CreatedBy             uuid.UUID
 	CreatedByName         string
 	AuthorizedBy          *uuid.UUID
@@ -657,6 +749,7 @@ func (q *Queries) ListProductMovements(ctx context.Context, arg ListProductMovem
 			&i.SourceType,
 			&i.SourceID,
 			&i.Reason,
+			&i.ReasonCode,
 			&i.CreatedBy,
 			&i.CreatedByName,
 			&i.AuthorizedBy,
