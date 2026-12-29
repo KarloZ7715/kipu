@@ -199,26 +199,31 @@ func registerCash(api huma.API, db database.Beginner) {
 		if _, err := mustPrincipal(ctx); err != nil {
 			return nil, err
 		}
-		movement, err := cash.Withdraw(ctx, db, input.ID, cash.Withdrawal{
+		return cashMovementOutput(cash.Withdraw(ctx, db, input.ID, cash.Withdrawal{
 			ID:          input.Body.ID,
 			AmountCents: input.Body.AmountCents,
 			Reason:      input.Body.Reason,
 			Approval:    (*cash.SupervisorPIN)(input.Body.Approval),
-		})
-		if err != nil {
-			return nil, mapCashError(err)
-		}
-		return &CashMovementOutput{Body: CashMovementBody{
-			ID:           movement.ID,
-			SessionID:    movement.SessionID,
-			MovementType: movement.MovementType,
-			AmountCents:  movement.AmountCents,
-			Reason:       movement.Reason,
-			CreatedBy:    movement.CreatedBy,
-			AuthorizedBy: movement.AuthorizedBy,
-			CreatedAt:    movement.CreatedAt,
-		}}, nil
+		}))
 	})
+
+	registerCashClosing(api, db)
+}
+
+func cashMovementOutput(movement cash.Movement, err error) (*CashMovementOutput, error) {
+	if err != nil {
+		return nil, mapCashError(err)
+	}
+	return &CashMovementOutput{Body: CashMovementBody{
+		ID:           movement.ID,
+		SessionID:    movement.SessionID,
+		MovementType: movement.MovementType,
+		AmountCents:  movement.AmountCents,
+		Reason:       movement.Reason,
+		CreatedBy:    movement.CreatedBy,
+		AuthorizedBy: movement.AuthorizedBy,
+		CreatedAt:    movement.CreatedAt,
+	}}, nil
 }
 
 func cashRegisterOutput(r cash.Register, err error) (*CashRegisterOutput, error) {
@@ -266,6 +271,8 @@ func mapCashError(err error) error {
 		return huma.Error404NotFound("cash session not found")
 	case errors.Is(err, cash.ErrSessionClosed):
 		return huma.Error409Conflict("cash session is closed")
+	case errors.Is(err, cash.ErrSessionNotClosed):
+		return huma.Error409Conflict("cash session is still open")
 	case errors.Is(err, cash.ErrDuplicateMovement):
 		const msg = "cash movement already exists"
 		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.id", Message: msg})

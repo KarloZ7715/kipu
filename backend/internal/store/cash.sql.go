@@ -30,6 +30,55 @@ func (q *Queries) CashMovementExists(ctx context.Context, arg CashMovementExists
 	return exists, err
 }
 
+const closeCashSession = `-- name: CloseCashSession :exec
+UPDATE cash_register_sessions
+SET expected_cash_cents = $1::bigint,
+    counted_cash_cents  = $2::bigint,
+    discrepancy_cents   = $2::bigint - $1::bigint,
+    closed_by           = $3::uuid,
+    closed_at           = clock_timestamp()
+WHERE tenant_id = $4 AND id = $5
+`
+
+type CloseCashSessionParams struct {
+	ExpectedCashCents int64
+	CountedCashCents  int64
+	ClosedBy          uuid.UUID
+	TenantID          uuid.UUID
+	ID                uuid.UUID
+}
+
+// CloseCashSession uses the clock instead of now(), which is when the
+// transaction started: a sale it waited for would look later than the closing.
+func (q *Queries) CloseCashSession(ctx context.Context, arg CloseCashSessionParams) error {
+	_, err := q.db.Exec(ctx, closeCashSession,
+		arg.ExpectedCashCents,
+		arg.CountedCashCents,
+		arg.ClosedBy,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
+}
+
+const countCashSessions = `-- name: CountCashSessions :one
+SELECT count(*) FROM cash_register_sessions
+WHERE tenant_id = $1
+  AND ($2::uuid IS NULL OR register_id = $2::uuid)
+`
+
+type CountCashSessionsParams struct {
+	TenantID   uuid.UUID
+	RegisterID *uuid.UUID
+}
+
+func (q *Queries) CountCashSessions(ctx context.Context, arg CountCashSessionsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countCashSessions, arg.TenantID, arg.RegisterID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createCashMovement = `-- name: CreateCashMovement :one
 INSERT INTO cash_movements (
     tenant_id, id, session_id, movement_type, amount_cents, reason, created_by, authorized_by
@@ -151,6 +200,38 @@ func (q *Queries) CreateCashSession(ctx context.Context, arg CreateCashSessionPa
 		&i.DiscrepancyCents,
 		&i.ClosedBy,
 		&i.ClosedAt,
+	)
+	return i, err
+}
+
+const createCashSessionNote = `-- name: CreateCashSessionNote :one
+INSERT INTO cash_session_notes (tenant_id, session_id, note, created_by)
+VALUES ($1, $2, $3, $4)
+RETURNING tenant_id, id, session_id, note, created_by, created_at
+`
+
+type CreateCashSessionNoteParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+	Note      string
+	CreatedBy uuid.UUID
+}
+
+func (q *Queries) CreateCashSessionNote(ctx context.Context, arg CreateCashSessionNoteParams) (CashSessionNote, error) {
+	row := q.db.QueryRow(ctx, createCashSessionNote,
+		arg.TenantID,
+		arg.SessionID,
+		arg.Note,
+		arg.CreatedBy,
+	)
+	var i CashSessionNote
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.SessionID,
+		&i.Note,
+		&i.CreatedBy,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -277,6 +358,278 @@ func (q *Queries) ListCashRegisters(ctx context.Context, arg ListCashRegistersPa
 	return items, nil
 }
 
+const listCashSessionNotes = `-- name: ListCashSessionNotes :many
+SELECT n.id, n.note, n.created_at, u.full_name AS created_by_name
+FROM cash_session_notes AS n
+JOIN users AS u ON u.tenant_id = n.tenant_id AND u.id = n.created_by
+WHERE n.tenant_id = $1 AND n.session_id = $2
+ORDER BY n.created_at, n.id
+`
+
+type ListCashSessionNotesParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+}
+
+type ListCashSessionNotesRow struct {
+	ID            uuid.UUID
+	Note          string
+	CreatedAt     time.Time
+	CreatedByName string
+}
+
+func (q *Queries) ListCashSessionNotes(ctx context.Context, arg ListCashSessionNotesParams) ([]ListCashSessionNotesRow, error) {
+	rows, err := q.db.Query(ctx, listCashSessionNotes, arg.TenantID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCashSessionNotesRow{}
+	for rows.Next() {
+		var i ListCashSessionNotesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Note,
+			&i.CreatedAt,
+			&i.CreatedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCashSessions = `-- name: ListCashSessions :many
+SELECT s.id, s.register_id, r.code AS register_code, r.name AS register_name,
+       s.opened_at, o.full_name AS opened_by_name, s.closed_at, c.full_name AS closed_by_name,
+       s.opening_cash_cents, s.expected_cash_cents, s.counted_cash_cents, s.discrepancy_cents
+FROM cash_register_sessions AS s
+JOIN cash_registers AS r ON r.tenant_id = s.tenant_id AND r.id = s.register_id
+JOIN users AS o ON o.tenant_id = s.tenant_id AND o.id = s.opened_by
+LEFT JOIN users AS c ON c.tenant_id = s.tenant_id AND c.id = s.closed_by
+WHERE s.tenant_id = $1
+  AND ($2::uuid IS NULL OR s.register_id = $2::uuid)
+  AND ($3::uuid IS NULL OR s.id = $3::uuid)
+ORDER BY s.opened_at DESC, s.id DESC
+LIMIT $5 OFFSET $4
+`
+
+type ListCashSessionsParams struct {
+	TenantID   uuid.UUID
+	RegisterID *uuid.UUID
+	SessionID  *uuid.UUID
+	RowOffset  int32
+	RowLimit   int32
+}
+
+type ListCashSessionsRow struct {
+	ID                uuid.UUID
+	RegisterID        uuid.UUID
+	RegisterCode      string
+	RegisterName      string
+	OpenedAt          time.Time
+	OpenedByName      string
+	ClosedAt          *time.Time
+	ClosedByName      *string
+	OpeningCashCents  int64
+	ExpectedCashCents *int64
+	CountedCashCents  *int64
+	DiscrepancyCents  *int64
+}
+
+// ListCashSessions returns sessions newest first, or only session_id when set.
+func (q *Queries) ListCashSessions(ctx context.Context, arg ListCashSessionsParams) ([]ListCashSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listCashSessions,
+		arg.TenantID,
+		arg.RegisterID,
+		arg.SessionID,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCashSessionsRow{}
+	for rows.Next() {
+		var i ListCashSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RegisterID,
+			&i.RegisterCode,
+			&i.RegisterName,
+			&i.OpenedAt,
+			&i.OpenedByName,
+			&i.ClosedAt,
+			&i.ClosedByName,
+			&i.OpeningCashCents,
+			&i.ExpectedCashCents,
+			&i.CountedCashCents,
+			&i.DiscrepancyCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionDigitalPayments = `-- name: ListSessionDigitalPayments :many
+SELECT p.id, s.id AS sale_id, s.sale_number, s.occurred_at, p.method, p.amount_cents, p.reference_code
+FROM sales AS s
+JOIN sale_payments AS p ON p.tenant_id = s.tenant_id AND p.sale_id = s.id
+WHERE s.tenant_id = $1 AND s.session_id = $2
+  AND p.method NOT IN ('cash', 'store_credit', 'on_account')
+ORDER BY p.method, s.sale_number, p.id
+`
+
+type ListSessionDigitalPaymentsParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+}
+
+type ListSessionDigitalPaymentsRow struct {
+	ID            uuid.UUID
+	SaleID        uuid.UUID
+	SaleNumber    int64
+	OccurredAt    time.Time
+	Method        string
+	AmountCents   int64
+	ReferenceCode *string
+}
+
+// ListSessionDigitalPayments returns the payments to check one by one against
+// the bank or the wallet.
+func (q *Queries) ListSessionDigitalPayments(ctx context.Context, arg ListSessionDigitalPaymentsParams) ([]ListSessionDigitalPaymentsRow, error) {
+	rows, err := q.db.Query(ctx, listSessionDigitalPayments, arg.TenantID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionDigitalPaymentsRow{}
+	for rows.Next() {
+		var i ListSessionDigitalPaymentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SaleID,
+			&i.SaleNumber,
+			&i.OccurredAt,
+			&i.Method,
+			&i.AmountCents,
+			&i.ReferenceCode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionMovements = `-- name: ListSessionMovements :many
+SELECT m.id, m.movement_type, m.amount_cents, m.reason, m.created_at,
+       u.full_name AS created_by_name, a.full_name AS authorized_by_name
+FROM cash_movements AS m
+JOIN users AS u ON u.tenant_id = m.tenant_id AND u.id = m.created_by
+LEFT JOIN users AS a ON a.tenant_id = m.tenant_id AND a.id = m.authorized_by
+WHERE m.tenant_id = $1 AND m.session_id = $2
+ORDER BY m.created_at, m.id
+`
+
+type ListSessionMovementsParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+}
+
+type ListSessionMovementsRow struct {
+	ID               uuid.UUID
+	MovementType     string
+	AmountCents      int64
+	Reason           string
+	CreatedAt        time.Time
+	CreatedByName    string
+	AuthorizedByName *string
+}
+
+func (q *Queries) ListSessionMovements(ctx context.Context, arg ListSessionMovementsParams) ([]ListSessionMovementsRow, error) {
+	rows, err := q.db.Query(ctx, listSessionMovements, arg.TenantID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionMovementsRow{}
+	for rows.Next() {
+		var i ListSessionMovementsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.MovementType,
+			&i.AmountCents,
+			&i.Reason,
+			&i.CreatedAt,
+			&i.CreatedByName,
+			&i.AuthorizedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionPaymentTotals = `-- name: ListSessionPaymentTotals :many
+SELECT p.method, count(*) AS payment_count, sum(p.amount_cents)::bigint AS total_cents
+FROM sales AS s
+JOIN sale_payments AS p ON p.tenant_id = s.tenant_id AND p.sale_id = s.id
+WHERE s.tenant_id = $1 AND s.session_id = $2
+GROUP BY p.method
+ORDER BY p.method
+`
+
+type ListSessionPaymentTotalsParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+}
+
+type ListSessionPaymentTotalsRow struct {
+	Method       string
+	PaymentCount int64
+	TotalCents   int64
+}
+
+// ListSessionPaymentTotals adds up each payment method. Never send the cash row
+// to a cashier.
+func (q *Queries) ListSessionPaymentTotals(ctx context.Context, arg ListSessionPaymentTotalsParams) ([]ListSessionPaymentTotalsRow, error) {
+	rows, err := q.db.Query(ctx, listSessionPaymentTotals, arg.TenantID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionPaymentTotalsRow{}
+	for rows.Next() {
+		var i ListSessionPaymentTotalsRow
+		if err := rows.Scan(&i.Method, &i.PaymentCount, &i.TotalCents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCashRegister = `-- name: LockCashRegister :one
 SELECT tenant_id, id, location_id, code, name, is_active, created_at, updated_at FROM cash_registers
 WHERE tenant_id = $1 AND id = $2
@@ -364,6 +717,88 @@ func (q *Queries) LockCashSessionForMovement(ctx context.Context, arg LockCashSe
 		&i.DiscrepancyCents,
 		&i.ClosedBy,
 		&i.ClosedAt,
+	)
+	return i, err
+}
+
+const sumSessionCash = `-- name: SumSessionCash :one
+
+
+SELECT
+    (SELECT COALESCE(sum(p.amount_cents), 0)
+     FROM sales AS s
+     JOIN sale_payments AS p ON p.tenant_id = s.tenant_id AND p.sale_id = s.id
+     WHERE s.tenant_id = $1 AND s.session_id = $2
+       AND p.method = 'cash')::bigint AS sales_cents,
+    (SELECT COALESCE(sum(m.amount_cents) FILTER (WHERE m.movement_type = 'cash_in'), 0)
+     FROM cash_movements AS m
+     WHERE m.tenant_id = $1 AND m.session_id = $2)::bigint AS in_cents,
+    (SELECT COALESCE(sum(m.amount_cents) FILTER (WHERE m.movement_type = 'cash_out'), 0)
+     FROM cash_movements AS m
+     WHERE m.tenant_id = $1 AND m.session_id = $2)::bigint AS out_cents
+`
+
+type SumSessionCashParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+}
+
+type SumSessionCashRow struct {
+	SalesCents int64
+	InCents    int64
+	OutCents   int64
+}
+
+// Closing and reports ---------------------------------------------------------
+// Everything below but CreateCashSessionNote and ListSessionPaymentTotals
+// reveals the expected cash, or lets a cashier work it out: only owners and
+// admins may read it.
+// SumSessionCash adds up the drawer of a session. sale_payments.amount_cents is
+// already without the change. When closing, run it in a statement after
+// LockCashSession, or it can miss a concurrent sale or movement.
+func (q *Queries) SumSessionCash(ctx context.Context, arg SumSessionCashParams) (SumSessionCashRow, error) {
+	row := q.db.QueryRow(ctx, sumSessionCash, arg.TenantID, arg.SessionID)
+	var i SumSessionCashRow
+	err := row.Scan(&i.SalesCents, &i.InCents, &i.OutCents)
+	return i, err
+}
+
+const sumSessionSales = `-- name: SumSessionSales :one
+SELECT count(*) AS sale_count,
+       COALESCE(sum(s.total_cents), 0)::bigint AS total_cents,
+       COALESCE(sum(s.cash_rounding_cents), 0)::bigint AS cash_rounding_cents,
+       (COALESCE(sum(s.discount_cents), 0) + COALESCE(sum(l.discount_cents), 0))::bigint AS discount_cents
+FROM sales AS s
+LEFT JOIN LATERAL (
+    SELECT sum(i.discount_cents) AS discount_cents
+    FROM sale_items AS i
+    WHERE i.tenant_id = s.tenant_id AND i.sale_id = s.id
+) AS l ON true
+WHERE s.tenant_id = $1 AND s.session_id = $2
+`
+
+type SumSessionSalesParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+}
+
+type SumSessionSalesRow struct {
+	SaleCount         int64
+	TotalCents        int64
+	CashRoundingCents int64
+	DiscountCents     int64
+}
+
+// SumSessionSales adds up what was sold. discount_cents has both the discounts
+// on lines and on whole sales.
+func (q *Queries) SumSessionSales(ctx context.Context, arg SumSessionSalesParams) (SumSessionSalesRow, error) {
+	row := q.db.QueryRow(ctx, sumSessionSales, arg.TenantID, arg.SessionID)
+	var i SumSessionSalesRow
+	err := row.Scan(
+		&i.SaleCount,
+		&i.TotalCents,
+		&i.CashRoundingCents,
+		&i.DiscountCents,
 	)
 	return i, err
 }
