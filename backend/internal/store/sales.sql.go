@@ -13,17 +13,53 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countSales = `-- name: CountSales :one
+SELECT count(*)
+FROM sales
+WHERE tenant_id = $1
+  AND ($2::uuid IS NULL OR created_by = $2::uuid)
+  AND ($3::bigint IS NULL OR sale_number = $3::bigint)
+  AND occurred_at >= COALESCE($4::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
+  AND occurred_at < (COALESCE($5::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota'
+`
+
+type CountSalesParams struct {
+	TenantID   uuid.UUID
+	CreatedBy  *uuid.UUID
+	SaleNumber *int64
+	DateFrom   pgtype.Date
+	DateTo     pgtype.Date
+}
+
+func (q *Queries) CountSales(ctx context.Context, arg CountSalesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSales,
+		arg.TenantID,
+		arg.CreatedBy,
+		arg.SaleNumber,
+		arg.DateFrom,
+		arg.DateTo,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createSale = `-- name: CreateSale :one
 INSERT INTO sales (
     tenant_id, id, client_sale_id, request_hash, sale_number,
     location_id, register_id, session_id, fiscal_profile_id, customer_id,
     buyer_id_type, buyer_id_number, buyer_name, buyer_email,
     subtotal_cents, tax_total_cents, total_cents, discount_cents, cash_rounding_cents,
-    occurred_at, created_by, authorized_by, line_count
+    occurred_at, created_by, authorized_by, line_count,
+    cashier_name, register_code
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
+    (SELECT u.full_name FROM users AS u WHERE u.tenant_id = $1 AND u.id = $21),
+    (SELECT r.code FROM cash_registers AS r WHERE r.tenant_id = $1 AND r.id = $7)
+)
 ON CONFLICT ON CONSTRAINT sales_client_sale_id_key DO NOTHING
-RETURNING tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by
+RETURNING tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by, cashier_name, register_code
 `
 
 type CreateSaleParams struct {
@@ -54,7 +90,8 @@ type CreateSaleParams struct {
 
 // CreateSale returns no row when client_sale_id was already used in the tenant.
 // Then roll back, load the sale with GetSaleByClientSaleID, and compare
-// request_hash.
+// request_hash. The names of the cashier and the register are copied for the
+// receipt, because both can change later.
 func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, error) {
 	row := q.db.QueryRow(ctx, createSale,
 		arg.TenantID,
@@ -107,6 +144,8 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		&i.DiscountCents,
 		&i.OccurredAt,
 		&i.AuthorizedBy,
+		&i.CashierName,
+		&i.RegisterCode,
 	)
 	return i, err
 }
@@ -321,7 +360,7 @@ func (q *Queries) CreateSalePayment(ctx context.Context, arg CreateSalePaymentPa
 }
 
 const getSale = `-- name: GetSale :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by, cashier_name, register_code FROM sales
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -358,12 +397,14 @@ func (q *Queries) GetSale(ctx context.Context, arg GetSaleParams) (Sale, error) 
 		&i.DiscountCents,
 		&i.OccurredAt,
 		&i.AuthorizedBy,
+		&i.CashierName,
+		&i.RegisterCode,
 	)
 	return i, err
 }
 
 const getSaleByClientSaleID = `-- name: GetSaleByClientSaleID :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by, cashier_name, register_code FROM sales
 WHERE tenant_id = $1 AND client_sale_id = $2
 `
 
@@ -400,6 +441,8 @@ func (q *Queries) GetSaleByClientSaleID(ctx context.Context, arg GetSaleByClient
 		&i.DiscountCents,
 		&i.OccurredAt,
 		&i.AuthorizedBy,
+		&i.CashierName,
+		&i.RegisterCode,
 	)
 	return i, err
 }
@@ -643,6 +686,78 @@ func (q *Queries) ListSalePayments(ctx context.Context, arg ListSalePaymentsPara
 			&i.CreatedAt,
 			&i.TenderedCents,
 			&i.ChangeCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSales = `-- name: ListSales :many
+SELECT id, sale_number, occurred_at, cashier_name, register_code, line_count, total_cents
+FROM sales
+WHERE tenant_id = $1
+  AND ($2::uuid IS NULL OR created_by = $2::uuid)
+  AND ($3::bigint IS NULL OR sale_number = $3::bigint)
+  AND occurred_at >= COALESCE($4::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
+  AND occurred_at < (COALESCE($5::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota'
+ORDER BY occurred_at DESC, id DESC
+LIMIT $7 OFFSET $6
+`
+
+type ListSalesParams struct {
+	TenantID   uuid.UUID
+	CreatedBy  *uuid.UUID
+	SaleNumber *int64
+	DateFrom   pgtype.Date
+	DateTo     pgtype.Date
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListSalesRow struct {
+	ID           uuid.UUID
+	SaleNumber   int64
+	OccurredAt   time.Time
+	CashierName  string
+	RegisterCode string
+	LineCount    int32
+	TotalCents   int64
+}
+
+// ListSales returns a page of the history, newest first. The dates are days in
+// Colombia. created_by narrows it to the sales one user recorded: a cashier gets
+// only their own. A cashier must also not receive total_cents from the list,
+// which would add a shift up at a glance.
+func (q *Queries) ListSales(ctx context.Context, arg ListSalesParams) ([]ListSalesRow, error) {
+	rows, err := q.db.Query(ctx, listSales,
+		arg.TenantID,
+		arg.CreatedBy,
+		arg.SaleNumber,
+		arg.DateFrom,
+		arg.DateTo,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSalesRow{}
+	for rows.Next() {
+		var i ListSalesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SaleNumber,
+			&i.OccurredAt,
+			&i.CashierName,
+			&i.RegisterCode,
+			&i.LineCount,
+			&i.TotalCents,
 		); err != nil {
 			return nil, err
 		}

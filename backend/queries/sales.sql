@@ -11,22 +11,52 @@ RETURNING last_number;
 
 -- CreateSale returns no row when client_sale_id was already used in the tenant.
 -- Then roll back, load the sale with GetSaleByClientSaleID, and compare
--- request_hash.
+-- request_hash. The names of the cashier and the register are copied for the
+-- receipt, because both can change later.
 -- name: CreateSale :one
 INSERT INTO sales (
     tenant_id, id, client_sale_id, request_hash, sale_number,
     location_id, register_id, session_id, fiscal_profile_id, customer_id,
     buyer_id_type, buyer_id_number, buyer_name, buyer_email,
     subtotal_cents, tax_total_cents, total_cents, discount_cents, cash_rounding_cents,
-    occurred_at, created_by, authorized_by, line_count
+    occurred_at, created_by, authorized_by, line_count,
+    cashier_name, register_code
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
+    (SELECT u.full_name FROM users AS u WHERE u.tenant_id = $1 AND u.id = $21),
+    (SELECT r.code FROM cash_registers AS r WHERE r.tenant_id = $1 AND r.id = $7)
+)
 ON CONFLICT ON CONSTRAINT sales_client_sale_id_key DO NOTHING
 RETURNING *;
 
 -- name: GetSale :one
 SELECT * FROM sales
 WHERE tenant_id = $1 AND id = $2;
+
+-- ListSales returns a page of the history, newest first. The dates are days in
+-- Colombia. created_by narrows it to the sales one user recorded: a cashier gets
+-- only their own. A cashier must also not receive total_cents from the list,
+-- which would add a shift up at a glance.
+-- name: ListSales :many
+SELECT id, sale_number, occurred_at, cashier_name, register_code, line_count, total_cents
+FROM sales
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND (sqlc.narg(created_by)::uuid IS NULL OR created_by = sqlc.narg(created_by)::uuid)
+  AND (sqlc.narg(sale_number)::bigint IS NULL OR sale_number = sqlc.narg(sale_number)::bigint)
+  AND occurred_at >= COALESCE(sqlc.narg(date_from)::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
+  AND occurred_at < (COALESCE(sqlc.narg(date_to)::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota'
+ORDER BY occurred_at DESC, id DESC
+LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+
+-- name: CountSales :one
+SELECT count(*)
+FROM sales
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND (sqlc.narg(created_by)::uuid IS NULL OR created_by = sqlc.narg(created_by)::uuid)
+  AND (sqlc.narg(sale_number)::bigint IS NULL OR sale_number = sqlc.narg(sale_number)::bigint)
+  AND occurred_at >= COALESCE(sqlc.narg(date_from)::date, '-infinity')::timestamp AT TIME ZONE 'America/Bogota'
+  AND occurred_at < (COALESCE(sqlc.narg(date_to)::date, 'infinity') + 1)::timestamp AT TIME ZONE 'America/Bogota';
 
 -- ListPresentationsForSale returns what a sale line snapshots from the catalog.
 -- name: ListPresentationsForSale :many

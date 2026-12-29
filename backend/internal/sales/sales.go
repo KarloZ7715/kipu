@@ -186,8 +186,18 @@ type SalePaymentDetail struct {
 	CreatedAt     time.Time
 }
 
+// Seller is the business as it was registered when it made a sale.
+type Seller struct {
+	LegalName         string
+	DocumentType      string
+	DocumentNumber    string
+	VerificationDigit *int16
+	TaxRegime         string
+	IsSimpleRegime    bool
+}
+
 // SaleDetail is a complete persisted sale with its items, taxes, allocations,
-// and payments.
+// and payments. It holds everything a receipt prints.
 type SaleDetail struct {
 	ID                uuid.UUID
 	ClientSaleID      uuid.UUID
@@ -211,6 +221,9 @@ type SaleDetail struct {
 	ReceivedAt        time.Time
 	CreatedBy         uuid.UUID
 	AuthorizedBy      *uuid.UUID
+	CashierName       string
+	RegisterCode      string
+	Seller            Seller
 	Items             []SaleItemDetail
 	Payments          []SalePaymentDetail
 }
@@ -986,8 +999,10 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 	return detail, true, nil
 }
 
-// GetSale loads a complete sale by ID inside the given tenant.
-func GetSale(ctx context.Context, db database.Beginner, tenantID, saleID uuid.UUID) (SaleDetail, error) {
+// GetSale loads a complete sale by ID inside the given tenant. When createdBy is
+// set, a sale recorded by anyone else is ErrNotFound, so its existence does not
+// show; it must be set to a cashier's own ID.
+func GetSale(ctx context.Context, db database.Beginner, tenantID, saleID uuid.UUID, createdBy *uuid.UUID) (SaleDetail, error) {
 	var detail SaleDetail
 	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
@@ -997,6 +1012,9 @@ func GetSale(ctx context.Context, db database.Beginner, tenantID, saleID uuid.UU
 		}
 		if err != nil {
 			return fmt.Errorf("sales: get sale: %w", err)
+		}
+		if createdBy != nil && saleRow.CreatedBy != *createdBy {
+			return ErrNotFound
 		}
 		detail, err = loadSaleChildren(ctx, q, saleRow)
 		return err
@@ -1069,6 +1087,14 @@ func loadSaleChildren(ctx context.Context, q *store.Queries, saleRow store.Sale)
 		return SaleDetail{}, fmt.Errorf("sales: list payments: %w", err)
 	}
 
+	profile, err := q.GetFiscalProfile(ctx, store.GetFiscalProfileParams{
+		TenantID: saleRow.TenantID,
+		ID:       saleRow.FiscalProfileID,
+	})
+	if err != nil {
+		return SaleDetail{}, fmt.Errorf("sales: get fiscal profile: %w", err)
+	}
+
 	taxesByItem := make(map[uuid.UUID][]store.SaleItemTax, len(items))
 	for _, t := range taxes {
 		taxesByItem[t.SaleItemID] = append(taxesByItem[t.SaleItemID], t)
@@ -1089,7 +1115,7 @@ func loadSaleChildren(ctx context.Context, q *store.Queries, saleRow store.Sale)
 	for i, p := range payments {
 		paymentDetails[i] = paymentFromStore(p)
 	}
-	return saleDetailFromParts(saleRow, itemDetails, paymentDetails), nil
+	return saleDetailFromParts(saleRow, profile, itemDetails, paymentDetails), nil
 }
 
 func buildItemDetail(
@@ -1185,6 +1211,7 @@ func paymentFromStore(p store.SalePayment) SalePaymentDetail {
 
 func saleDetailFromParts(
 	s store.Sale,
+	profile store.TenantFiscalProfile,
 	items []SaleItemDetail,
 	payments []SalePaymentDetail,
 ) SaleDetail {
@@ -1211,8 +1238,18 @@ func saleDetailFromParts(
 		ReceivedAt:        s.ReceivedAt,
 		CreatedBy:         s.CreatedBy,
 		AuthorizedBy:      s.AuthorizedBy,
-		Items:             items,
-		Payments:          payments,
+		CashierName:       s.CashierName,
+		RegisterCode:      s.RegisterCode,
+		Seller: Seller{
+			LegalName:         profile.LegalName,
+			DocumentType:      profile.DocumentType,
+			DocumentNumber:    profile.DocumentNumber,
+			VerificationDigit: profile.VerificationDigit,
+			TaxRegime:         profile.TaxRegime,
+			IsSimpleRegime:    profile.IsSimpleRegime,
+		},
+		Items:    items,
+		Payments: payments,
 	}
 }
 

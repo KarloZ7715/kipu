@@ -121,6 +121,16 @@ type SalePaymentBody struct {
 	CreatedAt     time.Time `json:"created_at" doc:"Creation timestamp."`
 }
 
+// SaleSellerBody is the business as it was registered when it made the sale.
+type SaleSellerBody struct {
+	LegalName         string `json:"legal_name" doc:"Legal name."`
+	DocumentType      string `json:"document_type" enum:"nit,cc,ce,passport,pep,ppt" doc:"Document type."`
+	DocumentNumber    string `json:"document_number" doc:"Document number, without the check digit."`
+	VerificationDigit *int16 `json:"verification_digit" doc:"Check digit, or null when the document is not a NIT."`
+	TaxRegime         string `json:"tax_regime" enum:"responsable_iva,no_responsable" doc:"IVA regime."`
+	IsSimpleRegime    bool   `json:"is_simple_regime" doc:"Whether the business was in the simple regime."`
+}
+
 // SaleDetailBody is a complete persisted sale with its items and payments.
 type SaleDetailBody struct {
 	ID                uuid.UUID         `json:"id" doc:"Sale ID."`
@@ -145,6 +155,9 @@ type SaleDetailBody struct {
 	ReceivedAt        time.Time         `json:"received_at" doc:"Timestamp when the server persisted the sale."`
 	CreatedBy         uuid.UUID         `json:"created_by" doc:"User ID that recorded the sale."`
 	AuthorizedBy      *uuid.UUID        `json:"authorized_by" doc:"Supervisor that approved the sale, or null."`
+	CashierName       string            `json:"cashier_name" doc:"Name of the user that recorded the sale, as it was then."`
+	RegisterCode      string            `json:"register_code" doc:"Code of the cash register, as it was then."`
+	Seller            SaleSellerBody    `json:"seller" doc:"The business as it was registered then."`
 	Items             []SaleItemBody    `json:"items" nullable:"false" doc:"Sale lines ordered by line_number."`
 	Payments          []SalePaymentBody `json:"payments" nullable:"false" doc:"Payments applied to this sale."`
 }
@@ -159,6 +172,33 @@ type CreateSaleOutput struct {
 // SaleDetailOutput wraps SaleDetailBody for GET /sales/{id}.
 type SaleDetailOutput struct {
 	Body SaleDetailBody
+}
+
+type listSalesInput struct {
+	SaleNumber int64  `query:"sale_number" minimum:"1" doc:"Exact internal sale number."`
+	DateFrom   string `query:"date_from" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"First day of occurred_at in Colombia, YYYY-MM-DD."`
+	DateTo     string `query:"date_to" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Last day of occurred_at in Colombia, YYYY-MM-DD."`
+	Limit      int32  `query:"limit" default:"50" minimum:"1" maximum:"200" doc:"Maximum items to return."`
+	Offset     int32  `query:"offset" default:"0" minimum:"0" doc:"Number of items to skip."`
+}
+
+// SaleSummaryBody is one sale of the history.
+type SaleSummaryBody struct {
+	ID           uuid.UUID `json:"id" doc:"Sale ID."`
+	SaleNumber   int64     `json:"sale_number" doc:"Sequential internal sale number per business."`
+	OccurredAt   time.Time `json:"occurred_at" doc:"Timestamp when the sale occurred."`
+	CashierName  string    `json:"cashier_name" doc:"Name of the user that recorded the sale, as it was then."`
+	RegisterCode string    `json:"register_code" doc:"Code of the cash register, as it was then."`
+	LineCount    int32     `json:"line_count" doc:"Number of lines in the sale."`
+	TotalCents   *int64    `json:"total_cents,omitempty" required:"false" doc:"Sale total in cents, omitted for cashiers."`
+}
+
+// SaleListOutput is a page of the sales history.
+type SaleListOutput struct {
+	Body struct {
+		Items []SaleSummaryBody `json:"items" nullable:"false" doc:"Sales, newest first."`
+		Total int64             `json:"total" doc:"Sales that match the filters."`
+	}
 }
 
 func registerSales(api huma.API, db database.Beginner) {
@@ -275,11 +315,66 @@ func registerSales(api huma.API, db database.Beginner) {
 	})
 
 	huma.Register(api, huma.Operation{
+		OperationID: "list-sales",
+		Method:      http.MethodGet,
+		Path:        "/sales",
+		Summary:     "List sales, newest first",
+		Description: "Finds past sales to reprint their receipts. A cashier gets only the sales they recorded, without totals, so the list does not show other users' sales or add a shift up at a glance.",
+		Tags:        tags,
+		Security:    posStaff,
+	}, func(ctx context.Context, input *listSalesInput) (*SaleListOutput, error) {
+		p, err := mustPrincipal(ctx)
+		if err != nil {
+			return nil, err
+		}
+		filter := sales.ListSalesFilter{
+			CreatedBy: ownSalesOnly(p),
+			DateFrom:  input.DateFrom,
+			DateTo:    input.DateTo,
+			Limit:     input.Limit,
+			Offset:    input.Offset,
+		}
+		if input.SaleNumber > 0 {
+			filter.SaleNumber = &input.SaleNumber
+		}
+		page, err := sales.ListSales(ctx, db, p.TenantID, filter)
+		if err != nil {
+			var ve *sales.ValidationError
+			if errors.As(err, &ve) {
+				return nil, huma.Error422UnprocessableEntity("validation failed", &huma.ErrorDetail{
+					Location: "query." + ve.Field,
+					Message:  ve.Message,
+				})
+			}
+			return nil, mapSalesError(err)
+		}
+		includeTotals := auth.HasRole(p.Role, auth.RoleOwner, auth.RoleAdmin)
+		out := &SaleListOutput{}
+		out.Body.Total = page.Total
+		out.Body.Items = make([]SaleSummaryBody, len(page.Items))
+		for i, s := range page.Items {
+			out.Body.Items[i] = SaleSummaryBody{
+				ID:           s.ID,
+				SaleNumber:   s.SaleNumber,
+				OccurredAt:   s.OccurredAt,
+				CashierName:  s.CashierName,
+				RegisterCode: s.RegisterCode,
+				LineCount:    s.LineCount,
+			}
+			if includeTotals {
+				total := s.TotalCents
+				out.Body.Items[i].TotalCents = &total
+			}
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
 		OperationID: "get-sale",
 		Method:      http.MethodGet,
 		Path:        "/sales/{id}",
 		Summary:     "Get a sale by ID",
-		Description: "Returns the sale header, lines, taxes, stock allocations, and payments. COGS fields are omitted for cashiers.",
+		Description: "Returns the sale header, lines, taxes, stock allocations, payments, and the seller, cashier, and register as they were then: everything its receipt prints. A cashier can open only the sales they recorded, and gets 404 for any other. COGS fields are omitted for cashiers.",
 		Tags:        tags,
 		Security:    posStaff,
 	}, func(ctx context.Context, input *idPathInput) (*SaleDetailOutput, error) {
@@ -287,13 +382,22 @@ func registerSales(api huma.API, db database.Beginner) {
 		if err != nil {
 			return nil, err
 		}
-		detail, err := sales.GetSale(ctx, db, p.TenantID, input.ID)
+		detail, err := sales.GetSale(ctx, db, p.TenantID, input.ID, ownSalesOnly(p))
 		if err != nil {
 			return nil, mapSalesError(err)
 		}
 		includeCosts := auth.HasRole(p.Role, auth.RoleOwner, auth.RoleAdmin)
 		return &SaleDetailOutput{Body: saleDetailToBody(detail, includeCosts)}, nil
 	})
+}
+
+// ownSalesOnly returns the user whose sales p is limited to reading, or nil for
+// an owner or admin, who read every sale of the business.
+func ownSalesOnly(p auth.Principal) *uuid.UUID {
+	if auth.HasRole(p.Role, auth.RoleOwner, auth.RoleAdmin) {
+		return nil
+	}
+	return &p.UserID
 }
 
 func saleDetailToBody(d sales.SaleDetail, includeCosts bool) SaleDetailBody {
@@ -375,6 +479,9 @@ func saleDetailToBody(d sales.SaleDetail, includeCosts bool) SaleDetailBody {
 		ReceivedAt:        d.ReceivedAt,
 		CreatedBy:         d.CreatedBy,
 		AuthorizedBy:      d.AuthorizedBy,
+		CashierName:       d.CashierName,
+		RegisterCode:      d.RegisterCode,
+		Seller:            SaleSellerBody(d.Seller),
 		Items:             items,
 		Payments:          payments,
 	}
