@@ -185,6 +185,19 @@ var tenantTables = []tenantTable{
 		},
 	},
 	{
+		name:     "stock_counts",
+		countAll: "SELECT count(*) FROM stock_counts",
+		countOf:  "SELECT count(*) FROM stock_counts WHERE tenant_id = $1",
+		// Counts are append-only, like inventory_movements.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE stock_counts SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateStockCount(ctx, stockCountParams(victim))
+			return err
+		},
+	},
+	{
 		name:     "suppliers",
 		countAll: "SELECT count(*) FROM suppliers",
 		countOf:  "SELECT count(*) FROM suppliers WHERE tenant_id = $1",
@@ -395,7 +408,7 @@ func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, vic
 		owner := seedStock(ctx, t, tx, seedInventoryOwner(ctx, t, tx, prefix))
 		// A sale needs an open cash session.
 		owner = seedCash(ctx, t, tx, seedPurchaseReversal(ctx, t, tx, seedPurchase(ctx, t, tx, owner)))
-		return seedCustomer(ctx, t, tx, seedSale(ctx, t, tx, owner))
+		return seedStockCount(ctx, t, tx, seedCustomer(ctx, t, tx, seedSale(ctx, t, tx, owner)))
 	}
 	victim = seed("victim")
 	attacker = seed("attacker")

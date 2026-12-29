@@ -113,6 +113,7 @@ type InventoryMovement struct {
 	AvgCostAfter  pgtype.Numeric
 	AuthorizedBy  *uuid.UUID
 	AvgCostBefore pgtype.Numeric
+	ReasonCode    *string
 }
 
 type Location struct {
@@ -311,6 +312,19 @@ type StockBalance struct {
 	AvgCost    pgtype.Numeric
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+}
+
+type StockCount struct {
+	TenantID        uuid.UUID
+	ID              uuid.UUID
+	LocationID      uuid.UUID
+	ProductID       uuid.UUID
+	BatchID         *uuid.UUID
+	SystemQuantity  pgtype.Numeric
+	CountedQuantity pgtype.Numeric
+	Note            *string
+	CreatedBy       uuid.UUID
+	CreatedAt       time.Time
 }
 
 type Supplier struct {

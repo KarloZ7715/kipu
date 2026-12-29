@@ -16,7 +16,7 @@ import (
 
 // KardexSourceBody identifies the document or operation that caused a movement.
 type KardexSourceBody struct {
-	Type      string     `json:"type" enum:"catalog_import,purchase,sale,adjustment,lot_assignment,supplier_return,purchase_reversal" doc:"Document or operation kind."`
+	Type      string     `json:"type" enum:"catalog_import,purchase,sale,adjustment,lot_assignment,supplier_return,purchase_reversal,count" doc:"Document or operation kind."`
 	ID        *uuid.UUID `json:"id" doc:"Origin document ID, or null when the source has no document table."`
 	Number    *string    `json:"number" doc:"Document number when available (such as supplier invoice number)."`
 	PartyName *string    `json:"party_name" doc:"Counterparty name when available (such as supplier name)."`
@@ -34,19 +34,22 @@ type KardexCostBody struct {
 
 // KardexMovementBody is one row in a product's kardex.
 type KardexMovementBody struct {
-	ID            uuid.UUID         `json:"id" doc:"Movement ID."`
-	CreatedAt     time.Time         `json:"created_at" doc:"Recording timestamp (RFC 3339)."`
-	Type          string            `json:"type" enum:"initial_stock,purchase_in,return_in,adjustment_in,sale_out,adjustment_out,writeoff,cost_adjustment,purchase_reversal" doc:"Movement type."`
-	LocationID    uuid.UUID         `json:"location_id" doc:"Location ID."`
-	LocationName  string            `json:"location_name" doc:"Location name."`
-	BatchID       *uuid.UUID        `json:"batch_id" doc:"Batch ID, or null for untracked stock."`
-	QuantityDelta string            `json:"quantity_delta" doc:"Signed quantity change in base units (3-decimal string)."`
-	BalanceAfter  string            `json:"balance_after" doc:"Resulting balance for this location and batch (3-decimal string)."`
-	Reason        *string           `json:"reason" doc:"Reason recorded for adjustments, writeoffs, reversals, and cost corrections, or null. Cost correction reasons are null for roles that cannot view costs."`
-	CreatedBy     uuid.UUID         `json:"created_by" doc:"User ID that recorded the movement."`
-	CreatedByName string            `json:"created_by_name" doc:"Full name of the user that recorded the movement."`
-	Source        *KardexSourceBody `json:"source,omitempty" required:"false" doc:"Origin document or operation, omitted on legacy rows without origin."`
-	Cost          *KardexCostBody   `json:"cost,omitempty" required:"false" doc:"Cost details, omitted for roles that cannot view costs."`
+	ID            uuid.UUID  `json:"id" doc:"Movement ID."`
+	CreatedAt     time.Time  `json:"created_at" doc:"Recording timestamp (RFC 3339)."`
+	Type          string     `json:"type" enum:"initial_stock,purchase_in,return_in,adjustment_in,sale_out,adjustment_out,writeoff,cost_adjustment,purchase_reversal" doc:"Movement type."`
+	LocationID    uuid.UUID  `json:"location_id" doc:"Location ID."`
+	LocationName  string     `json:"location_name" doc:"Location name."`
+	BatchID       *uuid.UUID `json:"batch_id" doc:"Batch ID, or null for untracked stock."`
+	QuantityDelta string     `json:"quantity_delta" doc:"Signed quantity change in base units (3-decimal string)."`
+	BalanceAfter  string     `json:"balance_after" doc:"Resulting balance for this location and batch (3-decimal string)."`
+	Reason        *string    `json:"reason" doc:"Reason or note recorded for adjustments, writeoffs, counts, reversals, and cost corrections, or null. Cost correction reasons are null for roles that cannot view costs."`
+	ReasonCode    *string    `json:"reason_code" enum:"shrinkage,damage,theft,expired,count_error,other" doc:"Classification of a manual movement, or null."`
+	CreatedBy     uuid.UUID  `json:"created_by" doc:"User ID that recorded the movement."`
+	CreatedByName string     `json:"created_by_name" doc:"Full name of the user that recorded the movement."`
+	// AuthorizedByName is the supervisor who approved the movement.
+	AuthorizedByName *string           `json:"authorized_by_name" doc:"Full name of the supervisor that approved the movement, or null."`
+	Source           *KardexSourceBody `json:"source,omitempty" required:"false" doc:"Origin document or operation, omitted on legacy rows without origin."`
+	Cost             *KardexCostBody   `json:"cost,omitempty" required:"false" doc:"Cost details, omitted for roles that cannot view costs."`
 }
 
 // KardexBalanceBody is one current stock_balances row for the product.
@@ -187,8 +190,11 @@ func registerInventory(api huma.API, db database.Beginner) {
 				QuantityDelta: m.QuantityDelta,
 				BalanceAfter:  m.BalanceAfter,
 				Reason:        m.Reason,
+				ReasonCode:    m.ReasonCode,
 				CreatedBy:     m.CreatedBy,
 				CreatedByName: m.CreatedByName,
+
+				AuthorizedByName: m.AuthorizedByName,
 			}
 			if m.Source != nil {
 				body.Source = &KardexSourceBody{
@@ -276,6 +282,7 @@ func mapInventoryError(err error, in string) error {
 		expiry       *inventory.BatchExpiryConflictError
 		insufficient *inventory.InsufficientStockError
 		costChanged  *inventory.CostChangedError
+		stale        *inventory.StockVersionConflictError
 	)
 	switch {
 	case errors.As(err, &ve):
@@ -284,7 +291,31 @@ func mapInventoryError(err error, in string) error {
 			Message:  ve.Message,
 		})
 	case errors.Is(err, inventory.ErrForbidden):
-		return huma.Error403Forbidden("only an owner or admin can correct costs")
+		return huma.Error403Forbidden("your role does not allow this operation")
+	case errors.Is(err, inventory.ErrApprovalRequired):
+		return huma.Error403Forbidden("supervisor approval required")
+	case errors.Is(err, inventory.ErrLotWriteoff):
+		const msg = "write off lot stock with POST /inventory/batch-disposals"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.batch_id", Message: msg})
+	case errors.Is(err, inventory.ErrBatchExpired):
+		const msg = "lot is expired; take it out with POST /inventory/batch-disposals"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.batch_id", Message: msg})
+	case errors.Is(err, inventory.ErrMovementIDConflict):
+		const msg = "movement ID already used"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.id", Message: msg})
+	case errors.Is(err, inventory.ErrCountIDConflict):
+		const msg = "count ID already used"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{Location: "body.id", Message: msg})
+	case errors.As(err, &stale):
+		const msg = "stock changed since it was read"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{
+			Location: "body.stock_version",
+			Message:  msg,
+			Value: map[string]any{
+				"current_quantity": inventory.FormatQuantity(stale.CurrentQtyMilli),
+				"stock_version":    stale.StockVersion,
+			},
+		})
 	case errors.Is(err, inventory.ErrBalanceNotFound):
 		return huma.Error404NotFound("product has no stock balance there")
 	case errors.As(err, &costChanged):
@@ -332,7 +363,7 @@ func mapInventoryError(err error, in string) error {
 	case errors.As(err, &insufficient):
 		return huma.Error409Conflict("insufficient stock", &huma.ErrorDetail{
 			Location: "body.quantity",
-			Message:  "exceeds the lot's stock at the location",
+			Message:  "exceeds the stock at the location",
 			Value:    map[string]string{"available": inventory.FormatQuantity(insufficient.AvailableMilli)},
 		})
 	case errors.Is(err, auth.ErrInvalidPIN):

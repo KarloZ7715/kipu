@@ -122,6 +122,16 @@ func ParseQuantity(raw string) (int64, error) {
 	return milli, nil
 }
 
+// ParseCountedQuantity is ParseQuantity for a physical count, which can find
+// nothing.
+func ParseCountedQuantity(raw string) (int64, error) {
+	milli, ok := parseDecimal(raw, qtyIntDigits, qtyExp)
+	if !ok {
+		return 0, &ValidationError{Field: "counted_quantity", Message: "must be a number with up to 11 digits and 3 decimals"}
+	}
+	return milli, nil
+}
+
 // ParseCost returns a unit cost of zero or more, such as "12.5", in millionths.
 // It returns a *ValidationError on field for more than 12 integer digits or 6
 // decimals.

@@ -169,6 +169,9 @@ type BatchBalance struct {
 	LocationName string
 	Quantity     string
 	AvgCost      *string
+	// StockVersion identifies the last change to Quantity, nil without one. See
+	// CountInput.
+	StockVersion *uuid.UUID
 }
 
 // ProductBatches is a product's stock by lot, soonest expiry first.
@@ -231,6 +234,7 @@ func ListProductBatches(ctx context.Context, db database.Beginner, tenantID, pro
 				LocationID:   r.LocationID,
 				LocationName: r.LocationName,
 				Quantity:     formatScaledInt(b.qtyMilli, qtyExp),
+				StockVersion: r.StockVersion,
 			}
 			if includeCosts {
 				avg := formatScaledInt(b.avgMicros, costExp)

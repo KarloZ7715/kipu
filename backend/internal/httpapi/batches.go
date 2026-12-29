@@ -24,6 +24,7 @@ type ProductBatchBody struct {
 	LocationName string     `json:"location_name" doc:"Location name."`
 	Quantity     string     `json:"quantity" doc:"Stock in base units (3-decimal string)."`
 	AvgCost      *string    `json:"avg_cost,omitempty" required:"false" doc:"Average cost per base unit in pesos (6-decimal string), omitted for roles that cannot view costs."`
+	StockVersion *uuid.UUID `json:"stock_version" doc:"Identifies the last change to quantity, or null without one. Send it with POST /inventory/counts."`
 }
 
 // ProductBatchesOutput is the response of GET /products/{id}/batches.
@@ -38,7 +39,7 @@ type ProductBatchesOutput struct {
 		Sellable    string             `json:"sellable" doc:"Positive stock that has not expired (3-decimal string)."`
 		Expired     string             `json:"expired" doc:"Stock of expired lots (3-decimal string)."`
 		AvgCost     *string            `json:"avg_cost,omitempty" required:"false" doc:"Average cost per base unit in pesos, weighted by stock (6-decimal string). Omitted for roles that cannot view costs."`
-		Batches     []ProductBatchBody `json:"batches" nullable:"false" doc:"Stock by lot and location, soonest expiry first."`
+		Batches     []ProductBatchBody `json:"batches" nullable:"false" doc:"Stock by lot and location, soonest expiry first. A lot or location without a row has quantity 0.000 and no stock_version."`
 	}
 }
 
@@ -130,7 +131,8 @@ type disposeBatchInput struct {
 		BatchID    uuid.UUID         `json:"batch_id" doc:"Lot ID."`
 		Kind       string            `json:"kind" enum:"writeoff,supplier_return" doc:"Whether the stock is written off or returned to its supplier."`
 		Quantity   string            `json:"quantity" pattern:"^[0-9]{1,11}(\\.[0-9]{1,3})?$" doc:"Quantity in base units, greater than 0."`
-		Reason     string            `json:"reason" minLength:"1" maxLength:"500" doc:"Why the stock leaves."`
+		ReasonCode string            `json:"reason_code,omitempty" enum:"shrinkage,damage,theft,expired" doc:"Classification of a write-off."`
+		Reason     string            `json:"reason,omitempty" minLength:"1" maxLength:"500" doc:"Why the stock leaves. Required without reason_code."`
 		Approval   SupervisorPINBody `json:"approval" doc:"Supervisor approval, required from every role."`
 	}
 }
@@ -145,7 +147,8 @@ type BatchDisposalBody struct {
 	Kind         string    `json:"kind" enum:"writeoff,supplier_return" doc:"How the stock left."`
 	Quantity     string    `json:"quantity" doc:"Quantity taken out in base units (3-decimal string)."`
 	BalanceAfter string    `json:"balance_after" doc:"Stock of the lot left at the location (3-decimal string)."`
-	Reason       string    `json:"reason" doc:"Why the stock left."`
+	ReasonCode   *string   `json:"reason_code" enum:"shrinkage,damage,theft,expired" doc:"Classification of a write-off, or null."`
+	Reason       *string   `json:"reason" doc:"Why the stock left, or null when only reason_code was given."`
 	AuthorizedBy uuid.UUID `json:"authorized_by" doc:"Supervisor that approved it."`
 	CreatedAt    time.Time `json:"created_at" doc:"Creation timestamp."`
 }
@@ -197,6 +200,7 @@ func registerBatches(api huma.API, db database.Beginner) {
 				LocationName: b.LocationName,
 				Quantity:     b.Quantity,
 				AvgCost:      b.AvgCost,
+				StockVersion: b.StockVersion,
 			}
 		}
 		return out, nil
@@ -348,6 +352,7 @@ func registerBatches(api huma.API, db database.Beginner) {
 			BatchID:    input.Body.BatchID,
 			Kind:       inventory.DisposalKind(input.Body.Kind),
 			QtyMilli:   qtyMilli,
+			ReasonCode: inventory.ReasonCode(input.Body.ReasonCode),
 			Reason:     input.Body.Reason,
 		}
 		// Everything is valid before the PIN is checked, so a mistake elsewhere in
@@ -363,6 +368,10 @@ func registerBatches(api huma.API, db database.Beginner) {
 		if err != nil {
 			return nil, mapInventoryError(err, "body")
 		}
+		var reasonCode *string
+		if input.Body.ReasonCode != "" {
+			reasonCode = &input.Body.ReasonCode
+		}
 		return &BatchDisposalOutput{Body: BatchDisposalBody{
 			ID:           result.MovementID,
 			ProductID:    result.ProductID,
@@ -371,6 +380,7 @@ func registerBatches(api huma.API, db database.Beginner) {
 			Kind:         input.Body.Kind,
 			Quantity:     inventory.FormatQuantity(in.QtyMilli),
 			BalanceAfter: inventory.FormatQuantity(result.BalanceAfterMilli),
+			ReasonCode:   reasonCode,
 			Reason:       result.Reason,
 			AuthorizedBy: result.AuthorizedBy,
 			CreatedAt:    result.CreatedAt,
