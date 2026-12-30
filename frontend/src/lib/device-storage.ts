@@ -1,11 +1,21 @@
+import { wipeSnapshots } from '@/lib/pos-catalog-db'
+
 // What this device remembers per business. Every key carries the tenant ID
 // right after its prefix, so another business's data can be told apart.
 
 const DEVICE_PREFIX = 'kipu:device:'
-// `kipu:pos:` is reserved for the point of sale's local cart and catalog.
-const TENANT_PREFIXES = [DEVICE_PREFIX, 'kipu:pos:', 'kipu:purchase-draft:']
+// `kipu:pos:` is reserved for the point of sale's local carts. The longer
+// prefixes go first, so the segment after them is the tenant ID.
+const TENANT_PREFIXES = [
+  DEVICE_PREFIX,
+  'kipu:pos:cart:',
+  'kipu:pos:paid:',
+  'kipu:pos:active:',
+  'kipu:pos:',
+  'kipu:purchase-draft:',
+]
 
-export type DevicePref = 'last-cashier' | 'register'
+export type DevicePref = 'last-cashier' | 'register' | 'auto-print'
 
 const prefKey = (tenantId: string, pref: DevicePref) =>
   `${DEVICE_PREFIX}${tenantId}:${pref}`
@@ -48,4 +58,5 @@ export function wipeOtherTenants(tenantId: string): void {
       // Nothing to wipe without storage.
     }
   }
+  void wipeSnapshots(tenantId)
 }

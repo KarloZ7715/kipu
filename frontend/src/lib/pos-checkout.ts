@@ -1,0 +1,180 @@
+// Charging a cart, and what each answer of POST /sales means for it.
+import { type BaseUnit, formatCopBigInt, getBaseUnitShortLabel } from '@/lib/money'
+import {
+  markPaid,
+  readCart,
+  saveCart,
+  type SalePayload,
+} from '@/lib/pos-cart-store'
+import type { Sale } from '@/lib/receipt'
+import { formatMilli, parseQuantityInput } from '@/lib/stock'
+import { isUnconfirmed } from '@/lib/write-errors'
+import type { CatalogHttpError } from '@/providers/data-provider'
+
+const BILLS_CENTS = [1_000_000n, 2_000_000n, 5_000_000n, 10_000_000n]
+
+/**
+ * The next three amounts above `dueCents` that a customer is likely to hand
+ * over: the first multiple of each bill from $ 10.000 to $ 100.000.
+ */
+export function billSuggestions(dueCents: bigint): bigint[] {
+  if (dueCents <= 0n) return []
+  const amounts = new Set(
+    BILLS_CENTS.map((bill) => (dueCents / bill + 1n) * bill),
+  )
+  return [...amounts].sort((a, b) => (a < b ? -1 : 1)).slice(0, 3)
+}
+
+export type SaleLineRef = { productId: string; baseUnit: BaseUnit | undefined }
+
+export type SaleFailure =
+  | { kind: 'total_changed'; totalCents: bigint }
+  | { kind: 'already_paid'; saleId: string; saleNumber: number }
+  | { kind: 'session_closed' }
+  | { kind: 'line'; index: number; message: string; writeOff: boolean }
+  | { kind: 'other'; message: string }
+
+/** Reads a definitive rejection. `lines` are in the order they were sent. */
+export function mapSaleError(
+  err: unknown,
+  { isManager, lines }: { isManager: boolean; lines: SaleLineRef[] },
+): SaleFailure {
+  const { statusCode, detail, problemErrors } = err as CatalogHttpError
+  const problem = problemErrors?.[0]
+  const location = problem?.location ?? ''
+  const value = (problem?.value ?? {}) as Record<string, unknown>
+  const itemIndex = /^body\.items\[(\d+)\]/.exec(location)?.[1]
+  const onLine = (index: number, message: string, writeOff = false) => ({
+    kind: 'line' as const,
+    index,
+    message,
+    writeOff,
+  })
+
+  if (statusCode === 409) {
+    if (location === 'body.total_cents') {
+      return {
+        kind: 'total_changed',
+        totalCents: BigInt(value.total_cents as number),
+      }
+    }
+    if (location === 'body.client_sale_id') {
+      return {
+        kind: 'already_paid',
+        saleId: String(value.sale_id),
+        saleNumber: Number(value.sale_number),
+      }
+    }
+    if (detail === 'cash session is closed') return { kind: 'session_closed' }
+    if (location === 'body.items') {
+      const index = lines.findIndex((l) => l.productId === value.product_id)
+      const unit = lines[index]?.baseUnit ?? 'unit'
+      const label = unit === 'unit' ? 'unidades' : getBaseUnitShortLabel(unit)
+      const milli = (raw: unknown) => {
+        const text = String(raw ?? '0')
+        const sign = text.startsWith('-') ? -1n : 1n
+        return (
+          sign *
+          (parseQuantityInput(text.replace('-', '').replace('.', ',')) ?? 0n)
+        )
+      }
+      const available = milli(value.available)
+      const expired = milli(value.expired_quantity)
+      if (
+        expired > 0n &&
+        (available === 0n || available + expired >= milli(value.requested))
+      ) {
+        return onLine(
+          index,
+          `Hay ${formatMilli(expired)} ${label}, pero están vencidas. ${
+            isManager ? 'Dalas de baja.' : 'Avísale a un administrador.'
+          }`,
+          isManager,
+        )
+      }
+      return onLine(
+        index,
+        `No hay suficientes existencias: quedan ${formatMilli(available)} ${label}.`,
+      )
+    }
+    if (itemIndex !== undefined) {
+      return onLine(
+        Number(itemIndex),
+        location.includes('batch_id')
+          ? 'El lote elegido está vencido.'
+          : 'Este producto ya no está a la venta. Quítalo.',
+      )
+    }
+    return {
+      kind: 'other',
+      message: 'El inventario cambió. Revisa la venta e intenta de nuevo.',
+    }
+  }
+  if (statusCode === 404 && detail === 'cash session not found') {
+    return { kind: 'session_closed' }
+  }
+  if (statusCode === 422 && itemIndex !== undefined) {
+    return onLine(Number(itemIndex), 'Revisa la cantidad de este producto.')
+  }
+  const message =
+    statusCode === 401
+      ? 'Tu sesión expiró. Inicia sesión de nuevo.'
+      : statusCode === 403
+        ? 'No tienes permiso para registrar esta venta.'
+        : 'No pudimos registrar la venta. Revisa los datos e intenta de nuevo.'
+  return { kind: 'other', message }
+}
+
+export const totalChangedMessage = (before: bigint, after: bigint) =>
+  `El total cambió: antes ${formatCopBigInt(before)}, ahora ${formatCopBigInt(after)}`
+
+export type ChargeResult =
+  | { status: 'paid'; sale: Sale }
+  /** Nobody knows if it was recorded; the cart stays locked. */
+  | { status: 'unconfirmed'; error: unknown }
+  /** It was not recorded, unless the error says it had been before. */
+  | { status: 'rejected'; error: unknown; payload: SalePayload }
+  /** The cart is no longer here: paid or wiped from another tab. */
+  | { status: 'gone' }
+  /** This device could not store the attempt, so nothing was sent. */
+  | { status: 'not_saved' }
+
+/**
+ * Charges a cart. The body is stored before it is sent, and while its outcome
+ * is unknown every retry sends that same body, whatever `payload` says.
+ */
+export async function chargeCart(
+  tenantId: string,
+  clientSaleId: string,
+  payload: SalePayload | null,
+  post: (body: SalePayload) => Promise<Sale>,
+): Promise<ChargeResult> {
+  const cart = readCart(tenantId, clientSaleId)
+  if (!cart) return { status: 'gone' }
+  const retry = cart.attempt !== null
+  const body = cart.attempt ?? payload
+  if (!body) return { status: 'gone' }
+  if (!retry && !saveCart(tenantId, { ...cart, attempt: body })) {
+    return { status: 'not_saved' }
+  }
+
+  try {
+    const sale = await post(body)
+    markPaid(tenantId, clientSaleId, sale.sale_number)
+    return { status: 'paid', sale }
+  } catch (error) {
+    const { statusCode, problemErrors } = error as Partial<CatalogHttpError>
+    // The server checks who asks before looking for the sale, so these say
+    // nothing about an earlier attempt.
+    const silent =
+      retry && (statusCode === 401 || statusCode === 403 || statusCode === 429)
+    if (isUnconfirmed(error) || silent) return { status: 'unconfirmed', error }
+    if (problemErrors?.[0]?.location === 'body.client_sale_id') {
+      const value = problemErrors[0].value as { sale_number?: number }
+      markPaid(tenantId, clientSaleId, value.sale_number ?? null)
+    } else {
+      saveCart(tenantId, { ...cart, attempt: null })
+    }
+    return { status: 'rejected', error, payload: body }
+  }
+}
