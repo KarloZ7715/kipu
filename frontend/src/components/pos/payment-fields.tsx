@@ -86,9 +86,9 @@ function SinglePayment({
   onChange,
 }: Props) {
   const row = draft.rows[0]
-  const pick = (method: PaymentRow['method']) => {
+  const pick = (method: PaymentRow['method'], moveFocus = true) => {
     onChange(chooseMethod(method))
-    focusSoon(inputRef)
+    if (moveFocus) focusSoon(inputRef)
   }
   const more = MORE.some((m) => m.value === row.method)
   const due = plan.cashDue
@@ -114,7 +114,9 @@ function SinglePayment({
         <select
           aria-label="Más medios de pago"
           value={more ? row.method : ''}
-          onChange={(e) => pick(e.target.value as PaymentRow['method'])}
+          onChange={(e) =>
+            pick(e.target.value as PaymentRow['method'], false)
+          }
           className={cn(
             'h-11 rounded-lg border border-border bg-background px-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-monte',
             more && 'border-monte bg-monte-tint text-monte',

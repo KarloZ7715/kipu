@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { flushSync } from 'react-dom'
 import { SupervisorApprovalFields } from '@/components/inventory/supervisor-approval-fields'
 import { BuyerFields } from '@/components/pos/buyer-fields'
 import { PaymentFields } from '@/components/pos/payment-fields'
@@ -108,6 +109,11 @@ export function CheckoutDialog({
     setSeenPinError(pinError)
     if (pinError) setApproval((current) => ({ ...current, pin: '' }))
   }
+  const [seenApproval, setSeenApproval] = useState(needsApproval)
+  if (seenApproval !== needsApproval) {
+    setSeenApproval(needsApproval)
+    if (needsApproval) setTried(false)
+  }
   useEffect(() => {
     if (pinError) pinRef.current?.focus()
   }, [pinError])
@@ -143,11 +149,12 @@ export function CheckoutDialog({
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (!ready || !plan.payments) return
-    setTried(true)
+    flushSync(() => setTried(true))
     if (read && Object.keys(read.errors).length) {
-      buyerRef.current
-        ?.querySelector<HTMLInputElement>('input')
-        ?.focus()
+      ;(
+        buyerRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+        buyerRef.current?.querySelector<HTMLInputElement>('input')
+      )?.focus()
       return
     }
     if (needsApproval) {
@@ -195,7 +202,7 @@ export function CheckoutDialog({
         initialFocus={() => inputRef.current ?? submitRef.current}
         finalFocus={returnFocus}
         onKeyDownCapture={guardEnter}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md max-md:flex max-md:scroll-pb-24 max-md:flex-col max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:max-w-full max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
+        className="max-h-[calc(100dvh-2rem)] scroll-pb-24 overflow-y-auto sm:max-w-md max-md:flex max-md:flex-col max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:max-w-full max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
       >
         <DialogHeader>
           <div className="flex flex-wrap items-baseline justify-between gap-2 pr-8">
@@ -319,8 +326,8 @@ export function CheckoutDialog({
               </button>
             </p>
           )}
-          {/* Stays in reach when a keyboard or a banner shortens the screen. */}
-          <div className="flex gap-2 max-md:sticky max-md:-bottom-4 max-md:-mx-4 max-md:mt-auto max-md:-mb-4 max-md:border-t max-md:border-border max-md:bg-popover max-md:p-4">
+          {/* Stays in reach when a keyboard, PIN fields, or a banner shortens the screen. */}
+          <div className="sticky -bottom-4 -mx-4 mt-auto -mb-4 flex gap-2 border-t border-border bg-popover p-4">
             <Button
               type="button"
               variant="outline"

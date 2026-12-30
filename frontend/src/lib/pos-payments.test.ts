@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EMPTY_BUYER, readBuyer } from '@/lib/pos-buyer'
-import { buildSale, priceCart } from '@/lib/pos-cart'
+import { addItem, buildSale, priceCart } from '@/lib/pos-cart'
 import {
   addCart,
   holdCart,
@@ -111,6 +111,17 @@ describe('discounts', () => {
   it('takes a percentage off the sale after the lines', () => {
     const cart = { ...s2(), saleDiscount: tenPercent }
     expect(price(cart).totals!.totalCents).toBe(pesos(32_463))
+  })
+
+  it('drops a leftover sale discount when scanning into an emptied cart', () => {
+    const emptied: PosCart = { ...newCart(), lines: [], saleDiscount: tenPercent }
+    const next = addItem(emptied, item('a', 3_500))!
+    expect(next.cart.saleDiscount).toBeNull()
+    const stillThere = addItem(
+      { ...next.cart, saleDiscount: tenPercent },
+      item('b', 12_000),
+    )!
+    expect(stillThere.cart.saleDiscount).toEqual(tenPercent)
   })
 
   it.each([

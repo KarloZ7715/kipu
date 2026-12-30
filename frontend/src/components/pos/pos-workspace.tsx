@@ -229,6 +229,7 @@ export function PosWorkspace({
     checkoutRef.current = open
     setCheckoutOpen(open)
     if (open) {
+      setNotice(null)
       if (cashier) void discountPolicy.refetch()
       return null
     }
@@ -775,13 +776,17 @@ export function PosWorkspace({
     onDone: focusSearch,
   }
 
+  const saleOffCents =
+    priced && totals ? priced.beforeSaleDiscountCents - totals.totalCents : 0n
+  const storedSaleDiscountCents =
+    totals?.lines.reduce((sum, l) => sum + l.saleDiscountCents, 0n) ?? 0n
   const saleDiscount = {
     saleId: cart?.clientSaleId ?? '',
     discount: cart?.saleDiscount ?? null,
-    offCents:
-      priced && totals
-        ? priced.beforeSaleDiscountCents - totals.totalCents
-        : 0n,
+    offCents: saleOffCents,
+    includesTax: Boolean(
+      totals && saleOffCents > 0n && saleOffCents !== storedSaleDiscountCents,
+    ),
     error: priced?.saleDiscountError ?? null,
     disabled: locked || sending || !cart?.lines.length,
     onChange: (next: PosCart['saleDiscount']) =>

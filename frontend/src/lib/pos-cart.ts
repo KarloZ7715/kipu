@@ -93,7 +93,11 @@ export function addItem(
     ...rememberedOf(item),
   }
   return {
-    cart: { ...cart, lines: [...cart.lines, line] },
+    cart: {
+      ...cart,
+      saleDiscount: cart.lines.length ? cart.saleDiscount : null,
+      lines: [...cart.lines, line],
+    },
     key: line.key,
     editQuantity: bulk,
   }

@@ -181,6 +181,8 @@ export type SaleDiscountProps = {
   discount: PosDiscount | null
   /** What it takes off the total. */
   offCents: bigint
+  /** True when offCents includes tax because prices exclude IVA. */
+  includesTax?: boolean
   error: string | null
   disabled: boolean
   onChange: (discount: PosDiscount | null) => void
@@ -190,6 +192,7 @@ export type SaleDiscountProps = {
 export function SaleDiscountRow({
   discount,
   offCents,
+  includesTax,
   error,
   disabled,
   onChange,
@@ -200,7 +203,7 @@ export function SaleDiscountRow({
     <div className="flex flex-col gap-2 text-sm">
       <div className="flex items-center justify-between gap-3">
         <span className="flex items-center gap-2 text-muted-foreground">
-          Descuento venta
+          {includesTax ? 'Descuento venta (con IVA)' : 'Descuento venta'}
           <Button
             type="button"
             variant="outline"
