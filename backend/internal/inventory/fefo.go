@@ -337,13 +337,17 @@ func (l ledger) sellLots(ctx context.Context, rules productRules, lines []SaleLi
 	// Chosen lots go first, so a line without picks does not use them up.
 	picks := make(map[int][]BatchPick, len(indexes))
 	for _, i := range indexes {
-		for _, p := range lines[i].Picks {
+		for j, p := range lines[i].Picks {
 			stock, ok := lots[key{lines[i].LocationID, p.BatchID}]
 			if !ok {
-				return nil, fmt.Errorf("line %d: %w", i, l.missingLot(ctx, rules.ProductID, lines[i].LocationID, p))
+				err := l.missingLot(ctx, rules.ProductID, lines[i].LocationID, p)
+				if errors.Is(err, ErrBatchExpired) {
+					return nil, &ExpiredPickError{Line: i, Pick: j, BatchID: p.BatchID}
+				}
+				return nil, fmt.Errorf("line %d: %w", i, err)
 			}
 			if stock.expired {
-				return nil, fmt.Errorf("line %d: %w: %s", i, ErrBatchExpired, p.BatchID)
+				return nil, &ExpiredPickError{Line: i, Pick: j, BatchID: p.BatchID}
 			}
 			if stock.availableMilli < p.QtyMilli {
 				return nil, insufficientLot(rules.ProductID, lines[i].LocationID, p, stock.availableMilli)

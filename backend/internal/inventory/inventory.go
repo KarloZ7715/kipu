@@ -161,6 +161,22 @@ var (
 	ErrBatchExpired = errors.New("inventory: lot is expired")
 )
 
+// ExpiredPickError names the sale line whose picked lot expired. It matches
+// ErrBatchExpired.
+type ExpiredPickError struct {
+	// Line and Pick are indexes into the lines given to SellStock and the
+	// picks of that line.
+	Line, Pick int
+	BatchID    uuid.UUID
+}
+
+func (e *ExpiredPickError) Error() string {
+	return fmt.Sprintf("line %d: %v: %s", e.Line, ErrBatchExpired, e.BatchID)
+}
+
+// Is reports whether target is ErrBatchExpired.
+func (e *ExpiredPickError) Is(target error) bool { return target == ErrBatchExpired }
+
 // InsufficientStockError is returned when an outbound movement would take a
 // balance below zero for a product that does not allow negative stock.
 type InsufficientStockError struct {

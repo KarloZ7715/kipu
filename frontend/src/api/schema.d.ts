@@ -715,6 +715,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pos/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sellable stock and lots where a cash session sells
+         * @description Returns unexpired and expired stock of up to 50 products at the location of the session's register, without costs. Unknown products are left out. It reserves nothing.
+         */
+        get: operations["get-pos-availability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pos/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Snapshot of the sellable catalog and tax regime
+         * @description Returns every active presentation of every active product, without costs. Send the ETag back in If-None-Match to get 304 while nothing changed.
+         */
+        get: operations["get-pos-catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/presentations/{id}": {
         parameters: {
             query?: never;
@@ -971,7 +1011,7 @@ export interface paths {
         put?: never;
         /**
          * Register a POS sale atomically
-         * @description Computes pricing, taxes, and $50 COP cash rounding server-side, deducts stock from the kardex (FEFO or manual picks), and records the sale in one transaction. Returns 201 on creation and 200 on an idempotent replay with the same client_sale_id and payload, or 409 if client_sale_id was reused with a different payload. COGS fields are omitted for cashiers. Supervisor PIN approval returns 403 on wrong PIN and 429 after 5 failed attempts.
+         * @description Computes pricing, taxes, and $50 COP cash rounding server-side, deducts stock from the kardex (FEFO or manual picks), and records the sale in one transaction. Returns 201 on creation and 200 on an idempotent replay with the same client_sale_id and payload, or 409 if client_sale_id was reused with a different payload, with that sale's sale_id and sale_number in the error's value. COGS fields are omitted for cashiers. Supervisor PIN approval returns 403 on wrong PIN and 429 after 5 failed attempts.
          */
         post: operations["create-sale"];
         delete?: never;
@@ -2620,6 +2660,55 @@ export interface components {
             /** @description Active users with a PIN, ordered by name. */
             users: components["schemas"]["PINUserBody"][];
         };
+        POSAvailabilityItemBody: {
+            /** @description Whether a sale may take more than sellable_quantity. Always false for lot-tracked products. */
+            allow_negative_stock: boolean;
+            /** @description Stock of expired lots in base units (3-decimal string), which cannot be sold. */
+            expired_quantity: string;
+            /** @description Whether the product is active. */
+            is_active: boolean;
+            /** @description Unexpired lots with stock, soonest expiry first. */
+            lots: components["schemas"]["POSLotBody"][];
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Whether its stock is tracked by lot and expiry date. */
+            requires_lot: boolean;
+            /** @description Unexpired stock in base units (3-decimal string). It can be negative without lots. */
+            sellable_quantity: string;
+        };
+        POSCatalogBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/POSCatalogBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: date-time
+             * @description When this snapshot was read.
+             */
+            generated_at: string;
+            /** @description Every sellable presentation, ordered by product name and conversion factor. */
+            items: components["schemas"]["LookupResultBody"][];
+            /**
+             * @description IVA regime in force today in Colombia.
+             * @enum {string}
+             */
+            tax_regime: "responsable_iva" | "no_responsable";
+        };
+        POSLotBody: {
+            /** @description Lot ID. */
+            batch_id: string;
+            /**
+             * Format: date
+             * @description Last day the lot can be sold.
+             */
+            expires_on: string;
+            /** @description Lot code. */
+            lot_code: string;
+            /** @description Stock in base units (3-decimal string). */
+            quantity: string;
+        };
         PasswordSetupInputBody: {
             /**
              * Format: uri
@@ -2653,6 +2742,18 @@ export interface components {
              * @description Amount applied to sales in minor units (cents).
              */
             total_cents: number;
+        };
+        PosAvailabilityOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PosAvailabilityOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description The requested products that exist, in the order asked. */
+            items: components["schemas"]["POSAvailabilityItemBody"][];
+            /** @description Location of the session's register. */
+            location_id: string;
         };
         PresentationBody: {
             /**
@@ -5655,6 +5756,81 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StockAlertsOutputBody"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-pos-availability": {
+        parameters: {
+            query: {
+                /** @description Cash session; its register's location is read. */
+                session_id: string;
+                /** @description 1 to 50 product IDs, repeated or separated by commas. */
+                product_ids: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PosAvailabilityOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-pos-catalog": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description ETag of the copy the client already has. */
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["POSCatalogBody"];
+                };
+            };
+            /** @description The client's copy is current */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {
