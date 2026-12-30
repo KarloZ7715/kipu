@@ -11,12 +11,16 @@ import {
   KipuLogo,
   NavCord,
   PurchasesBoxIcon,
+  ProductReportIcon,
   ReceiptIcon,
+  ReportsIcon,
   ShelfIcon,
   ShiftsIcon,
+  StockValueIcon,
   SuppliersBookIcon,
   TapeStrip,
   TillIcon,
+  UnsoldIcon,
   UsersIcon,
 } from '@/components/brand/kipu-svgs'
 import { AdminLoginDialog } from '@/components/auth/admin-login-dialog'
@@ -116,6 +120,26 @@ const SECTIONS: Section[] = [
       },
       { to: '/negocio/usuarios', label: 'Usuarios', icon: UsersIcon },
       { to: '/negocio/descuentos', label: 'Descuentos', icon: DiscountIcon },
+    ],
+  },
+  {
+    prefix: '/reportes',
+    title: 'Reportes',
+    navLabel: 'Secciones de reportes',
+    roles: MANAGER_ROLES,
+    items: [
+      { to: '/reportes', label: 'Resumen', icon: ReportsIcon, end: true },
+      {
+        to: '/reportes/productos',
+        label: 'Productos',
+        icon: ProductReportIcon,
+      },
+      { to: '/reportes/sin-ventas', label: 'Sin ventas', icon: UnsoldIcon },
+      {
+        to: '/reportes/inventario',
+        label: 'Inventario',
+        icon: StockValueIcon,
+      },
     ],
   },
   {
@@ -226,6 +250,14 @@ export function AppShell() {
     ? 'Si la impresora falla, la venta ya quedó guardada: ábrela aquí y reimprime el tiquete.'
     : pathname.startsWith('/caja')
     ? 'Cuenta el efectivo antes de cerrar: el conteo queda fijo y no se puede corregir.'
+    : pathname.startsWith('/reportes/productos')
+    ? 'Si el margen sale en rojo, lo vendiste por debajo de lo que te costó.'
+    : pathname.startsWith('/reportes/sin-ventas')
+    ? 'Primero los que tienen más plata quieta. Una promoción puede ayudarte a sacarlos.'
+    : pathname.startsWith('/reportes/inventario')
+    ? 'El inventario en negativo son ventas sin entrada registrada. Revisa si falta una compra.'
+    : pathname.startsWith('/reportes')
+    ? 'Una devolución cuenta el día en que se hizo, así los días pasados no cambian.'
     : pathname.startsWith('/inventario')
     ? 'Escanea productos en Conteo para cuadrar existencias sin esperar al cierre.'
     : pathname.startsWith('/negocio')
@@ -311,10 +343,16 @@ export function AppShell() {
               </>
             )}
             {allows(MANAGER_ROLES) && (
-              <NavLink to="/negocio" className="top-link">
-                Negocio
-                <Underline />
-              </NavLink>
+              <>
+                <NavLink to="/negocio" className="top-link">
+                  Negocio
+                  <Underline />
+                </NavLink>
+                <NavLink to="/reportes" className="top-link">
+                  Reportes
+                  <Underline />
+                </NavLink>
+              </>
             )}
           </nav>
         </div>
@@ -378,7 +416,7 @@ export function AppShell() {
         >
           {/* Mobile section sub-nav */}
           {section && (
-            <div className="flex items-center gap-2 border-b border-border bg-sidebar px-4 py-1 md:hidden">
+            <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-sidebar px-3 py-1 md:hidden">
               {items.map(({ to, label, end }) => (
                 <NavLink
                   key={to}
@@ -386,8 +424,8 @@ export function AppShell() {
                   end={end}
                   className={({ isActive }) =>
                     isActive
-                      ? 'inline-flex min-h-11 items-center gap-1.5 rounded-md bg-monte-tint px-3 text-xs font-bold text-monte'
-                      : 'inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-medium text-muted-foreground'
+                      ? 'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-monte-tint px-2.5 text-xs font-bold whitespace-nowrap text-monte'
+                      : 'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground'
                   }
                 >
                   {label}
