@@ -13,11 +13,14 @@ import {
   summarizeTaxes,
   unbroken,
 } from '@/lib/receipt'
+import type { ReturnStatus } from '@/lib/returns'
 
 export type ReceiptProps = {
   sale: Sale
   /** Marks a reprint. */
   copy: boolean
+  /** Marks a sale that was voided, or has returns. */
+  returnStatus?: ReturnStatus
   /** Only a document that DIAN accepted; nothing issues them yet. */
   fiscalDocument?: AcceptedFiscalDocument
 }
@@ -40,7 +43,12 @@ function Row({
 }
 
 /** The printed receipt. It uses only the classes of `receiptCss`, in lib/print-receipt. */
-export function Receipt({ sale, copy, fiscalDocument }: ReceiptProps) {
+export function Receipt({
+  sale,
+  copy,
+  returnStatus = 'none',
+  fiscalDocument,
+}: ReceiptProps) {
   const seller = describeSeller(sale.seller)
   const buyer = describeBuyer(sale)
   const totals = receiptTotals(sale)
@@ -50,6 +58,11 @@ export function Receipt({ sale, copy, fiscalDocument }: ReceiptProps) {
   return (
     <>
       <header>
+        {returnStatus !== 'none' && (
+          <p className="status">
+            {returnStatus === 'voided' ? 'ANULADA' : 'CON DEVOLUCIONES'}
+          </p>
+        )}
         {copy && <p className="copy">COPIA</p>}
         <h1>{sale.seller.legal_name}</h1>
         <p>{seller.document}</p>
@@ -162,9 +175,11 @@ export function Receipt({ sale, copy, fiscalDocument }: ReceiptProps) {
         )}
       </section>
 
-      <footer>
-        <p>¡Gracias por tu compra!</p>
-      </footer>
+      {returnStatus !== 'voided' && (
+        <footer>
+          <p>¡Gracias por tu compra!</p>
+        </footer>
+      )}
     </>
   )
 }
