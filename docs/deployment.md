@@ -30,14 +30,14 @@ Passwords in `.env` only apply when the database is created. To change one later
 ## Deploying a version
 
 ```sh
-docker compose exec backup pgbackrest --stanza=kipu --type=diff backup
+docker compose exec backup kipu-backup backup
 date -u                              # note it: the moment to go back to
 # set KIPU_VERSION in .env to the new commit, then build or load its images
 docker compose run --rm migrate
 docker compose up -d --wait
 ```
 
-Migrations run before the new API starts, so the old API must work with the new schema for a moment. Try each migration on staging first.
+The first command after changing `KIPU_VERSION` recreates PostgreSQL, because every image carries the version: the site is down for some seconds, so deploy outside opening hours. Migrations run before the new API starts, so the old API must work with the new schema for a moment. Try each migration on staging first.
 
 ### Going back
 
@@ -76,11 +76,11 @@ The key on the server can also delete the bucket's contents. Keep the provider's
 
 Every 5 minutes the `backup` service pings `ALERT_PING_URL` when all is well, or `ALERT_PING_URL/fail` with the reason when:
 
-- a backup failed or the bucket cannot be read;
+- a backup failed, found damaged database pages, or the bucket cannot be read;
 - a change has waited over 10 minutes to be archived, or archiving is off;
 - the disk is at `DISK_ALERT_PERCENT` (80%) or more.
 
-If the server or the service stops, the pings stop and the monitoring service alerts. Run the checks by hand, which also takes any overdue backup, with `docker compose exec backup kipu-backup check`.
+If the server or the service stops, the pings stop and the monitoring service alerts. An invalid setting stops the service for the same reason. No ping is sent during a backup, so raise the grace time if a full one ever approaches 30 minutes. Run the checks by hand, which also takes any overdue backup, with `docker compose exec backup kipu-backup check`.
 
 If the disk fills up because WAL cannot be archived, fix the bucket or its credentials. Never delete files from `pg_wal`.
 
@@ -101,6 +101,8 @@ docker compose up -d --wait
 docker compose logs postgres
 docker compose exec backup kipu-backup check
 ```
+
+A large database can take longer to recover than `up --wait` allows. If it gives up, follow the PostgreSQL logs until `database system is ready to accept connections` and run it again.
 
 Then compare the latest sales with a printed receipt, log in, and point the domain at the new server.
 

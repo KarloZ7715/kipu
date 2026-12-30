@@ -12,9 +12,19 @@ set -uo pipefail
 backup_hour="${BACKUP_HOUR_UTC:-8}"
 interval="${CHECK_INTERVAL_SECONDS:-300}"
 disk_limit="${DISK_ALERT_PERCENT:-80}"
+# An invalid setting stops the service, and so the pings: carrying on could skip
+# backups or alerts while reporting that all is well.
+if ! [[ "$backup_hour" =~ ^([01]?[0-9]|2[0-3])$ && "$interval" =~ ^[1-9][0-9]*$ &&
+  "$disk_limit" =~ ^([0-9]|[1-9][0-9]|100)$ ]]; then
+  echo "kipu-backup: invalid BACKUP_HOUR_UTC, CHECK_INTERVAL_SECONDS, or DISK_ALERT_PERCENT" >&2
+  exit 2
+fi
 full_every_seconds=$((6 * 86400 + 43200)) # Weekly, with half a day of slack.
 
 backrest() { pgbackrest --stanza=kipu "$@"; }
+
+# Checks and manual backups take turns: pgBackRest fails when two overlap.
+exclusively() { (flock 9 && "$@") 9>/tmp/kipu-backup.lock; }
 
 ping_monitor() { # $1: "" or "/fail", $2: message
   curl -fsS -o /dev/null -m 10 --retry 3 --data-raw "$2" "${ALERT_PING_URL}$1" ||
@@ -34,7 +44,7 @@ due_backup() {
   esac
 
   now=$(date +%s)
-  slot=$(date -u -d "today ${backup_hour}:00" +%s)
+  slot=$(date -u -d "today ${backup_hour}:00" +%s) || return 1
   if ((slot > now)); then slot=$((slot - 86400)); fi
   last_any=$(jq '[.[0].backup[].timestamp.start] | max' <<<"$info") || return 1
   last_full=$(jq '[.[0].backup[] | select(.type == "full") | .timestamp.start] | max' <<<"$info") || return 1
@@ -44,7 +54,7 @@ due_backup() {
 }
 
 run_checks() { # Prints one line per problem.
-  local due archive_mode stuck used
+  local due damaged archive_mode stuck used
 
   # Idempotent: does nothing when the stanza already exists.
   if ! backrest stanza-create >&2; then
@@ -53,6 +63,11 @@ run_checks() { # Prints one line per problem.
     echo "cannot read the backup repository"
   elif [[ -n "$due" ]] && ! backrest --type="$due" backup >&2; then
     echo "$due backup failed"
+  elif ! damaged=$(backrest info --output=json --log-level-console=warn | jq '.[0].backup | last | .error == true'); then
+    echo "cannot read the backup repository"
+  elif [[ "$damaged" != false ]]; then
+    # pgBackRest only warns about this, and the backup counts as complete.
+    echo "the latest backup found damaged database pages"
   fi
 
   archive_mode=$(psql -XAtqU postgres -d postgres -c 'SHOW archive_mode') || archive_mode=unknown
@@ -74,15 +89,18 @@ run_checks() { # Prints one line per problem.
 }
 
 case "${1:-run}" in
+  backup) # An extra backup, for operators: before a deploy, for example.
+    exclusively backrest --type=diff backup
+    ;;
   check) # One round, for operators; does not ping.
-    problems=$(run_checks)
+    problems=$(exclusively run_checks)
     if [[ -n "$problems" ]]; then echo "$problems"; exit 1; fi
     echo OK
     ;;
   run)
     trap 'exit 0' TERM INT
     while true; do
-      problems=$(run_checks)
+      problems=$(exclusively run_checks)
       if [[ -n "$problems" ]]; then
         echo "kipu-backup: $problems" >&2
         ping_monitor /fail "$problems"
@@ -93,5 +111,5 @@ case "${1:-run}" in
       wait $!
     done
     ;;
-  *) echo "usage: kipu-backup [run|check]" >&2; exit 2 ;;
+  *) echo "usage: kipu-backup [run|check|backup]" >&2; exit 2 ;;
 esac

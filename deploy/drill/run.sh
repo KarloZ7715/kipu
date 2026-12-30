@@ -101,6 +101,13 @@ add_products "$products" Product
 step "Check the site"
 [[ $(curl -sk "$site/vender") == *'<div id="root">'* ]] || fail "the app does not load at a deep link"
 [[ $(curl -sk -w '%{http_code}' "$site/assets/missing.js") == *404 ]] || fail "a missing asset is not a 404"
+cookie=$(curl -fsSki -H 'Content-Type: application/json' -d "{\"email\":\"$email\",\"password\":\"$password\"}" \
+  "$site/api/auth/login" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p')
+# Larger than what the API keeps in memory, so it needs a writable /tmp. The
+# template has no products: that answer means the file was received and read.
+upload=$(curl -fsSk -H "Cookie: $cookie" "$site/api/catalog/import/template?format=xlsx" |
+  curl -sk -H "Cookie: $cookie" -F 'file=@-;filename=catalog.xlsx' "$site/api/catalog/import/validate")
+[[ $upload == *no_data_rows* ]] || fail "cannot upload a catalog: $upload"
 [[ -z $(docker port "$(kipu ps -q postgres)") ]] || fail "PostgreSQL publishes a port"
 
 step "Wait for the first full backup and a healthy ping"
@@ -175,7 +182,7 @@ step "The recovered server keeps backing up"
 healthy=$(pings /ping)
 kipu up -d --wait
 wait_for 180 "a healthy ping after the recovery" more_pings /ping "$healthy"
-kipu exec -T backup pgbackrest --stanza=kipu --type=diff --log-level-console=warn backup
+kipu exec -T backup kipu-backup backup
 kipu exec -T backup pgbackrest --stanza=kipu info
 
 rm -f /tmp/kipu-drill-*.$$

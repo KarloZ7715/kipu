@@ -88,6 +88,8 @@ services:
       TRUSTED_PROXY_CIDRS: ${KIPU_WEB_NET:-172.30.10}.2/32
     networks: [web, db]
     read_only: true
+    # Uploads over 8 KiB, such as a catalog import, spill to disk.
+    tmpfs: ["/tmp:size=64m,mode=1777"]
     cap_drop: [ALL]
     mem_limit: 384m
     healthcheck:
