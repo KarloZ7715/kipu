@@ -359,10 +359,16 @@ export function PosWorkspace({
   const holdSale = () => {
     if (sendingRef.current || switching.current || !cart?.lines.length) return
     if (locked) showError('Primero comprueba el cobro pendiente.')
-    else if (hold()) {
-      clearSaleState()
-      focusSearch()
-    } else setNotice('Este equipo no pudo guardar la venta en espera.')
+    else {
+      if (catalog.snapshot) {
+        update((current) => markPricesSeen(current, catalog.index))
+      }
+      if (hold()) {
+        sessionStorage.removeItem(`kipu:pos:resumed:${tenantId}`)
+        clearSaleState()
+        focusSearch()
+      } else setNotice('Este equipo no pudo guardar la venta en espera.')
+    }
   }
 
   const checkResumed = async (id: string) => {
@@ -384,17 +390,46 @@ export function PosWorkspace({
     // Another sale is on screen now; this one is checked when it comes back.
     if (!snapshot || activeId.current !== id) return
     const index = buildCatalogIndex(snapshot.items)
-    let changes: string[] = []
-    update((current) => {
-      if (current.clientSaleId !== id) return current
-      changes = buildResumeChanges(current, index, availability)
-      return markPricesSeen(current, index)
-    })
-    if (changes.length) setResumed({ id, changes })
+    const current = readCart(tenantId, id)
+    if (!current) return
+    const changes = buildResumeChanges(current, index, availability)
+    if (changes.length) {
+      try {
+        sessionStorage.setItem(`kipu:pos:resumed:${tenantId}`, id)
+      } catch {
+        // Ignore storage errors in private mode.
+      }
+      setResumed({ id, changes })
+    } else {
+      try {
+        sessionStorage.removeItem(`kipu:pos:resumed:${tenantId}`)
+      } catch {
+        // Ignore storage errors.
+      }
+    }
   }
+
+  const checkResumedRef = useRef(checkResumed)
+  useEffect(() => {
+    checkResumedRef.current = checkResumed
+  })
+  const activeCartId = cart?.clientSaleId ?? null
+  useEffect(() => {
+    if (!activeCartId) return
+    try {
+      if (sessionStorage.getItem(`kipu:pos:resumed:${tenantId}`) === activeCartId) {
+        void checkResumedRef.current(activeCartId)
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [tenantId, activeCartId])
 
   const resumeSale = async (id: string) => {
     if (sendingRef.current || switching.current) return
+    if (cart?.lines.length && catalog.snapshot) {
+      update((current) => markPricesSeen(current, catalog.index))
+    }
     switching.current = true
     const result = await resume(id)
     switching.current = false
@@ -411,7 +446,12 @@ export function PosWorkspace({
   }
 
   const discardSale = async (id: string) => {
-    if (!(await discard(id))) setNotice('Abierta en otra pestaña')
+    const result = await discard(id)
+    if (result === 'gone') setNotice('Esa venta ya no está en espera.')
+    else if (result === 'elsewhere') setNotice('Abierta en otra pestaña')
+    else if (result === 'blocked') {
+      showError('Primero comprueba el cobro pendiente.')
+    }
     focusSearch()
   }
 
@@ -747,6 +787,14 @@ export function PosWorkspace({
             variant="outline"
             className="h-9 shrink-0 text-foreground"
             onClick={() => {
+              if (catalog.snapshot) {
+                update((current) => markPricesSeen(current, catalog.index))
+              }
+              try {
+                sessionStorage.removeItem(`kipu:pos:resumed:${tenantId}`)
+              } catch {
+                // Ignore storage errors.
+              }
               setResumed(null)
               focusSearch()
             }}

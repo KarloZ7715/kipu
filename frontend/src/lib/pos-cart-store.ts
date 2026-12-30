@@ -296,9 +296,19 @@ export function listWaitingCarts(
     )
 }
 
-/** Every sale still pending on this device, for the shift-close warning. */
+/**
+ * Sales set aside, unconfirmed, or left in another tab on this device, for the
+ * shift-close warning. The un-held sale currently open in this tab is excluded.
+ */
 export function countHeldSales(tenantId: string): number {
-  return listCarts(tenantId).filter(isPending).length
+  const active = readActiveCartId(tenantId)
+  return listCarts(tenantId).filter(
+    (cart) =>
+      isPending(cart) &&
+      (cart.heldAt !== null ||
+        cart.attempt !== null ||
+        cart.clientSaleId !== active),
+  ).length
 }
 
 /** Calls `onChange` when another tab may have changed the waiting sales. */

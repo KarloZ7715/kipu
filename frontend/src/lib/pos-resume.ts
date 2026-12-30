@@ -6,6 +6,7 @@ import { parseSaleQuantity } from '@/lib/pos-cart'
 import type { PosCart } from '@/lib/pos-cart-store'
 import type { CatalogIndex } from '@/lib/pos-catalog-db'
 import { QTY_SCALE } from '@/lib/pos-math'
+import { formatMilli } from '@/lib/stock'
 
 export type Availability = components['schemas']['POSAvailabilityItemBody']
 
@@ -54,7 +55,15 @@ export function buildResumeChanges(
     const sellable = stockMilli(found.sellable_quantity)
     const short =
       !found.allow_negative_stock && sellable !== null && sellable < want.milli
-    if (!found.is_active || short) changes.add(`${want.name} está agotado.`)
+    if (!found.is_active || (short && sellable <= 0n)) {
+      changes.add(`${want.name} está agotado.`)
+    } else if (short) {
+      changes.add(
+        sellable === QTY_SCALE
+          ? `${want.name} no alcanza: solo queda 1.`
+          : `${want.name} no alcanza: solo quedan ${formatMilli(sellable)}.`,
+      )
+    }
   }
   return [...changes]
 }

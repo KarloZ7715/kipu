@@ -18,6 +18,7 @@ import {
   type SalePayload,
   switchCart,
   unholdCart,
+  writeActiveCartId,
 } from '@/lib/pos-cart-store'
 import { buildCatalogIndex, type CatalogItem } from '@/lib/pos-catalog-db'
 import {
@@ -167,8 +168,13 @@ describe('held carts', () => {
     expect(ids()).toEqual([crashed.clientSaleId])
   })
 
-  it('counts every pending sale of the business', () => {
-    stored()
+  it('counts held, unconfirmed, and other-tab sales but not the un-held active cart', () => {
+    const active = stored()
+    writeActiveCartId('t1', active.clientSaleId)
+    expect(countHeldSales('t1')).toBe(0)
+
+    const held = stored()
+    holdCart('t1', held.clientSaleId)
     stored({ attempt, lines: [] })
     stored({ lines: [] })
     expect(countHeldSales('t1')).toBe(2)
@@ -239,7 +245,12 @@ describe('changes since a sale was held', () => {
 
   it('flags stock only when it cannot go negative', () => {
     const short = stock({ sellable_quantity: '1.000' })
-    expect(changes([item()], [short])).toEqual(['Leche está agotado.'])
+    expect(changes([item()], [short])).toEqual([
+      'Leche no alcanza: solo queda 1.',
+    ])
+    expect(changes([item()], [stock({ sellable_quantity: '0.000' })])).toEqual([
+      'Leche está agotado.',
+    ])
     expect(
       changes([item()], [{ ...short, allow_negative_stock: true }]),
     ).toEqual([])
@@ -258,7 +269,7 @@ describe('changes since a sale was held', () => {
         [item({ conversion_factor: '10.000' })],
         [stock({ sellable_quantity: '19.000' })],
       ),
-    ).toEqual(['Leche está agotado.'])
+    ).toEqual(['Leche no alcanza: solo quedan 19.'])
   })
 
   it('flags a withdrawn presentation', () => {

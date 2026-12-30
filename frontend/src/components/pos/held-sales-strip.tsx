@@ -1,5 +1,11 @@
 import { PencilIcon, XIcon } from 'lucide-react'
-import { type FormEvent, type RefObject, useRef, useState } from 'react'
+import {
+  type FormEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
 import { Knot } from '@/components/brand/kipu-svgs'
 import {
@@ -18,9 +24,9 @@ import { MAX_LABEL_LENGTH, type PosCart } from '@/lib/pos-cart-store'
 import { cn } from 'cn'
 
 const TICKET =
-  'flex h-9 shrink-0 items-center rounded-t-lg border border-b-0 text-sm'
+  'flex h-9 shrink-0 items-center rounded-t-lg border border-b-0 text-sm max-sm:h-11'
 const ICON =
-  'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-monte disabled:opacity-40'
+  'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-monte disabled:opacity-40 max-sm:h-11 max-sm:w-11'
 
 const nameOf = (cart: PosCart) => cart.label ?? 'Venta sin nombre'
 const countOf = (cart: PosCart) =>
@@ -51,7 +57,12 @@ export function HeldSalesStrip({
 }) {
   const [renaming, setRenaming] = useState<string | null>(null)
   const [discarding, setDiscarding] = useState<PosCart | null>(null)
+  const listRef = useRef<HTMLUListElement>(null)
   const canHold = Boolean(active?.lines.length && !active.attempt && !busy)
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ left: 0 })
+  }, [active?.clientSaleId])
 
   const endRename = (label: string | null) => {
     if (renaming && label !== null) onRename(renaming, label)
@@ -77,8 +88,9 @@ export function HeldSalesStrip({
   )
 
   return (
-    <div className="flex h-11 min-w-0 shrink-0 items-end gap-2 border-b border-border">
+    <div className="flex min-h-11 min-w-0 shrink-0 items-end gap-2 border-b border-border max-sm:min-h-12">
       <ul
+        ref={listRef}
         aria-label="Ventas en este equipo"
         className="flex min-w-0 flex-1 items-end gap-1.5 overflow-x-auto overflow-y-hidden"
       >

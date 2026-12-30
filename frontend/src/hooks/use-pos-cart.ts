@@ -204,15 +204,25 @@ export function usePosCart(tenantId: string, onPaidElsewhere: () => void) {
     [tenantId, reload, refreshWaiting],
   )
 
-  /** False when another tab has it open, or it has a charge in doubt. */
+  /** Discards a waiting cart, reporting why if it cannot be removed. */
   const discard = useCallback(
-    async (id: string) => {
-      if (id === cartId.current) return false
-      if (!(await locks.acquire(tenantId, id))) return false
-      const done = discardCart(tenantId, id)
+    async (
+      id: string,
+    ): Promise<'discarded' | 'elsewhere' | 'gone' | 'blocked'> => {
+      if (id === cartId.current) return 'blocked'
+      if (!readCart(tenantId, id)) {
+        void refreshWaiting()
+        return 'gone'
+      }
+      if (!(await locks.acquire(tenantId, id))) return 'elsewhere'
+      const stored = readCart(tenantId, id)
+      let result: 'discarded' | 'gone' | 'blocked'
+      if (!stored) result = 'gone'
+      else if (stored.attempt) result = 'blocked'
+      else result = discardCart(tenantId, id) ? 'discarded' : 'gone'
       locks.release(tenantId, id)
       void refreshWaiting()
-      return done
+      return result
     },
     [tenantId, refreshWaiting],
   )
