@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -611,5 +612,55 @@ func TestReturnAfterLotTrackingChanged(t *testing.T) {
 	if _, _, err := sales.CreateReturn(f.ctx, f.pool, f.returnInput(sale, refund(pos.PaymentNequi, 500_000),
 		back(sale.Items[0].Allocations[0].ID, "1", sales.DestinationRestock))); !errors.Is(err, inventory.ErrBatchRequired) {
 		t.Errorf("CreateReturn() error = %v, want ErrBatchRequired", err)
+	}
+}
+
+// monthsAhead begins transactions that read lot expiry as of two months from
+// now, since a sale cannot take a lot that already expired and lots never change.
+type monthsAhead struct {
+	database.Beginner
+	rewritten *bool
+}
+
+func (b monthsAhead) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := b.Beginner.Begin(ctx)
+	return monthsAheadTx{tx, b.rewritten}, err
+}
+
+type monthsAheadTx struct {
+	pgx.Tx
+	rewritten *bool
+}
+
+func (tx monthsAheadTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	later := strings.ReplaceAll(sql, "business_date(now())", "business_date(now() + interval '2 months')")
+	*tx.rewritten = *tx.rewritten || later != sql
+	return tx.Tx.Query(ctx, later, args...)
+}
+
+func TestPreviewRejectsRestockingAnExpiredLot(t *testing.T) {
+	f := seedSalesFixture(t, openTestPool(t), string(pos.TaxRegimeNoResponsable), true)
+	product, pills := f.createProductAndPresentation(t, "Pills", 100_000, true, "excluido", num(0, -2), num(1000, -3), true)
+	lot := f.createBatch(t, product, "SOON", time.Now().AddDate(0, 1, 0))
+	f.addStock(t, product, &lot, 1_000, 1_000_000)
+	sale := f.mustSell(t, sales.CreateSaleInput{
+		Items: []sales.SaleItemInput{{PresentationID: pills, Quantity: "1"}}, Payments: paidWith(pos.PaymentNequi, 100_000),
+	})
+	allocation := sale.Items[0].Allocations[0].ID
+	rewritten := false
+	preview := func(destination sales.ReturnDestination) error {
+		_, err := sales.PreviewReturn(f.ctx, monthsAhead{f.pool, &rewritten}, f.tenantID, sale.ID, nil,
+			[]sales.ReturnItemInput{back(allocation, "1", destination)})
+		return err
+	}
+
+	if err := preview(sales.DestinationRestock); !errors.Is(err, inventory.ErrBatchExpired) {
+		t.Errorf("PreviewReturn() restocking an expired lot error = %v, want ErrBatchExpired", err)
+	}
+	if err := preview(sales.DestinationWriteoff); err != nil {
+		t.Errorf("PreviewReturn() writing off an expired lot error = %v", err)
+	}
+	if !rewritten {
+		t.Error("no query read the business date")
 	}
 }
