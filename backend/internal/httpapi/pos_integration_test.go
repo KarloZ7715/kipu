@@ -116,7 +116,10 @@ func TestPOSCatalog(t *testing.T) {
 		t.Errorf("tenant B sees %v", presentationNames(other.Items))
 	}
 
-	for _, header := range []string{etag, "W/" + etag, `"stale", ` + etag, "*"} {
+	if !strings.HasPrefix(etag, `W/"`) {
+		t.Errorf("ETag = %q, want a weak tag", etag)
+	}
+	for _, header := range []string{etag, strings.TrimPrefix(etag, "W/"), `"stale", ` + etag, "*"} {
 		_, rec := env.posCatalog(t, owner, header, http.StatusNotModified)
 		if rec.Body.Len() != 0 || rec.Header().Get("ETag") != etag || rec.Header().Get("Cache-Control") != "private, no-cache" {
 			t.Errorf("304 for %q = body %q, headers %v", header, rec.Body.String(), rec.Header())
@@ -199,6 +202,24 @@ func TestPOSAvailability(t *testing.T) {
 	}, owner, http.StatusCreated, nil)
 	strict := env.createProduct(t, owner, map[string]any{"name": "Sal", "allow_negative_stock": false})
 
+	// Availability must list unexpired lots in the exact FEFO order a sale takes them.
+	var suggestion struct {
+		Picks []struct {
+			BatchID   uuid.UUID `json:"batch_id"`
+			LotCode   string    `json:"lot_code"`
+			ExpiresOn string    `json:"expires_on"`
+			Quantity  string    `json:"quantity"`
+		} `json:"picks"`
+	}
+	env.cash(t, http.MethodGet, "/products/"+lotted.ID.String()+"/batch-suggestion?quantity=9", nil, owner, http.StatusOK, &suggestion)
+	wantLots := make([]POSLotBody, len(suggestion.Picks))
+	for i, pick := range suggestion.Picks {
+		wantLots[i] = POSLotBody{BatchID: pick.BatchID, LotCode: pick.LotCode, ExpiresOn: pick.ExpiresOn, Quantity: pick.Quantity}
+	}
+	if len(wantLots) != 3 || wantLots[0].LotCode != "TODAY" {
+		t.Fatalf("unexpected FEFO suggestion: %+v", wantLots)
+	}
+
 	// Ask with repeated and comma-separated values, in an order of our own.
 	unknown := uuid.New()
 	path := "/pos/availability?session_id=" + session.String() +
@@ -211,14 +232,9 @@ func TestPOSAvailability(t *testing.T) {
 		if strings.Contains(raw, "cost") || strings.Contains(raw, batch["OLD"].String()) || strings.Contains(raw, batch["EMPTY"].String()) {
 			t.Errorf("%s availability leaks: %s", role, raw)
 		}
-		lot := func(code, day, qty string) POSLotBody {
-			return POSLotBody{BatchID: batch[code], LotCode: code, ExpiresOn: day, Quantity: qty}
-		}
 		want := []POSAvailabilityItemBody{
 			{ProductID: plain.ID, IsActive: true, AllowNegativeStock: true, SellableQuantity: "-1.500", ExpiredQuantity: "0.000", Lots: []POSLotBody{}},
-			{ProductID: lotted.ID, IsActive: true, RequiresLot: true, SellableQuantity: "9.000", ExpiredQuantity: "5.000", Lots: []POSLotBody{
-				lot("TODAY", today, "2.000"), lot("A", later, "3.000"), lot("B", later, "4.000"),
-			}},
+			{ProductID: lotted.ID, IsActive: true, RequiresLot: true, SellableQuantity: "9.000", ExpiredQuantity: "5.000", Lots: wantLots},
 			{ProductID: strict.ID, IsActive: true, SellableQuantity: "0.000", ExpiredQuantity: "0.000", Lots: []POSLotBody{}},
 		}
 		wantJSON, err := json.Marshal(posAvailabilityResponse{LocationID: location, Items: want})
@@ -335,6 +351,24 @@ func TestSaleErrorsPointToTheirLine(t *testing.T) {
 		},
 	})
 	requireError(p, body, "body.items[1].picks[1].batch_id", "lot is expired")
+
+	// An expired batch with no balance at this location must still point to its pick.
+	var emptyExpired uuid.UUID
+	ownerMe := env.me(t, owner)
+	if err := database.WithTenant(env.ctx, env.tx, ownerMe.TenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(env.ctx,
+			`INSERT INTO inventory_batches (tenant_id, product_id, lot_code, expires_on, created_by)
+			 VALUES ($1, $2, 'EXP-ZERO', business_date(now()) - 1, $3) RETURNING id`,
+			ownerMe.TenantID, s.product, ownerMe.UserID,
+		).Scan(&emptyExpired)
+	}); err != nil {
+		t.Fatalf("create empty expired batch: %v", err)
+	}
+	p, body = sell(uuid.New(), http.StatusConflict, map[string]any{
+		"presentation_id": lotted.ID, "quantity": "1",
+		"picks": []any{map[string]any{"batch_id": emptyExpired, "quantity": "1"}},
+	})
+	requireError(p, body, "body.items[1].picks[0].batch_id", "lot is expired")
 
 	clientSaleID := uuid.New()
 	second := map[string]any{"presentation_id": plain.Presentations[0].ID, "quantity": "1"}

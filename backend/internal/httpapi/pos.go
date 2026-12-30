@@ -163,7 +163,9 @@ func registerPOS(api huma.API, db auth.DB) {
 	})
 }
 
-// posCatalogETag hashes everything in the body but the time it was read.
+// posCatalogETag hashes everything in the body but the time it was read. It is
+// weak because generated_at changes on each 200 response while the catalog does
+// not.
 func posCatalogETag(body POSCatalogBody) (string, error) {
 	body.GeneratedAt = time.Time{}
 	raw, err := json.Marshal(body)
@@ -171,15 +173,15 @@ func posCatalogETag(body POSCatalogBody) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256(raw)
-	return `"` + hex.EncodeToString(sum[:]) + `"`, nil
+	return `W/"` + hex.EncodeToString(sum[:]) + `"`, nil
 }
 
-// etagMatches applies the weak comparison of If-None-Match (RFC 9110), since a
-// proxy that compresses the response may mark the ETag as weak.
+// etagMatches applies the weak comparison of If-None-Match (RFC 9110).
 func etagMatches(ifNoneMatch, etag string) bool {
+	target := strings.TrimPrefix(etag, "W/")
 	for candidate := range strings.SplitSeq(ifNoneMatch, ",") {
 		candidate = strings.TrimPrefix(strings.TrimSpace(candidate), "W/")
-		if candidate == etag || candidate == "*" {
+		if candidate == target || candidate == "*" {
 			return true
 		}
 	}

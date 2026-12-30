@@ -507,7 +507,7 @@ LEFT JOIN stock_balances AS sb
 LEFT JOIN inventory_batches AS b
     ON b.tenant_id = sb.tenant_id AND b.id = sb.batch_id
 WHERE p.tenant_id = $2 AND p.id = ANY($3::uuid[])
-ORDER BY p.id, b.expires_on, b.lot_code, b.id
+ORDER BY p.id, b.expires_on, b.created_at, b.id
 `
 
 type ListPOSAvailabilityParams struct {
@@ -531,6 +531,7 @@ type ListPOSAvailabilityRow struct {
 // ListPOSAvailability returns one row per balance of each product at a location,
 // and one row with a null quantity for a product without balances. It is a
 // single statement so totals and lots cannot disagree. It never reads costs.
+// Lots follow compareFEFO so the POS shows them in the order a sale takes them.
 // allow_negative_stock follows ListProductInventoryRules; keep them in step.
 func (q *Queries) ListPOSAvailability(ctx context.Context, arg ListPOSAvailabilityParams) ([]ListPOSAvailabilityRow, error) {
 	rows, err := q.db.Query(ctx, listPOSAvailability, arg.LocationID, arg.TenantID, arg.ProductIds)

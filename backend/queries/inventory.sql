@@ -572,6 +572,7 @@ WHERE s.tenant_id = sqlc.arg(tenant_id) AND s.id = sqlc.arg(session_id);
 -- ListPOSAvailability returns one row per balance of each product at a location,
 -- and one row with a null quantity for a product without balances. It is a
 -- single statement so totals and lots cannot disagree. It never reads costs.
+-- Lots follow compareFEFO so the POS shows them in the order a sale takes them.
 -- allow_negative_stock follows ListProductInventoryRules; keep them in step.
 -- name: ListPOSAvailability :many
 SELECT p.id AS product_id,
@@ -590,4 +591,4 @@ LEFT JOIN stock_balances AS sb
 LEFT JOIN inventory_batches AS b
     ON b.tenant_id = sb.tenant_id AND b.id = sb.batch_id
 WHERE p.tenant_id = sqlc.arg(tenant_id) AND p.id = ANY(sqlc.arg(product_ids)::uuid[])
-ORDER BY p.id, b.expires_on, b.lot_code, b.id;
+ORDER BY p.id, b.expires_on, b.created_at, b.id;
