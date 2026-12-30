@@ -1,0 +1,40 @@
+# Stands in for R2/B2 and for the monitoring service during the drill. It is a
+# separate project so that it outlives the "lost" server.
+name: kipu-drill-storage
+
+services:
+  s3:
+    image: versity/versitygw:v1.12.0
+    entrypoint: ["sh", "-c"]
+    command:
+      - mkdir -p /data/kipu-drill &&
+        exec versitygw --access drill --secret drill-secret --region auto
+        --cert /certs/cert.pem --key /certs/key.pem --port :443 posix /data
+    volumes: [s3-data:/data, certs:/certs:ro]
+    networks:
+      default: { aliases: [s3.drill] }
+    depends_on:
+      certs: { condition: service_completed_successfully }
+
+  certs:
+    image: kipu-postgres:${KIPU_VERSION:?}
+    entrypoint: ["sh", "-c"]
+    command:
+      - openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=s3.drill
+        -addext subjectAltName=DNS:s3.drill -keyout /certs/key.pem -out /certs/cert.pem
+    volumes: [certs:/certs]
+
+  # Logs the path of each ping.
+  monitor:
+    image: caddy:2-alpine
+    command: ["caddy", "respond", "--listen", ":80", "--access-log", "ok"]
+    networks:
+      default: { aliases: [monitor.drill] }
+
+networks:
+  default:
+    name: kipu-drill-storage
+
+volumes:
+  s3-data:
+  certs:

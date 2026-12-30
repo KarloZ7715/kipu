@@ -1,0 +1,176 @@
+# Production services. Settings and secrets come from `.env` in this directory
+# (git-ignored); see env.example and docs/deployment.md.
+name: kipu-prod
+
+x-service: &service
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-pgbackrest: &pgbackrest
+  PGBACKREST_REPO1_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:?}
+  PGBACKREST_REPO1_S3_REGION: ${BACKUP_S3_REGION:?}
+  PGBACKREST_REPO1_S3_BUCKET: ${BACKUP_S3_BUCKET:?}
+  PGBACKREST_REPO1_S3_KEY: ${BACKUP_S3_KEY:?}
+  PGBACKREST_REPO1_S3_KEY_SECRET: ${BACKUP_S3_KEY_SECRET:?}
+  PGBACKREST_REPO1_CIPHER_PASS: ${BACKUP_CIPHER_PASS:?}
+
+x-postgres-image: &postgres-image
+  image: kipu-postgres:${KIPU_VERSION:?}
+  build:
+    context: ..
+    dockerfile: deploy/postgres/Dockerfile
+
+x-api-image: &api-image
+  image: kipu-api:${KIPU_VERSION:?}
+  build:
+    context: ..
+    dockerfile: deploy/api/Dockerfile
+    target: api
+
+services:
+  postgres:
+    <<: [*service, *postgres-image]
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    environment:
+      <<: *pgbackrest
+      POSTGRES_DB: kipu
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?}
+      POSTGRES_INITDB_ARGS: --data-checksums
+      # Read by docker/postgres/init/01-roles.sql to create the Kipu roles.
+      KIPU_MIGRATOR_PASSWORD: ${KIPU_MIGRATOR_PASSWORD:?}
+      KIPU_APP_PASSWORD: ${KIPU_APP_PASSWORD:?}
+    # No `ports`: PostgreSQL must never be reachable from outside Compose.
+    networks: [db]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - postgres-socket:/var/run/postgresql
+    shm_size: 128m
+    mem_limit: 768m
+    # Lets a shutdown archive its last WAL segment.
+    stop_grace_period: 1m
+    healthcheck:
+      # Over TCP: the init scripts run on a server that only has a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "kipu"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 1m
+
+  backup:
+    <<: [*service, *postgres-image]
+    entrypoint: ["kipu-backup"]
+    command: ["run"]
+    user: postgres
+    init: true
+    environment:
+      <<: *pgbackrest
+      ALERT_PING_URL: ${ALERT_PING_URL:?}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-8}
+      CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS:-300}
+      DISK_ALERT_PERCENT: ${DISK_ALERT_PERCENT:-80}
+    networks: [db]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - postgres-socket:/var/run/postgresql
+    mem_limit: 256m
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: [*service, *api-image]
+    environment:
+      DATABASE_URL: postgres://kipu_app:${KIPU_APP_PASSWORD:?}@postgres:5432/kipu?sslmode=disable
+      # Only Caddy's fixed address, never the subnet: see backend/README.md.
+      TRUSTED_PROXY_CIDRS: ${KIPU_WEB_NET:-172.30.10}.2/32
+    networks: [web, db]
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  caddy:
+    <<: *service
+    image: kipu-caddy:${KIPU_VERSION:?}
+    build:
+      context: ..
+      dockerfile: deploy/caddy/Dockerfile
+    environment:
+      KIPU_SITE_ADDRESS: ${KIPU_SITE_ADDRESS:?}
+    # IPv4 only: Docker would show every IPv6 client as the network's gateway,
+    # and they would share one login limit.
+    ports:
+      - "${KIPU_BIND:-0.0.0.0}:${KIPU_HTTP_PORT:-80}:80"
+      - "${KIPU_BIND:-0.0.0.0}:${KIPU_HTTPS_PORT:-443}:443"
+      - "${KIPU_BIND:-0.0.0.0}:${KIPU_HTTPS_PORT:-443}:443/udp"
+    networks:
+      web:
+        ipv4_address: ${KIPU_WEB_NET:-172.30.10}.2
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    mem_limit: 128m
+    depends_on:
+      api: { condition: service_healthy }
+
+  # One-off commands: `docker compose run --rm <service>`.
+
+  migrate:
+    profiles: [ops]
+    image: kipu-migrate:${KIPU_VERSION:?}
+    build:
+      context: ..
+      dockerfile: deploy/api/Dockerfile
+      target: migrate
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: postgres://kipu_migrator:${KIPU_MIGRATOR_PASSWORD:?}@postgres:5432/kipu?sslmode=disable
+    networks: [db]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  business:
+    <<: *api-image
+    profiles: [ops]
+    entrypoint: ["business"]
+    environment:
+      DATABASE_URL: postgres://kipu_app:${KIPU_APP_PASSWORD:?}@postgres:5432/kipu?sslmode=disable
+    networks: [db]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # Restores into an empty volume, or over a stopped server's files.
+  restore:
+    <<: *postgres-image
+    profiles: [ops]
+    user: postgres
+    entrypoint: ["pgbackrest", "--stanza=kipu", "restore"]
+    environment: *pgbackrest
+    networks: [db]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+networks:
+  db:
+  web:
+    ipam:
+      config:
+        - subnet: ${KIPU_WEB_NET:-172.30.10}.0/24
+          # Other containers get addresses from here, never Caddy's.
+          ip_range: ${KIPU_WEB_NET:-172.30.10}.128/25
+
+volumes:
+  postgres-data:
+  postgres-socket:
+  caddy-data:
+  caddy-config:

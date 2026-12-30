@@ -1,0 +1,11 @@
+# Only what deploy/*/Dockerfile copies.
+*
+!backend
+!frontend
+!deploy
+!docker
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/*.exe

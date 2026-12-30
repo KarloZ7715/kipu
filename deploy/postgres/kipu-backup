@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Runs the daily backup, watches the archive and the disk, and reports to a
+# dead man's switch: ALERT_PING_URL when all is well, ALERT_PING_URL/fail when
+# something is wrong. When this script or the server stops, the pings stop, and
+# the monitoring service alerts on their absence.
+#
+# The schedule is a time slot, not a cron entry, so a server that was off at
+# that time takes its backup as soon as it is back.
+set -uo pipefail
+
+: "${ALERT_PING_URL:?}"
+backup_hour="${BACKUP_HOUR_UTC:-8}"
+interval="${CHECK_INTERVAL_SECONDS:-300}"
+disk_limit="${DISK_ALERT_PERCENT:-80}"
+full_every_seconds=$((6 * 86400 + 43200)) # Weekly, with half a day of slack.
+
+backrest() { pgbackrest --stanza=kipu "$@"; }
+
+ping_monitor() { # $1: "" or "/fail", $2: message
+  curl -fsS -o /dev/null -m 10 --retry 3 --data-raw "$2" "${ALERT_PING_URL}$1" ||
+    echo "kipu-backup: could not reach the monitoring service" >&2
+}
+
+# Prints full, diff, or nothing. Fails when the repository cannot be read, so
+# an unreachable bucket is never mistaken for an empty one.
+due_backup() {
+  local info code now slot last_any last_full
+  info=$(backrest info --output=json --log-level-console=warn) || return 1
+  code=$(jq -r '.[0].status.code // "missing"' <<<"$info") || return 1
+  case "$code" in
+    0) ;;
+    2) echo full; return ;; # The stanza exists and has no backups.
+    *) return 1 ;;
+  esac
+
+  now=$(date +%s)
+  slot=$(date -u -d "today ${backup_hour}:00" +%s)
+  if ((slot > now)); then slot=$((slot - 86400)); fi
+  last_any=$(jq '[.[0].backup[].timestamp.start] | max' <<<"$info") || return 1
+  last_full=$(jq '[.[0].backup[] | select(.type == "full") | .timestamp.start] | max' <<<"$info") || return 1
+
+  if ((last_any >= slot)); then return; fi
+  if ((now - last_full >= full_every_seconds)); then echo full; else echo diff; fi
+}
+
+run_checks() { # Prints one line per problem.
+  local due archive_mode stuck used
+
+  # Idempotent: does nothing when the stanza already exists.
+  if ! backrest stanza-create >&2; then
+    echo "stanza-create failed: check the database, the bucket, and the encryption key"
+  elif ! due=$(due_backup); then
+    echo "cannot read the backup repository"
+  elif [[ -n "$due" ]] && ! backrest --type="$due" backup >&2; then
+    echo "$due backup failed"
+  fi
+
+  archive_mode=$(psql -XAtqU postgres -d postgres -c 'SHOW archive_mode') || archive_mode=unknown
+  if [[ "$archive_mode" != on ]]; then
+    echo "archive_mode is $archive_mode: changes are not being archived"
+  fi
+
+  stuck=$(find "$PGDATA/pg_wal/archive_status" -name '*.ready' -mmin +10 | wc -l)
+  if ((stuck > 0)); then
+    echo "$stuck WAL segments have waited over 10 minutes to be archived"
+  fi
+
+  used=$(df --output=pcent "$PGDATA" | tail -n 1 | tr -dc '0-9')
+  if [[ -z "$used" ]]; then
+    echo "cannot read disk usage"
+  elif ((used >= disk_limit)); then
+    echo "disk is ${used}% full"
+  fi
+}
+
+case "${1:-run}" in
+  check) # One round, for operators; does not ping.
+    problems=$(run_checks)
+    if [[ -n "$problems" ]]; then echo "$problems"; exit 1; fi
+    echo OK
+    ;;
+  run)
+    trap 'exit 0' TERM INT
+    while true; do
+      problems=$(run_checks)
+      if [[ -n "$problems" ]]; then
+        echo "kipu-backup: $problems" >&2
+        ping_monitor /fail "$problems"
+      else
+        ping_monitor "" OK
+      fi
+      sleep "$interval" &
+      wait $!
+    done
+    ;;
+  *) echo "usage: kipu-backup [run|check]" >&2; exit 2 ;;
+esac
