@@ -53,7 +53,8 @@ async function fetchPrincipal(): Promise<Principal | null> {
       return data
     }
     // A server failure says nothing about the session.
-    if (response.status < 500) forgetPrincipal()
+    if (response.status >= 500) return readCachedPrincipal()
+    forgetPrincipal()
     return null
   } catch (error) {
     // fetch rejects with a TypeError when the request never got a response.

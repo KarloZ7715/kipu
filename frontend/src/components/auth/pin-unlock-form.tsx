@@ -68,6 +68,10 @@ export function PinUnlockForm({
         {users.map((user) => (
           <label
             key={user.user_id}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              if (e.detail > 0) inputRef.current?.focus()
+            }}
             className="flex min-h-11 cursor-pointer items-center rounded-lg border border-border bg-card px-3 text-sm font-medium break-all has-checked:border-monte has-checked:bg-monte-tint has-checked:font-bold has-checked:text-monte has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
           >
             <input
@@ -79,7 +83,6 @@ export function PinUnlockForm({
               onChange={() => {
                 setUserId(user.user_id)
                 type('')
-                inputRef.current?.focus()
               }}
               className="sr-only"
             />

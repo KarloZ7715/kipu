@@ -75,6 +75,7 @@ function ShiftGate({ user }: { user: Principal }) {
   const { data, error, isError, refetch } = useQuery({
     queryKey: ['cash-registers'],
     queryFn: getCashRegisters,
+    networkMode: 'always',
     retry: (count, err) => getCatalogErrorStatus(err) === undefined && count < 2,
   })
 
@@ -113,8 +114,8 @@ function ShiftGate({ user }: { user: Principal }) {
         <h2 className={HEADING}>Tu negocio no tiene cajas activas</h2>
         <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">
           {user.role === 'cashier'
-            ? 'Pide a un administrador que active una caja para vender.'
-            : 'Activa una caja para empezar a vender.'}
+            ? 'Pide a un administrador que configure una caja para vender.'
+            : 'Este negocio no tiene cajas activas. Contacta a soporte o configura una caja desde la administración.'}
         </p>
       </Blank>
     )

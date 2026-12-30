@@ -115,7 +115,7 @@ export function BottomNav({
       <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
         <SheetContent
           side="bottom"
-          className="max-h-[85dvh] gap-0 overflow-y-auto rounded-t-xl pb-[env(safe-area-inset-bottom)] md:hidden"
+          className="max-h-[85dvh] gap-0 overflow-y-auto rounded-t-xl pb-[env(safe-area-inset-bottom)] md:hidden [&_[data-slot=sheet-close]]:size-11"
         >
           <SheetHeader>
             <SheetTitle>Más</SheetTitle>

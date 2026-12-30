@@ -1,4 +1,4 @@
-import { Authenticated, Refine, useIsAuthenticated } from '@refinedev/core'
+import { Refine, useIsAuthenticated } from '@refinedev/core'
 import routerProvider from '@refinedev/react-router'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { AuthSync } from '@/components/auth/auth-sync'
@@ -52,6 +52,15 @@ function LoginRoute() {
   return <LoginPage />
 }
 
+// Only show the loading screen on the first check, never on background
+// identity refreshes, so open dialogs and forms are not wiped.
+function ProtectedShell() {
+  const { data, isPending } = useIsAuthenticated()
+  if (isPending) return <AuthLoading />
+  if (!data?.authenticated) return <Navigate to="/login" replace />
+  return <AppShell />
+}
+
 export default function App() {
   return (
     <BrowserRouter>
@@ -89,17 +98,7 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<LoginRoute />} />
             <Route path="/crear-clave" element={<PasswordSetupPage />} />
-            <Route
-              element={
-                <Authenticated
-                  key="protected-routes"
-                  fallback={<Navigate to="/login" replace />}
-                  loading={<AuthLoading />}
-                >
-                  <AppShell />
-                </Authenticated>
-              }
-            >
+            <Route element={<ProtectedShell />}>
               <Route index element={<HomeRedirect />} />
               <Route path="vender" element={<SellPage />} />
               <Route

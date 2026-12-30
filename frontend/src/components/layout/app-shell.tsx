@@ -144,7 +144,9 @@ function Underline() {
 export function AppShell() {
   const { pathname } = useLocation()
   const { data: user } = useGetIdentity<Principal>()
-  const { mutate: logout, isPending: isLoggingOut } = useLogout()
+  const { mutate: logout, isPending: isLoggingOut } = useLogout({
+    mutationOptions: { networkMode: 'always' },
+  })
   const queryClient = useQueryClient()
   const { showError } = useKipuToast()
 
@@ -386,7 +388,7 @@ export function AppShell() {
               ))}
             </div>
           )}
-          <Outlet />
+          <Outlet key={user ? `${user.tenant_id}:${user.user_id}` : 'anon'} />
         </main>
       </div>
 

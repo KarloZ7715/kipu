@@ -37,6 +37,7 @@ export function CashierSwitchDialog({
   const { data, error, isError, refetch } = useQuery({
     queryKey: ['pin-users'],
     queryFn: getPinUsers,
+    networkMode: 'always',
     retry: false,
     gcTime: 0,
   })
@@ -58,6 +59,7 @@ export function CashierSwitchDialog({
     onClose()
     await navigate('/vender')
     void dropRoleData(queryClient)
+    document.getElementById('main-content')?.focus()
     return null
   }
 

@@ -85,7 +85,7 @@ export function OpenShiftForm({
         }
       />
       {error && <FieldError>{error}</FieldError>}
-      <Button type="submit" className="self-start" disabled={pending}>
+      <Button type="submit" className="h-11 self-start" disabled={pending}>
         {pending && <Spinner data-icon="inline-start" />}
         Abrir turno
       </Button>

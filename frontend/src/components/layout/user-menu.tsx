@@ -59,7 +59,8 @@ export function UserMenu({
       <PopoverContent align="end" className="w-64 gap-0.5 p-1.5">
         {user.role !== 'warehouse' &&
           item('Cambiar cajero', onSwitchCashier)}
-        {item('Entrar como administrador', onAdminLogin)}
+        {user.role !== 'owner' &&
+          item('Entrar como administrador', onAdminLogin)}
         {item(
           user.role === 'cashier' ? 'Cerrar este equipo' : 'Salir',
           onLogout,

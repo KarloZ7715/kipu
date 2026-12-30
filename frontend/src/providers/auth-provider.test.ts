@@ -53,6 +53,12 @@ describe('authProvider without a connection', () => {
     expect(await authProvider.getPermissions?.({})).toBe('owner')
   })
 
+  it('stays signed in as the last confirmed user on a 503', async () => {
+    api.GET.mockResolvedValue(answer(503))
+    expect(await authProvider.check({})).toEqual({ authenticated: true })
+    expect(await authProvider.getIdentity?.()).toEqual(marta)
+  })
+
   it('forgets the user on a 401', async () => {
     api.GET.mockResolvedValue(answer(401))
     expect(await authProvider.check({})).toEqual(signedOut)
