@@ -1,8 +1,10 @@
 import { useOnError } from '@refinedev/core'
-import { useQuery } from '@tanstack/react-query'
-import { PrinterIcon } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { PrinterIcon, Undo2Icon } from 'lucide-react'
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { NoMatchPurchasesIllustration } from '@/components/purchasing/purchasing-illustrations'
+import { ReturnsSummary } from '@/components/sales/return-fields'
+import { ReturnView } from '@/components/sales/return-view'
 import { LoadError } from '@/components/state-blocks'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,7 +27,7 @@ import {
 } from '@/lib/print-receipt'
 import type { Sale } from '@/lib/receipt'
 import { getCatalogErrorStatus } from '@/providers/data-provider'
-import { getSale } from '@/providers/sales-provider'
+import { getSale, getSaleReturns } from '@/providers/sales-provider'
 
 /** The receipt of a past sale, as it will print, to reprint it as a copy. */
 export function ReceiptSheet({
@@ -40,15 +42,17 @@ export function ReceiptSheet({
 }) {
   // Not the first control: Enter would change the paper without anyone asking.
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const [locked, setLocked] = useState(false)
   return (
     <Sheet
       open={saleId !== null}
       onOpenChange={(open) => {
-        if (!open) onClose()
+        if (!open && !locked) onClose()
       }}
     >
       <SheetContent
         side="right"
+        showCloseButton={!locked}
         initialFocus={titleRef}
         finalFocus={() =>
           openerRef.current?.isConnected ? openerRef.current : true
@@ -56,7 +60,12 @@ export function ReceiptSheet({
         className="gap-0 overflow-hidden overscroll-contain p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[440px]"
       >
         {saleId && (
-          <ReceiptView key={saleId} saleId={saleId} titleRef={titleRef} />
+          <ReceiptView
+            key={saleId}
+            saleId={saleId}
+            titleRef={titleRef}
+            onLock={setLocked}
+          />
         )}
       </SheetContent>
     </Sheet>
@@ -119,12 +128,16 @@ export function SaleLoadError({
 function ReceiptView({
   saleId,
   titleRef,
+  onLock,
 }: {
   saleId: string
   titleRef: RefObject<HTMLHeadingElement | null>
+  onLock: (locked: boolean) => void
 }) {
   const { mutate: checkError } = useOnError()
-  const { showError } = useKipuToast()
+  const { showError, showSuccess } = useKipuToast()
+  const queryClient = useQueryClient()
+  const [returning, setReturning] = useState(false)
   const [paper, setPaper] = useState(getPaperWidth)
   const [printing, setPrinting] = useState(false)
   const {
@@ -142,6 +155,15 @@ function ReceiptView({
     if (error) checkError(error)
   }, [error, checkError])
 
+  const returns = useQuery({
+    queryKey: ['sale-returns', saleId],
+    queryFn: () => getSaleReturns(saleId),
+    enabled: Boolean(sale),
+    staleTime: 0,
+    retry: false,
+  })
+  const canReturn = returns.data?.stock.some((s) => s.remaining !== '0.000')
+
   const print = async () => {
     setPrinting(true)
     try {
@@ -152,6 +174,35 @@ function ReceiptView({
     // Without a print dialog it ends at once, and a double click would print
     // two copies.
     setTimeout(() => setPrinting(false), 1500)
+  }
+
+  if (returning && sale && returns.data) {
+    return (
+      <ReturnView
+        sale={sale}
+        returns={returns.data}
+        onLock={onLock}
+        onBack={() => setReturning(false)}
+        onSaved={(message) => {
+          setReturning(false)
+          showSuccess(message)
+          // The money, the stock, and what is left to return changed.
+          for (const key of [
+            'sale-returns',
+            'cash-registers',
+            'cash-session',
+            'cash-sessions',
+            'stock-alerts',
+            'negative-stock',
+            'low-stock',
+            'product-kardex',
+            'product-batches',
+          ]) {
+            void queryClient.invalidateQueries({ queryKey: [key] })
+          }
+        }}
+      />
+    )
   }
 
   return (
@@ -170,6 +221,9 @@ function ReceiptView({
       </SheetHeader>
 
       <div className="min-h-0 flex-1 overflow-auto bg-muted px-3 py-5">
+        {returns.data && returns.data.returns.length > 0 && (
+          <ReturnsSummary returns={returns.data.returns} />
+        )}
         {sale ? (
           <Preview sale={sale} paper={paper} />
         ) : error ? (
@@ -206,10 +260,39 @@ function ReceiptView({
             ))}
           </ToggleGroup>
         </div>
-        <Button size="lg" className="h-10" disabled={!sale || printing} onClick={print}>
-          <PrinterIcon data-icon="inline-start" />
-          Reimprimir
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {returns.isError && !returns.data ? (
+            <Button
+              variant="outline"
+              size="lg"
+              className="h-10"
+              onClick={() => void returns.refetch()}
+            >
+              Cargar devoluciones
+            </Button>
+          ) : (
+            canReturn && (
+              <Button
+                variant="outline"
+                size="lg"
+                className="h-10"
+                onClick={() => setReturning(true)}
+              >
+                <Undo2Icon data-icon="inline-start" />
+                Devolver
+              </Button>
+            )
+          )}
+          <Button
+            size="lg"
+            className="h-10"
+            disabled={!sale || printing}
+            onClick={print}
+          >
+            <PrinterIcon data-icon="inline-start" />
+            Reimprimir
+          </Button>
+        </div>
       </div>
     </>
   )
