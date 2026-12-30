@@ -344,6 +344,53 @@ export function UsersIcon({ active = false }: { active?: boolean }) {
   )
 }
 
+/** Vender: a shopping bag standing on the counter. */
+export function SellIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M4.5 6.6 C8.2 6.4 11.8 6.8 15.5 6.5 C15.8 9.6 16.2 12.6 16.5 15.7 C12.2 16 7.9 15.5 3.6 15.8 C3.8 12.7 4.2 9.7 4.5 6.6 Z" />
+        <path d="M7.2 8.6 C7 5.5 7.6 2.6 10 2.6 C12.4 2.5 13 5.4 12.8 8.5" />
+        <path d="M1.8 18 C7.2 17.7 12.8 18.3 18.2 17.9" />
+      </g>
+      <path d="M7.6 12.1 C9.2 11.9 10.8 12.3 12.4 12" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+/** The mobile "Más": three knots on a cord. */
+export function MoreIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M1.8 10.2 L2.4 10.1 M7.2 10 L7.9 10.1 M12.1 10.1 L12.8 10" />
+        <path d="M4.8 8 C6.1 7.9 6.9 8.8 6.8 10 C6.9 11.3 6 12.1 4.8 12.1 C3.5 12.2 2.7 11.2 2.8 10 C2.7 8.8 3.6 8 4.8 8 Z M15.2 8 C16.5 7.9 17.3 8.8 17.2 10 C17.3 11.3 16.4 12.1 15.2 12.1 C13.9 12.2 13.1 11.2 13.2 10 C13.1 8.8 14 8 15.2 8 Z" />
+      </g>
+      <path d="M10 8.2 C11.2 8.1 11.9 9 11.8 10 C11.9 11.1 11.1 11.9 10 11.9 C8.9 12 8.1 11.1 8.2 10 C8.1 9 8.9 8.2 10 8.2 Z" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
 /** Caja > Turno: the register with its drawer. */
 export function TillIcon({ active = false }: { active?: boolean }) {
   return (

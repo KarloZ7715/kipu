@@ -1,7 +1,6 @@
 import { useGetIdentity, useLogout } from '@refinedev/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { LogOutIcon } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import {
   AlertsIcon,
@@ -20,11 +19,24 @@ import {
   TillIcon,
   UsersIcon,
 } from '@/components/brand/kipu-svgs'
-import { Button } from '@/components/ui/button'
+import { AdminLoginDialog } from '@/components/auth/admin-login-dialog'
+import { CashierSwitchDialog } from '@/components/auth/cashier-switch-dialog'
+import { BottomNav } from '@/components/layout/bottom-nav'
+import { UserMenu } from '@/components/layout/user-menu'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
 import { alertsBadge } from '@/lib/lots'
 import { clearAllDrafts } from '@/lib/purchase-draft'
-import { type Role, ROLE_LABELS } from '@/lib/roles'
+import type { Role } from '@/lib/roles'
 import type { Principal } from '@/providers/auth-provider'
 import { getStockAlerts } from '@/providers/inventory-provider'
 
@@ -136,13 +148,9 @@ export function AppShell() {
   const queryClient = useQueryClient()
   const { showError } = useKipuToast()
 
-  // On narrow screens the top bar scrolls: keep the current section in sight.
-  const topNav = useRef<HTMLElement>(null)
-  useEffect(() => {
-    topNav.current
-      ?.querySelector('[aria-current="page"]')
-      ?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
-  }, [pathname, user?.role])
+  const [dialog, setDialog] = useState<'switch' | 'admin' | 'close' | null>(
+    null,
+  )
 
   const handleLogout = () => {
     logout(undefined, {
@@ -162,6 +170,10 @@ export function AppShell() {
       },
     })
   }
+
+  // A cashier cannot get back in without a password, so ask first.
+  const requestLogout = () =>
+    user?.role === 'cashier' ? setDialog('close') : handleLogout()
 
   const isCatalogSection = pathname.startsWith('/catalogo')
   const isPurchasingSection = pathname.startsWith('/compras')
@@ -234,32 +246,33 @@ export function AppShell() {
       </a>
 
       {/* Hybrid TopBar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-2 sm:px-5 backdrop-blur-xs">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-8">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-card/95 px-3 sm:px-5 backdrop-blur-xs">
+        <div className="flex min-w-0 items-center gap-8">
           <NavLink
             to="/"
-            className="brand-link flex items-center gap-2.5 text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-monte"
+            className="brand-link flex shrink-0 items-center gap-2.5 text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-monte"
           >
             <KipuLogo size={28} />
-            <span className="sr-only sm:not-sr-only text-[17px] font-extrabold tracking-tight text-foreground">
+            <span className="text-[17px] font-extrabold tracking-tight text-foreground">
               Kipu
             </span>
           </NavLink>
 
           <nav
-            ref={topNav}
             aria-label="Principal"
-            className="flex min-w-0 items-center gap-2 overflow-x-auto py-2.5 [scrollbar-width:none] sm:gap-6"
+            className="flex min-w-0 items-center gap-6 py-2.5 max-md:hidden"
           >
-            <NavLink to="/" end className="top-link max-sm:hidden!">
-              Inicio
-              <Underline />
-            </NavLink>
             {allows(CASH_ROLES) && (
-              <NavLink to="/caja" className="top-link">
-                Caja
-                <Underline />
-              </NavLink>
+              <>
+                <NavLink to="/vender" className="top-link">
+                  Vender
+                  <Underline />
+                </NavLink>
+                <NavLink to="/caja" className="top-link">
+                  Caja
+                  <Underline />
+                </NavLink>
+              </>
             )}
             <Link
               to="/catalogo/productos"
@@ -296,31 +309,15 @@ export function AppShell() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-3">
-          {user && (
-            <div className="hidden items-center gap-2 text-right sm:flex">
-              <div className="flex flex-col">
-                <span className="text-xs font-semibold leading-tight text-foreground">
-                  {user.full_name}
-                </span>
-                <span className="text-[11px] leading-tight text-muted-foreground">
-                  {ROLE_LABELS[user.role]}
-                </span>
-              </div>
-            </div>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={isLoggingOut}
-            onClick={handleLogout}
-            aria-label="Cerrar sesión"
-            className="max-sm:relative max-sm:px-1.5 max-sm:after:absolute max-sm:after:-inset-2"
-          >
-            <LogOutIcon data-icon="inline-start" />
-            <span className="hidden sm:inline">Salir</span>
-          </Button>
-        </div>
+        {user && (
+          <UserMenu
+            user={user}
+            isLoggingOut={isLoggingOut}
+            onSwitchCashier={() => setDialog('switch')}
+            onAdminLogin={() => setDialog('admin')}
+            onLogout={requestLogout}
+          />
+        )}
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -367,7 +364,7 @@ export function AppShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="min-w-0 flex-1 focus:outline-none"
+          className="min-w-0 flex-1 pb-(--bottom-nav) focus:outline-none"
         >
           {/* Mobile section sub-nav */}
           {section && (
@@ -392,6 +389,49 @@ export function AppShell() {
           <Outlet />
         </main>
       </div>
+
+      {user && (
+        <BottomNav
+          role={user.role}
+          attention={attention}
+          isLoggingOut={isLoggingOut}
+          onSwitchCashier={() => setDialog('switch')}
+          onLogout={requestLogout}
+        />
+      )}
+
+      {user && dialog === 'switch' && (
+        <CashierSwitchDialog user={user} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'admin' && (
+        <AdminLoginDialog onClose={() => setDialog(null)} />
+      )}
+      <AlertDialog
+        open={dialog === 'close'}
+        onOpenChange={(open) => {
+          if (!open) setDialog(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Cerrar este equipo?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Para volver a entrar se necesita correo y contraseña.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setDialog(null)
+                handleLogout()
+              }}
+            >
+              Cerrar este equipo
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

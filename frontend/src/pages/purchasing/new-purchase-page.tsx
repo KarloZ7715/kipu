@@ -609,7 +609,7 @@ function Reception({
     <div
       ref={rootRef}
       onKeyDown={advance}
-      className="flex min-h-[calc(100dvh-3.5rem)] flex-col"
+      className="flex min-h-[calc(100dvh-3.5rem-var(--bottom-nav))] flex-col"
     >
       <div className="mx-auto flex w-full max-w-[1240px] flex-1 flex-col gap-4 px-3 py-4 sm:px-5">
         <div className="flex flex-col items-start gap-1">
@@ -903,7 +903,7 @@ function Reception({
         </p>
       </div>
 
-      <div className="sticky bottom-0 z-20 border-t border-border bg-card">
+      <div className="sticky bottom-(--bottom-nav) z-20 border-t border-border bg-card">
         <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-2 px-3 py-3 sm:px-5">
           {(footerNotice || unconfirmed) && (
             <div
