@@ -6,6 +6,7 @@ import { Link } from 'react-router'
 import { CartCards } from '@/components/pos/cart-cards'
 import { CartTable, type CartViewProps } from '@/components/pos/cart-table'
 import { CheckoutDialog } from '@/components/pos/checkout-dialog'
+import { HeldSalesStrip } from '@/components/pos/held-sales-strip'
 import { LastSale } from '@/components/pos/last-sale'
 import { SearchBox } from '@/components/pos/search-box'
 import { PayBar, SummaryPanel } from '@/components/pos/totals'
@@ -35,19 +36,25 @@ import {
   type PosCart,
   type PosCartLine,
   pushDeferred,
+  readCart,
   takeDeferred,
 } from '@/lib/pos-cart-store'
-import type { CatalogItem, CatalogSnapshot } from '@/lib/pos-catalog-db'
+import {
+  buildCatalogIndex,
+  type CatalogItem,
+  type CatalogSnapshot,
+} from '@/lib/pos-catalog-db'
 import {
   chargeCart,
   mapSaleError,
   totalChangedMessage,
 } from '@/lib/pos-checkout'
+import { buildResumeChanges, markPricesSeen } from '@/lib/pos-resume'
 import { printReceipt } from '@/lib/print-receipt'
 import type { Sale } from '@/lib/receipt'
 import type { Principal } from '@/providers/auth-provider'
 import { lookupBarcode } from '@/providers/data-provider'
-import { postSale } from '@/providers/pos-provider'
+import { getPosAvailability, postSale } from '@/providers/pos-provider'
 
 const OFFLINE = 'Sin conexión. Puedes armar la venta, pero no cobrarla.'
 
@@ -104,9 +111,18 @@ export function PosWorkspace({
   const { showError, showSuccess } = useKipuToast()
   const catalog = usePosCatalog(tenantId)
   const paidElsewhere = useRef(() => {})
-  const { state, update, reload, startNew, retry } = usePosCart(tenantId, () =>
-    paidElsewhere.current(),
-  )
+  const {
+    state,
+    waiting,
+    update,
+    reload,
+    startNew,
+    retry,
+    hold,
+    resume,
+    rename,
+    discard,
+  } = usePosCart(tenantId, () => paidElsewhere.current())
 
   const searchRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
@@ -124,6 +140,14 @@ export function PosWorkspace({
   const [sending, setSending] = useState(false)
   const [scanned, setScanned] = useState<CatalogItem[]>([])
   const [lastSale, setLastSale] = useState<Sale | null>(null)
+  /** What changed in a resumed sale while it was on hold. */
+  const [resumed, setResumed] = useState<{
+    id: string
+    changes: string[]
+  } | null>(null)
+  const switching = useRef(false)
+  /** The sale on screen, for a check that outlives a render. */
+  const activeId = useRef<string | null>(null)
   const [autoPrint, setAutoPrint] = useState(
     () => readDevicePref(tenantId, 'auto-print') === '1',
   )
@@ -141,6 +165,9 @@ export function PosWorkspace({
       : null
   const totals = priced?.totals ?? null
   const canCharge = Boolean(priced?.chargeable) && online && !locked && !sending
+  useEffect(() => {
+    activeId.current = cart?.clientSaleId ?? null
+  }, [cart?.clientSaleId])
 
   const setPending = (items: CatalogItem[]) => {
     pending.current = items
@@ -316,6 +343,115 @@ export function PosWorkspace({
     setRemoved({ line, index })
     const next = cart.lines[index + 1] ?? cart.lines[index - 1]
     setSelectedKey(next?.key ?? null)
+    focusSearch()
+  }
+
+  /** Drops what belonged to the sale that just left the screen. */
+  const clearSaleState = () => {
+    setNotice(null)
+    setRemoved(null)
+    setLineError(null)
+    setSelectedKey(null)
+    setEditingKey(null)
+    setResumed(null)
+  }
+
+  const holdSale = () => {
+    if (sendingRef.current || switching.current || !cart?.lines.length) return
+    if (locked) showError('Primero comprueba el cobro pendiente.')
+    else {
+      if (catalog.snapshot) {
+        update((current) => markPricesSeen(current, catalog.index))
+      }
+      if (hold()) {
+        sessionStorage.removeItem(`kipu:pos:resumed:${tenantId}`)
+        clearSaleState()
+        focusSearch()
+      } else setNotice('Este equipo no pudo guardar la venta en espera.')
+    }
+  }
+
+  const checkResumed = async (id: string) => {
+    const stored = readCart(tenantId, id)
+    if (!stored || stored.attempt) return
+    const productIds = [...new Set(stored.lines.map((l) => l.productId))]
+    const [snapshot, availability] = await Promise.all([
+      catalog.refresh(),
+      // Offline, or without an answer, only the catalog is compared.
+      productIds.length
+        ? getPosAvailability(sessionId, productIds).catch((err) => {
+            if ((err as { statusCode?: number }).statusCode === 401) {
+              checkError(err)
+            }
+            return []
+          })
+        : [],
+    ])
+    // Another sale is on screen now; this one is checked when it comes back.
+    if (!snapshot || activeId.current !== id) return
+    const index = buildCatalogIndex(snapshot.items)
+    const current = readCart(tenantId, id)
+    if (!current) return
+    const changes = buildResumeChanges(current, index, availability)
+    if (changes.length) {
+      try {
+        sessionStorage.setItem(`kipu:pos:resumed:${tenantId}`, id)
+      } catch {
+        // Ignore storage errors in private mode.
+      }
+      setResumed({ id, changes })
+    } else {
+      try {
+        sessionStorage.removeItem(`kipu:pos:resumed:${tenantId}`)
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  }
+
+  const checkResumedRef = useRef(checkResumed)
+  useEffect(() => {
+    checkResumedRef.current = checkResumed
+  })
+  const activeCartId = cart?.clientSaleId ?? null
+  useEffect(() => {
+    if (!activeCartId) return
+    try {
+      if (sessionStorage.getItem(`kipu:pos:resumed:${tenantId}`) === activeCartId) {
+        void checkResumedRef.current(activeCartId)
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [tenantId, activeCartId])
+
+  const resumeSale = async (id: string) => {
+    if (sendingRef.current || switching.current) return
+    if (cart?.lines.length && catalog.snapshot) {
+      update((current) => markPricesSeen(current, catalog.index))
+    }
+    switching.current = true
+    const result = await resume(id)
+    switching.current = false
+    if (result === 'resumed') {
+      clearSaleState()
+      activeId.current = id
+      focusSearch()
+      void checkResumed(id)
+    } else if (result === 'elsewhere') setNotice('Abierta en otra pestaña')
+    else if (result === 'gone') setNotice('Esa venta ya no está en espera.')
+    else if (result === 'blocked') {
+      showError('Primero comprueba el cobro pendiente.')
+    } else setNotice('Este equipo no pudo guardar la venta en espera.')
+  }
+
+  const discardSale = async (id: string) => {
+    const result = await discard(id)
+    if (result === 'gone') setNotice('Esa venta ya no está en espera.')
+    else if (result === 'elsewhere') setNotice('Abierta en otra pestaña')
+    else if (result === 'blocked') {
+      showError('Primero comprueba el cobro pendiente.')
+    }
     focusSearch()
   }
 
@@ -497,6 +633,11 @@ export function PosWorkspace({
       searchRef.current?.select()
       return
     }
+    if (event.key === 'F8') {
+      event.preventDefault()
+      if (!event.repeat) holdSale()
+      return
+    }
     if (event.key === 'F4') {
       event.preventDefault()
       openCheckout()
@@ -611,7 +752,7 @@ export function PosWorkspace({
   const shortcuts = (
     <p className="text-[11px] text-muted-foreground">
       F2 buscar · ↑↓ elegir línea · + − cantidad · Enter editar · Supr quitar ·
-      F4 cobrar · Esc volver
+      F4 cobrar · F8 en espera · Esc volver
     </p>
   )
 
@@ -631,6 +772,34 @@ export function PosWorkspace({
             onClick={() => void charge(null)}
           >
             {sending ? 'Comprobando…' : 'Comprobar'}
+          </Button>
+        </div>
+      )}
+      {resumed && resumed.id === cart?.clientSaleId && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-lg border border-maiz bg-paper-note py-1 pr-1 pl-3 text-sm font-semibold text-maiz-ink"
+        >
+          <p className="min-w-0 break-words">
+            Cambió desde que la pausaste: {resumed.changes.join(' ')}
+          </p>
+          <Button
+            variant="outline"
+            className="h-9 shrink-0 text-foreground"
+            onClick={() => {
+              if (catalog.snapshot) {
+                update((current) => markPricesSeen(current, catalog.index))
+              }
+              try {
+                sessionStorage.removeItem(`kipu:pos:resumed:${tenantId}`)
+              } catch {
+                // Ignore storage errors.
+              }
+              setResumed(null)
+              focusSearch()
+            }}
+          >
+            Entendido
           </Button>
         </div>
       )}
@@ -676,8 +845,24 @@ export function PosWorkspace({
     </>
   )
 
+  const strip = (
+    <HeldSalesStrip
+      active={cart}
+      waiting={waiting}
+      busy={sending}
+      desktop={desktop}
+      returnFocus={searchRef}
+      onHold={holdSale}
+      onResume={(id) => void resumeSale(id)}
+      onRename={rename}
+      onDiscard={(id) => void discardSale(id)}
+    />
+  )
+
   if (state.status === 'elsewhere') {
     return (
+      <>
+      <div className="px-3">{strip}</div>
       <div className="kx-blank mx-auto mt-6 max-w-md gap-2 rounded-xl border border-border bg-card">
         {banners}
         <h2 className="text-lg font-extrabold">Abierta en otra pestaña</h2>
@@ -693,6 +878,7 @@ export function PosWorkspace({
           </Button>
         </div>
       </div>
+      </>
     )
   }
 
@@ -748,7 +934,9 @@ export function PosWorkspace({
     <>
       <h1 className="sr-only">Vender</h1>
       {desktop ? (
-        <div className="grid h-[calc(100dvh-3.5rem)] grid-cols-[minmax(0,1fr)_360px] gap-3 p-3">
+        <div className="flex h-[calc(100dvh-3.5rem)] flex-col">
+          <div className="px-3 pt-1">{strip}</div>
+          <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_360px] gap-3 p-3">
           <section className="flex min-h-0 flex-col gap-2 rounded-xl border border-border bg-card p-3">
             {search}
             {banners}
@@ -768,9 +956,11 @@ export function PosWorkspace({
               </>
             }
           />
+          </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-2 px-3 pt-3 pb-20">
+        <div className="flex flex-col gap-2 px-3 pt-1 pb-20">
+          {strip}
           {statusBar}
           {search}
           {banners}

@@ -1,7 +1,8 @@
 import { useOnError } from '@refinedev/core'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
+import { HeldSalesWarning } from '@/components/cash/held-sales-warning'
 import { MoneyField } from '@/components/cash/money-field'
 import { PaymentTotals } from '@/components/cash/payment-totals'
 import { PaperNote, ReasonField } from '@/components/inventory/form-parts'
@@ -22,6 +23,7 @@ import {
   parseCashInput,
 } from '@/lib/cash'
 import { formatCop } from '@/lib/money'
+import { countHeldSales } from '@/lib/pos-cart-store'
 import { isUnconfirmed } from '@/lib/write-errors'
 import {
   type CashClosing,
@@ -39,6 +41,7 @@ const DOUBLE_CLICK_MS = 600
  * Mount it only while open.
  */
 export function CloseSessionDialog({
+  tenantId,
   sessionId,
   registerName,
   openedByName,
@@ -48,6 +51,7 @@ export function CloseSessionDialog({
   onClose,
   onClosed,
 }: {
+  tenantId: string
   sessionId: string
   registerName: string
   openedByName: string
@@ -59,6 +63,8 @@ export function CloseSessionDialog({
   onClosed: () => void
 }) {
   const { mutate: checkError } = useOnError()
+  const navigate = useNavigate()
+  const [heldSales, setHeldSales] = useState(() => countHeldSales(tenantId))
   const [counted, setCounted] = useState('')
   const [note, setNote] = useState('')
   const [submitted, setSubmitted] = useState(false)
@@ -261,6 +267,17 @@ export function CloseSessionDialog({
             </>
           ) : (
             <>
+              <HeldSalesWarning
+                count={heldSales}
+                onReview={() => {
+                  onClose()
+                  void navigate('/vender')
+                }}
+                onContinue={() => {
+                  setHeldSales(0)
+                  countedRef.current?.focus()
+                }}
+              />
               <MoneyField
                 label="Efectivo contado"
                 ref={countedRef}
