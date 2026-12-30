@@ -34,6 +34,8 @@ h1 { font-size: 1.15em; }
 .item + .item { margin-top: 1mm; }
 .total { font-size: 1.3em; font-weight: bold; }
 .copy { border: 1px solid #000; font-weight: bold; margin-bottom: 1.5mm; }
+/* Borders, not a fill: browsers leave backgrounds out of print. */
+.status { border: 3px double #000; font-size: 1.5em; font-weight: bold; margin-bottom: 1.5mm; padding: 1mm; }
 .fiscal { text-align: center; break-inside: avoid; }
 .fiscal img { display: block; width: 30mm; height: 30mm; margin: 1.5mm auto 0; }
 `

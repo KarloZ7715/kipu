@@ -306,3 +306,27 @@ describe('paper', () => {
     expect(receiptCss(80)).toContain('width: 80mm; padding: 2mm 4mm 4mm;')
   })
 })
+
+describe('a sale with returns', () => {
+  const thanks = '¡Gracias por tu compra!'
+
+  it('is stamped as voided, without thanking', () => {
+    const text = print({ returnStatus: 'voided', copy: true })
+    expect(text).toContain('ANULADA')
+    expect(text).not.toContain(thanks)
+  })
+
+  it('says that it has partial returns', () => {
+    const text = print({ returnStatus: 'partial' })
+    expect(text).toContain('CON DEVOLUCIONES')
+    expect(text).not.toContain('ANULADA')
+    expect(text).toContain(thanks)
+  })
+
+  it('prints as usual without returns', () => {
+    const text = print({ returnStatus: 'none' })
+    expect(text).not.toMatch(/ANULADA|CON DEVOLUCIONES/)
+    expect(text).toContain(thanks)
+    expect(text).toBe(print())
+  })
+})

@@ -14,6 +14,20 @@ export type RefundDue = Schemas['RefundDueBody']
 type Refund = Schemas['RefundBody']
 export type Destination = ReturnItem['destination']
 
+/** What the receipt of a sale must warn about. */
+export type ReturnStatus = 'none' | 'partial' | 'voided'
+
+export function returnStatus(returns: SaleReturns['returns']): ReturnStatus {
+  if (returns.some((r) => r.kind === 'void')) return 'voided'
+  return returns.length > 0 ? 'partial' : 'none'
+}
+
+/** Where returned stock went, as the history tells it. */
+export const DESTINATION_OUTCOMES: Record<Destination, string> = {
+  restock: 'Reingresó a stock',
+  writeoff: 'Merma / dañado',
+}
+
 /** What someone typed for one lot of a line. */
 export type ReturnEntry = { quantity: string; destination: Destination }
 export type ReturnEntries = Record<string, ReturnEntry>

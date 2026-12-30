@@ -4,12 +4,29 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
+import {
+  type FormEvent,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 import { Link } from 'react-router'
 import { PaperNote, ReasonField } from '@/components/inventory/form-parts'
 import { PurchaseSheetHeader } from '@/components/inventory/purchase-sheet-header'
 import { SupervisorApprovalFields } from '@/components/inventory/supervisor-approval-fields'
 import { Choice, StockRow } from '@/components/sales/return-fields'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -50,6 +67,9 @@ import { getSupervisors } from '@/providers/users-provider'
 
 const MAX_REASON = 200
 
+/** Takes over closing the sheet; false lets it close. */
+export type DismissGuard = (escape: boolean) => boolean
+
 /** Returns part of a sale, or all of it, from a register that is open now. */
 export function ReturnView({
   sale,
@@ -57,6 +77,7 @@ export function ReturnView({
   onBack,
   onSaved,
   onLock,
+  dismissRef,
 }: {
   sale: Sale
   returns: SaleReturns
@@ -64,6 +85,7 @@ export function ReturnView({
   onSaved: (message: string) => void
   /** Whether closing now could lose a return nobody confirmed. */
   onLock: (locked: boolean) => void
+  dismissRef: RefObject<DismissGuard | null>
 }) {
   const { data: user } = useGetIdentity<Principal>()
   // The identity becomes null when the session expires; the PIN must stay.
@@ -91,6 +113,11 @@ export function ReturnView({
   const reasonRef = useRef<HTMLInputElement>(null)
   const pinRef = useRef<HTMLInputElement>(null)
   const submitRef = useRef<HTMLButtonElement>(null)
+  const errorRef = useRef<HTMLDivElement>(null)
+  const approvalRef = useRef<HTMLDivElement>(null)
+  const [confirming, setConfirming] = useState<'void' | 'discard' | null>(null)
+  /** Whether the dialog closed to send, which moves the focus itself. */
+  const confirmedVoid = useRef(false)
   const referenceId = useId()
 
   const registers = useQuery({
@@ -108,6 +135,16 @@ export function ReturnView({
     sessions.find((s) => s.value === pickedSession)?.value ??
     sessions[0]?.value ??
     ''
+
+  // A refund must not change registers without anyone noticing.
+  const [shownSession, setShownSession] = useState('')
+  const [switched, setSwitched] = useState(false)
+  if (sessionId && sessionId !== shownSession) {
+    setShownSession(sessionId)
+    setSwitched(
+      shownSession !== '' && !sessions.some((s) => s.value === shownSession),
+    )
+  }
 
   const stock = returns.stock.filter((row) => row.remaining !== '0.000')
   const items = returnItems(stock, entries)
@@ -153,6 +190,39 @@ export function ReturnView({
     return () => onLock(false)
   }, [locked, onLock])
 
+  const dirty =
+    Object.values(entries).some((entry) => entry.quantity.trim()) ||
+    reason.trim() !== '' ||
+    reference.trim() !== ''
+  useEffect(() => {
+    dismissRef.current = (escape) => {
+      // The sheet already refuses to close while locked.
+      if (locked) return false
+      if (dirty) setConfirming('discard')
+      else if (escape) onBack()
+      else return false
+      return true
+    }
+    return () => {
+      dismissRef.current = null
+    }
+  }, [dismissRef, locked, dirty, onBack])
+
+  // The submit button may disable now, which would drop the focus to the page.
+  useEffect(() => {
+    if (!formError) return
+    errorRef.current?.focus()
+    errorRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [formError])
+  // On narrow screens the message would stay under the footer. A counter, so
+  // the same message scrolls into view again.
+  const [pinRejections, setPinRejections] = useState(0)
+  useEffect(() => {
+    if (pinRejections) {
+      approvalRef.current?.scrollIntoView({ block: 'center' })
+    }
+  }, [pinRejections])
+
   const request =
     unconfirmed ??
     (due && items && sessionId
@@ -166,16 +236,25 @@ export function ReturnView({
         }
       : null)
 
-  const handleSubmit = async (event: FormEvent) => {
+  const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
     if (pending || nobodyApproves || !request) return
     setSubmitted(true)
     setFormError(null)
     if (reasonError) return reasonRef.current?.focus()
     if (needsApproval && (pinFields.userId || pinFields.pin)) {
+      setPinRejections((n) => n + 1)
       return pinRef.current?.focus()
     }
+    // A retry was confirmed when it was first sent.
+    if (request.kind === 'void' && !unconfirmed) {
+      confirmedVoid.current = false
+      return setConfirming('void')
+    }
+    void send(request)
+  }
 
+  const send = async (request: Parameters<typeof createReturn>[1]) => {
     // Disabling the focused field would send the focus to the page.
     submitRef.current?.focus()
     setPending(true)
@@ -197,6 +276,7 @@ export function ReturnView({
       )
       if (pinMessage) {
         setPinError(pinMessage)
+        setPinRejections((n) => n + 1)
         setApproval((previous) => ({ ...previous, pin: '' }))
         pinRef.current?.focus()
       } else if (!isUnconfirmed(err)) {
@@ -316,19 +396,21 @@ export function ReturnView({
             </PaperNote>
           )}
           {needsApproval && (
-            <SupervisorApprovalFields
-              role="cashier"
-              value={approval}
-              onChange={(next) => {
-                setApproval(next)
-                setPinError(null)
-              }}
-              pinRef={pinRef}
-              errors={{
-                userId: submitted ? pinFields.userId : undefined,
-                pin: pinError ?? (submitted ? pinFields.pin : undefined),
-              }}
-            />
+            <div ref={approvalRef}>
+              <SupervisorApprovalFields
+                role="cashier"
+                value={approval}
+                onChange={(next) => {
+                  setApproval(next)
+                  setPinError(null)
+                }}
+                pinRef={pinRef}
+                errors={{
+                  userId: submitted ? pinFields.userId : undefined,
+                  pin: pinError ?? (submitted ? pinFields.pin : undefined),
+                }}
+              />
+            </div>
           )}
           {registers.isError && !registers.data && (
             <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -347,8 +429,20 @@ export function ReturnView({
 
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-5 py-4">
         {/* Here, and not in the part that scrolls, so nobody misses them. */}
-        {(unconfirmed || formError) && (
+        {switched && !unconfirmed && sessions.length > 0 && (
           <div className="w-full">
+            <PaperNote>
+              La caja anterior se cerró; el reembolso saldrá de{' '}
+              {sessions.find((s) => s.value === sessionId)?.label}.
+            </PaperNote>
+          </div>
+        )}
+        {(unconfirmed || formError) && (
+          <div
+            ref={errorRef}
+            tabIndex={-1}
+            className="w-full rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
             {unconfirmed && (
               <PaperNote>
                 No sabemos si quedó registrada. Toca Reintentar: si ya estaba
@@ -402,6 +496,46 @@ export function ReturnView({
               : 'Registrar devolución'}
         </Button>
       </div>
+
+      <AlertDialog
+        open={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null)
+        }}
+      >
+        <AlertDialogContent finalFocus={() => !confirmedVoid.current}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirming === 'discard'
+                ? '¿Descartar esta devolución?'
+                : `¿Anular la venta N.º ${sale.sale_number}?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirming === 'discard'
+                ? 'Se pierde lo que escribiste.'
+                : `Se anula la venta completa por ${formatCop(sale.total_cents)}. Esto no se puede deshacer.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {confirming === 'discard' ? 'Seguir editando' : 'Cancelar'}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setConfirming(null)
+                if (confirming === 'discard') return onBack()
+                if (!request) return
+                confirmedVoid.current = true
+                void send(request)
+              }}
+            >
+              {confirming === 'discard' ? 'Descartar' : 'Anular venta'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   )
 }
