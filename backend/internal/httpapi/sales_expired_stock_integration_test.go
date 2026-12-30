@@ -82,3 +82,83 @@ func TestSaleExplainsExpiredStock(t *testing.T) {
 	}, owner, http.StatusCreated, nil)
 	check("1", 100_000, generic, "0.000", "")
 }
+
+func TestSaleNamesTheShortLineAndLot(t *testing.T) {
+	env, cookies, _ := setupCatalogTest(t)
+	owner := cookies[auth.RoleOwner]
+	// The lot that expires first holds 10 units.
+	s := env.seedLots(t, owner)
+	var presentation struct {
+		ID uuid.UUID `json:"id"`
+	}
+	env.cash(t, http.MethodPost, "/products/"+s.product.String()+"/presentations", map[string]any{
+		"name": "Unidad", "conversion_factor": "1", "sale_price_cents": 100_000,
+		"price_includes_tax": true, "tax_type": "excluido", "tax_rate": "0.00",
+	}, owner, http.StatusCreated, &presentation)
+	_, register := env.openRegister(t, "CAJA-1", owner)
+	var availability struct {
+		Items []struct {
+			Lots []struct {
+				BatchID  uuid.UUID `json:"batch_id"`
+				Quantity string    `json:"quantity"`
+			} `json:"lots"`
+		} `json:"items"`
+	}
+	env.cash(t, http.MethodGet, "/pos/availability?session_id="+register.OpenSession.ID.String()+
+		"&product_ids="+s.product.String(), nil, owner, http.StatusOK, &availability)
+	lot := availability.Items[0].Lots[0]
+
+	line := func(quantity string, batch *uuid.UUID) map[string]any {
+		item := map[string]any{"presentation_id": presentation.ID, "quantity": quantity}
+		if batch != nil {
+			item["picks"] = []any{map[string]any{"batch_id": *batch, "quantity": quantity}}
+		}
+		return item
+	}
+	sell := func(cents int64, want int, items ...any) (location string, value map[string]string) {
+		t.Helper()
+		raw := env.cash(t, http.MethodPost, "/sales", map[string]any{
+			"client_sale_id": uuid.New(), "session_id": register.OpenSession.ID,
+			"items":    items,
+			"payments": []any{map[string]any{"method": "nequi", "amount_cents": cents}},
+		}, owner, want, nil)
+		var problem struct {
+			Errors []struct {
+				Location string            `json:"location"`
+				Value    map[string]string `json:"value"`
+			} `json:"errors"`
+		}
+		if want != http.StatusConflict {
+			return "", nil
+		}
+		if err := json.Unmarshal([]byte(raw), &problem); err != nil {
+			t.Fatal(err)
+		}
+		return problem.Errors[0].Location, problem.Errors[0].Value
+	}
+	require := func(name, location string, value map[string]string, wantLocation, available string, batch *uuid.UUID) {
+		t.Helper()
+		wantBatch := ""
+		if batch != nil {
+			wantBatch = batch.String()
+		}
+		if location != wantLocation || value["batch_id"] != wantBatch || value["available"] != available {
+			t.Errorf("%s = %q %v, want %q, available %s, lot %q",
+				name, location, value, wantLocation, available, wantBatch)
+		}
+	}
+
+	// Two lines pick the same lot; only the second does not fit.
+	location, value := sell(1_200_000, http.StatusConflict, line("6", &lot.BatchID), line("6", &lot.BatchID))
+	require("same lot twice", location, value, "body.items[1].picks[0].batch_id", "4.000", &lot.BatchID)
+
+	location, value = sell(100_000_000, http.StatusConflict, line("1", nil), line("999", nil))
+	if location != "body.items[1]" || value["batch_id"] != "" {
+		t.Errorf("automatic shortage = %q %v, want body.items[1] and no lot", location, value)
+	}
+
+	// Deplete the lot, then pick it beside an automatic line of the same size.
+	sell(1_000_000, http.StatusCreated, line("10", &lot.BatchID))
+	location, value = sell(800_000, http.StatusConflict, line("4", &lot.BatchID), line("4", nil))
+	require("depleted pick", location, value, "body.items[0].picks[0].batch_id", "0.000", &lot.BatchID)
+}

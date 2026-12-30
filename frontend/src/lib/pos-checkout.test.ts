@@ -12,7 +12,11 @@ import {
 } from '@/lib/pos-cart'
 import { newCart } from '@/lib/pos-cart-store'
 import { INITIAL_PAYMENT, planPayment } from '@/lib/pos-payments'
-import { billSuggestions, mapSaleError } from '@/lib/pos-checkout'
+import {
+  billSuggestions,
+  mapSaleError,
+  type SaleLineRef,
+} from '@/lib/pos-checkout'
 
 const pesos = (n: number) => BigInt(n) * 100n
 
@@ -158,6 +162,55 @@ describe('mapSaleError', () => {
       index: 0,
       message: 'En el lote elegido solo quedan 3 unidades.',
       actions: [{ type: 'auto_lot' }],
+    })
+  })
+
+  describe('names the line and lot the server names', () => {
+    const short = (
+      location: string,
+      value: object,
+      sent: SaleLineRef[],
+    ) =>
+      mapSaleError(
+        {
+          statusCode: 409,
+          problemErrors: [
+            { location, value: { product_id: 'a', ...value } },
+          ],
+        },
+        { isManager: true, lines: sent },
+      )
+
+    it('when two lines pick the same lot and the second does not fit', () => {
+      const line = {
+        productId: 'a',
+        baseUnit: 'unit' as const,
+        pickedMilli: [3000n],
+      }
+      expect(
+        short(
+          'body.items[1].picks[0].batch_id',
+          { batch_id: 'l', available: '2.000', requested: '3.000' },
+          [line, line],
+        ),
+      ).toMatchObject({
+        index: 1,
+        message: 'En el lote elegido solo quedan 2 unidades.',
+        actions: [{ type: 'auto_lot' }],
+      })
+    })
+
+    it('when a depleted pick is as large as an automatic line', () => {
+      expect(
+        short(
+          'body.items[0].picks[0].batch_id',
+          { batch_id: 'l', available: '0.000', requested: '4.000' },
+          [
+            { productId: 'a', baseUnit: 'unit', pickedMilli: [4000n] },
+            { productId: 'a', baseUnit: 'unit', baseMilli: 4000n },
+          ],
+        ),
+      ).toMatchObject({ index: 0, actions: [{ type: 'auto_lot' }] })
     })
   })
 

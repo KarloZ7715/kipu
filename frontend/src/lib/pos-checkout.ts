@@ -6,7 +6,7 @@ import {
   saveCart,
   type SalePayload,
 } from '@/lib/pos-cart-store'
-import { wholePresentations } from '@/lib/pos-lots'
+import { keepQuantityRaw } from '@/lib/pos-lots'
 import type { Sale } from '@/lib/receipt'
 import { formatMilli, parseQuantityInput } from '@/lib/stock'
 import { isUnconfirmed, pinErrorMessage } from '@/lib/write-errors'
@@ -99,7 +99,12 @@ export function mapSaleError(
       }
     }
     if (detail === 'cash session is closed') return { kind: 'session_closed' }
-    if (location === 'body.items') {
+    // Stock shortages name the line, and the lot when it was picked by hand;
+    // older answers only say `body.items`.
+    if (
+      value.product_id !== undefined &&
+      /^body\.items(\[\d+\](\.picks\[\d+\]\.batch_id)?)?$/.test(location)
+    ) {
       const milli = (raw: unknown) => {
         const text = String(raw ?? '0')
         const sign = text.startsWith('-') ? -1n : 1n
@@ -111,24 +116,32 @@ export function mapSaleError(
       const available = milli(value.available)
       const expired = milli(value.expired_quantity)
       const requested = milli(value.requested)
-      // The error names a product, which may be on several lines. `requested`
-      // is what the failing line, or one of its picks, asked for.
-      const own = lines.flatMap((l, i) =>
-        l.productId === value.product_id ? [i] : [],
-      )
-      const auto = own.findLast(
-        (i) => !lines[i].pickedMilli && lines[i].baseMilli === requested,
-      )
-      const picked =
-        auto === undefined && expired === 0n
-          ? own.find((i) => lines[i].pickedMilli?.includes(requested))
-          : undefined
-      const index = auto ?? picked ?? own[0] ?? -1
+      let index: number
+      let picked: boolean
+      if (itemIndex !== undefined) {
+        index = Number(itemIndex)
+        picked = value.batch_id !== undefined
+      } else {
+        // Only the product is known, which may be on several lines.
+        // `requested` is what the failing line, or one of its picks, asked for.
+        const own = lines.flatMap((l, i) =>
+          l.productId === value.product_id ? [i] : [],
+        )
+        const auto = own.findLast(
+          (i) => !lines[i].pickedMilli && lines[i].baseMilli === requested,
+        )
+        const byPick =
+          auto === undefined && expired === 0n
+            ? own.find((i) => lines[i].pickedMilli?.includes(requested))
+            : undefined
+        index = auto ?? byPick ?? own[0] ?? -1
+        picked = byPick !== undefined
+      }
       const unit = lines[index]?.baseUnit ?? 'unit'
       const label = unit === 'unit' ? 'unidades' : getBaseUnitShortLabel(unit)
-      if (picked !== undefined) {
+      if (picked) {
         return onLine(
-          picked,
+          index,
           `En el lote elegido solo quedan ${formatMilli(available)} ${label}.`,
           [{ type: 'auto_lot' }],
         )
@@ -145,9 +158,10 @@ export function mapSaleError(
             [wayOut],
           )
         }
-        const keep = wholePresentations(
+        const keep = keepQuantityRaw(
           available,
           lines[index]?.factorMilli ?? 0n,
+          unit,
         )
         return onLine(
           index,
@@ -155,7 +169,7 @@ export function mapSaleError(
           [
             ...(keep === null
               ? []
-              : [{ type: 'keep' as const, quantityRaw: String(keep) }]),
+              : [{ type: 'keep' as const, quantityRaw: keep }]),
             wayOut,
           ],
         )

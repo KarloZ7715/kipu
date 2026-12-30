@@ -1,7 +1,7 @@
 // The lots a cart line was told to take from. Without a choice the server takes
 // the lots that expire first, so a line only stores picks chosen by hand.
 // Lot quantities are always base units.
-import { parseDecimalToMilli } from '@/lib/money'
+import { type BaseUnit, parseDecimalToMilli } from '@/lib/money'
 import type { PosCartLine } from '@/lib/pos-cart-store'
 import { parseQuantityInput } from '@/lib/stock'
 
@@ -93,15 +93,23 @@ export function splitLots(
 }
 
 /**
- * The presentations that `availableMilli` base units make, when they are a
- * whole number of thousandths of the factor; null otherwise.
+ * The presentation quantity that `availableMilli` base units make, as typed in
+ * a line, or null when there is no exact one. Products measured in `unit` take
+ * only whole presentations; measured ones take up to three decimals.
  */
-export function wholePresentations(
+export function keepQuantityRaw(
   availableMilli: bigint,
   factorMilli: bigint,
-): bigint | null {
+  baseUnit: BaseUnit,
+): string | null {
   if (availableMilli <= 0n || factorMilli <= 0n) return null
-  return availableMilli % factorMilli === 0n
-    ? availableMilli / factorMilli
+  if (baseUnit === 'unit') {
+    return availableMilli % factorMilli === 0n
+      ? String(availableMilli / factorMilli)
+      : null
+  }
+  const scaled = availableMilli * 1000n
+  return scaled % factorMilli === 0n
+    ? lotQuantityRaw(scaled / factorMilli)
     : null
 }

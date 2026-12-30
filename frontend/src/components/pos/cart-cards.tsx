@@ -129,6 +129,9 @@ export function CartCards({
                   disabled={disabled}
                   onPicks={(picks) => props.onPicks(editing.line.key, picks)}
                   onWriteOff={props.onWriteOff}
+                  expiredNoted={errorFor(editing.line.key)?.actions.some(
+                    (a) => a.type === 'write_off' || a.type === 'remove',
+                  )}
                 />
               )}
               <LineDiscountFields

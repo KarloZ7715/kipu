@@ -596,17 +596,40 @@ export function ProductKardexPage() {
   const lotCodes = new Map(
     batchesQuery.data?.batches.map((b) => [b.batch_id, b.lot_code]),
   )
-  // ?baja=1 comes from a sale that found only expired stock. It waits for the
-  // lots, so the dialog opens on the expired one.
-  const writeOffAsked =
-    canAccess && searchParams.get('baja') === '1' && !batchesQuery.isPending
-  const expiredLots = writeOffAsked
-    ? (batchesQuery.data?.batches.filter(
-        (b) => b.batch_id && b.is_expired && parseQtyToMilli(b.quantity) > 0n,
-      ) ?? [])
-    : []
-  const expiredLot =
+  // ?baja=1 comes from a sale that found only expired stock. The dialog opens
+  // only once the lots show an expired one; otherwise the parameter is dropped.
+  const writeOffAsked = searchParams.get('baja') === '1'
+  const expiredLots =
+    writeOffAsked && canAccess
+      ? (batchesQuery.data?.batches.filter(
+          (b) => b.batch_id && b.is_expired && parseQtyToMilli(b.quantity) > 0n,
+        ) ?? [])
+      : []
+  const foundLot =
     expiredLots.find((b) => b.location_id === locationFilter) ?? expiredLots[0]
+  // Kept while the dialog is open, though a refetch may no longer show the lot.
+  // It stays closed until the URL drops the parameter.
+  const [writeOff, setWriteOff] = useState<{
+    lot: NonNullable<typeof foundLot>
+    open: boolean
+  }>()
+  if (foundLot && !writeOff) setWriteOff({ lot: foundLot, open: true })
+  if (!writeOffAsked && writeOff && !writeOff.open) setWriteOff(undefined)
+  const writeOffLot = writeOff?.open ? writeOff.lot : undefined
+  const nothingToWriteOff =
+    writeOffAsked &&
+    !writeOff &&
+    !foundLot &&
+    Boolean(user) &&
+    (!canAccess ||
+      isNotFound ||
+      (!batchesQuery.isPending && !batchesQuery.isFetching))
+  useEffect(() => {
+    if (!nothingToWriteOff) return
+    const next = new URLSearchParams(searchParams)
+    next.delete('baja')
+    setSearchParams(next, { replace: true })
+  }, [nothingToWriteOff, searchParams, setSearchParams])
   // A failed load keeps the button, so the dialog can offer a retry.
   const canCorrectCost =
     canSeeCosts &&
@@ -1445,18 +1468,20 @@ export function ProductKardexPage() {
 
       {canAccess && productId && (
         <AdjustStockDialog
-          open={stockOpen || writeOffAsked}
+          open={stockOpen || Boolean(writeOffLot)}
           onOpenChange={(open) => {
             setStockOpen(open)
-            if (!open && searchParams.has('baja')) updateParams({ baja: null })
+            if (open) return
+            setWriteOff((w) => w && { ...w, open: false })
+            if (searchParams.has('baja')) updateParams({ baja: null })
           }}
           productId={productId}
           preferredLocationId={
-            expiredLot?.location_id ?? (locationFilter || undefined)
+            writeOffLot?.location_id ?? (locationFilter || undefined)
           }
-          preferredBatchId={expiredLot?.batch_id ?? undefined}
-          preferredReason={expiredLot ? 'expired' : undefined}
-          preferredQuantity={expiredLot?.quantity}
+          preferredBatchId={writeOffLot?.batch_id ?? undefined}
+          preferredReason={writeOffLot ? 'expired' : undefined}
+          preferredQuantity={writeOffLot?.quantity}
         />
       )}
 

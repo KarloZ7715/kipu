@@ -561,8 +561,16 @@ func mapSalesError(err error) error {
 				message = "insufficient unexpired stock for product; expired lots cannot be sold"
 			}
 		}
+		location := "body.items"
+		if insufficient.Line != nil {
+			location = fmt.Sprintf("body.items[%d]", *insufficient.Line)
+			if insufficient.Pick != nil {
+				location += fmt.Sprintf(".picks[%d].batch_id", *insufficient.Pick)
+				value["batch_id"] = insufficient.BatchID.String()
+			}
+		}
 		return huma.Error409Conflict("insufficient stock", &huma.ErrorDetail{
-			Location: "body.items",
+			Location: location,
 			Message:  message,
 			Value:    value,
 		})

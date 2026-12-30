@@ -12,8 +12,8 @@ import { buildCatalogIndex, type CatalogItem } from '@/lib/pos-catalog-db'
 import {
   baseQtyMilli,
   lotSummary,
+  keepQuantityRaw,
   splitLots,
-  wholePresentations,
 } from '@/lib/pos-lots'
 
 const item = (patch: Partial<CatalogItem> = {}): CatalogItem => ({
@@ -130,8 +130,14 @@ describe('splitLots', () => {
   it('converts presentations to exact base units and back', () => {
     expect(baseQtyMilli(2000n, '10.000')).toBe(20_000n)
     expect(baseQtyMilli(1n, '0.500')).toBeNull()
-    expect(wholePresentations(30_000n, 10_000n)).toBe(3n)
-    expect(wholePresentations(30_000n, 12_000n)).toBeNull()
-    expect(wholePresentations(0n, 1000n)).toBeNull()
+  })
+
+  it('offers only quantities that can be typed exactly', () => {
+    expect(keepQuantityRaw(2500n, 1000n, 'kg')).toBe('2,5')
+    expect(keepQuantityRaw(1000n, 3000n, 'kg')).toBeNull()
+    expect(keepQuantityRaw(30_000n, 10_000n, 'unit')).toBe('3')
+    // Three units are no whole box of ten.
+    expect(keepQuantityRaw(3000n, 10_000n, 'unit')).toBeNull()
+    expect(keepQuantityRaw(0n, 1000n, 'unit')).toBeNull()
   })
 })

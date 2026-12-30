@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDownIcon } from 'lucide-react'
 import { cn } from 'cn'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -19,7 +19,6 @@ import {
   baseQtyMilli,
   lotQuantityRaw,
   lotSummary,
-  parseLotQuantity,
   splitLots,
 } from '@/lib/pos-lots'
 import { formatMilli } from '@/lib/stock'
@@ -32,6 +31,8 @@ type LotPickerProps = {
   onPicks: (picks: PosCartLine['picks']) => void
   onWriteOff: (productId: string) => void
   onDone: () => void
+  /** The line already says its stock expired and offers the way out. */
+  expiredNoted?: boolean
 }
 
 /** Mounted only while open, so scanning never asks for lots. */
@@ -42,6 +43,7 @@ function LotPickerFields({
   onPicks,
   onWriteOff,
   onDone,
+  expiredNoted,
 }: LotPickerProps) {
   const { line, item } = priced
   const name = useId()
@@ -77,9 +79,18 @@ function LotPickerFields({
   const expired = parseDecimalToMilli(found?.expired_quantity ?? '0') ?? 0n
   const today = todayInColombia()
 
+  // A split being typed is only changed by hand or by filling an empty lot.
+  const splitting = manual && Object.values(typed).some((raw) => raw.trim())
+
+  const apply = () => {
+    if (!split.picks) return
+    onPicks(split.picks)
+    onDone()
+  }
+
   const choose = (entry: (typeof entries)[number]) => {
     if (required === null) return
-    if (entry.availableMilli >= required) {
+    if (!splitting && entry.availableMilli >= required) {
       onPicks([
         {
           batchId: entry.batchId,
@@ -90,12 +101,11 @@ function LotPickerFields({
       onDone()
       return
     }
-    // Not enough in one lot: take what it has and ask for the rest.
-    const others =
-      split.assignedMilli - (parseLotQuantity(entry.raw) ?? 0n)
-    const left = required - others
-    const take = left < entry.availableMilli ? left : entry.availableMilli
+    // Take what this lot has and ask for the rest.
     setManual(true)
+    if (entry.raw.trim()) return
+    const left = required - split.assignedMilli
+    const take = left < entry.availableMilli ? left : entry.availableMilli
     if (take > 0n) {
       setTyped({ ...typed, [entry.batchId]: lotQuantityRaw(take) })
     }
@@ -139,7 +149,7 @@ function LotPickerFields({
       ) : !data ? (
         <Skeleton className="h-16 w-full" aria-busy="true" />
       ) : lots.length === 0 ? (
-        expired > 0n ? (
+        expired > 0n && !expiredNoted ? (
           <div className="flex flex-col items-start gap-2">
             <p className="font-semibold text-destructive">
               Hay {formatMilli(expired)} {unit}, pero están vencidas.
@@ -203,6 +213,11 @@ function LotPickerFields({
                     onChange={(e) =>
                       setTyped({ ...typed, [lot.batch_id]: e.target.value })
                     }
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter') return
+                      e.preventDefault()
+                      if (!e.repeat) apply()
+                    }}
                     className="h-9 w-20 shrink-0 bg-card text-center tabular-nums max-lg:h-11"
                   />
                 )}
@@ -226,10 +241,7 @@ function LotPickerFields({
             type="button"
             className="h-9 max-lg:h-11"
             disabled={!split.picks}
-            onClick={() => {
-              onPicks(split.picks)
-              onDone()
-            }}
+            onClick={apply}
           >
             Aplicar lotes
           </Button>
@@ -275,9 +287,11 @@ export function LotSection({
   ...props
 }: Omit<LotPickerProps, 'onDone'> & { disabled: boolean }) {
   const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   return (
     <div className="flex w-full flex-col gap-2">
       <Button
+        ref={triggerRef}
         type="button"
         variant="outline"
         className="h-11 w-full justify-between"
@@ -289,7 +303,14 @@ export function LotSection({
         <ChevronDownIcon className={cn(open && 'rotate-180')} />
       </Button>
       {open && !disabled && (
-        <LotPickerFields {...props} onDone={() => setOpen(false)} />
+        <LotPickerFields
+          {...props}
+          onDone={() => {
+            // The focused control is about to leave with the section.
+            triggerRef.current?.focus()
+            setOpen(false)
+          }}
+        />
       )}
     </div>
   )
