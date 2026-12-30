@@ -214,7 +214,7 @@ func registerSales(api huma.API, db database.Beginner) {
 		Path:        "/sales",
 		Summary:     "Register a POS sale atomically",
 		Description: fmt.Sprintf(
-			"Computes pricing, taxes, and $50 COP cash rounding server-side, deducts stock from the kardex (FEFO or manual picks), and records the sale in one transaction. Returns 201 on creation and 200 on an idempotent replay with the same client_sale_id and payload, or 409 if client_sale_id was reused with a different payload. COGS fields are omitted for cashiers. Supervisor PIN approval returns 403 on wrong PIN and 429 after %d failed attempts.",
+			"Computes pricing, taxes, and $50 COP cash rounding server-side, deducts stock from the kardex (FEFO or manual picks), and records the sale in one transaction. Returns 201 on creation and 200 on an idempotent replay with the same client_sale_id and payload, or 409 if client_sale_id was reused with a different payload, with that sale's sale_id and sale_number in the error's value. COGS fields are omitted for cashiers. Supervisor PIN approval returns 403 on wrong PIN and 429 after %d failed attempts.",
 			auth.PINMaxAttempts,
 		),
 		Tags:          tags,
@@ -494,6 +494,9 @@ func mapSalesError(err error) error {
 		ve           *sales.ValidationError
 		insufficient *inventory.InsufficientStockError
 		mismatch     *sales.TotalMismatchError
+		conflict     *sales.IdempotencyConflictError
+		inactive     *sales.InactivePresentationError
+		expiredPick  *inventory.ExpiredPickError
 	)
 	switch {
 	case errors.As(err, &ve):
@@ -511,13 +514,18 @@ func mapSalesError(err error) error {
 		return huma.Error404NotFound("customer not found")
 	case errors.Is(err, sales.ErrPresentationNotFound):
 		return huma.Error404NotFound("presentation not found")
-	case errors.Is(err, sales.ErrPresentationInactive):
-		return huma.Error409Conflict("presentation or product is inactive")
-	case errors.Is(err, sales.ErrIdempotencyConflict):
+	case errors.As(err, &inactive):
+		const msg = "presentation or product is inactive"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{
+			Location: fmt.Sprintf("body.items[%d].presentation_id", inactive.Line),
+			Message:  msg,
+		})
+	case errors.As(err, &conflict):
 		const msg = "client_sale_id already used with a different request"
 		return huma.Error409Conflict(msg, &huma.ErrorDetail{
 			Location: "body.client_sale_id",
 			Message:  msg,
+			Value:    map[string]any{"sale_id": conflict.SaleID, "sale_number": conflict.SaleNumber},
 		})
 	case errors.Is(err, sales.ErrPaymentMismatch):
 		const msg = "payments do not match sale total plus cash rounding"
@@ -557,6 +565,12 @@ func mapSalesError(err error) error {
 			Location: "body.items",
 			Message:  message,
 			Value:    value,
+		})
+	case errors.As(err, &expiredPick):
+		const msg = "lot is expired"
+		return huma.Error409Conflict(msg, &huma.ErrorDetail{
+			Location: fmt.Sprintf("body.items[%d].picks[%d].batch_id", expiredPick.Line, expiredPick.Pick),
+			Message:  msg,
 		})
 	case errors.Is(err, inventory.ErrBatchExpired):
 		return huma.Error409Conflict("lot is expired")

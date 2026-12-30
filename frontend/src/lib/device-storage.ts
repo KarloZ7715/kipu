@@ -1,0 +1,51 @@
+// What this device remembers per business. Every key carries the tenant ID
+// right after its prefix, so another business's data can be told apart.
+
+const DEVICE_PREFIX = 'kipu:device:'
+// `kipu:pos:` is reserved for the point of sale's local cart and catalog.
+const TENANT_PREFIXES = [DEVICE_PREFIX, 'kipu:pos:', 'kipu:purchase-draft:']
+
+export type DevicePref = 'last-cashier' | 'register'
+
+const prefKey = (tenantId: string, pref: DevicePref) =>
+  `${DEVICE_PREFIX}${tenantId}:${pref}`
+
+export function readDevicePref(
+  tenantId: string,
+  pref: DevicePref,
+): string | null {
+  try {
+    return localStorage.getItem(prefKey(tenantId, pref))
+  } catch {
+    return null
+  }
+}
+
+export function writeDevicePref(
+  tenantId: string,
+  pref: DevicePref,
+  value: string,
+): void {
+  try {
+    localStorage.setItem(prefKey(tenantId, pref), value)
+  } catch {
+    // Without storage the device just asks again.
+  }
+}
+
+/** Removes what any business other than `tenantId` left on this device. */
+export function wipeOtherTenants(tenantId: string): void {
+  for (const open of [() => localStorage, () => sessionStorage]) {
+    try {
+      const storage = open()
+      for (const key of Object.keys(storage)) {
+        const prefix = TENANT_PREFIXES.find((p) => key.startsWith(p))
+        if (prefix && key.slice(prefix.length).split(':')[0] !== tenantId) {
+          storage.removeItem(key)
+        }
+      }
+    } catch {
+      // Nothing to wipe without storage.
+    }
+  }
+}

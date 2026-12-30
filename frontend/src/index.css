@@ -400,6 +400,52 @@
   transition: stroke-dashoffset 280ms var(--ease-stroke) 60ms;
 }
 
+/* Mobile bottom bar. Anything pinned to the bottom sits above --bottom-nav. */
+:root {
+  --bottom-nav: 0px;
+}
+@media (max-width: 767px) {
+  :root {
+    --bottom-nav: calc(56px + env(safe-area-inset-bottom));
+  }
+  html {
+    scroll-padding-bottom: var(--bottom-nav);
+  }
+}
+.bottom-item {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--foreground-secondary);
+  cursor: pointer;
+}
+.bottom-item[data-active] {
+  color: var(--monte);
+  font-weight: 700;
+}
+.bottom-item:focus-visible {
+  outline: 2px solid var(--monte);
+  outline-offset: -3px;
+}
+.bottom-item-cord {
+  width: 32px;
+  height: 4px;
+  fill: none;
+  stroke: transparent;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.bottom-item[data-active] .bottom-item-cord {
+  stroke: var(--maiz);
+}
+
 /* 3. Dog-eared HelpNote Popover (?) */
 .note {
   position: relative;
@@ -454,7 +500,7 @@
 /* 4. Hybrid Dark/Light Toast with 8s countdown */
 .toasts {
   position: fixed;
-  bottom: 24px;
+  bottom: calc(24px + var(--bottom-nav));
   left: 50%;
   z-index: 60;
   display: grid;

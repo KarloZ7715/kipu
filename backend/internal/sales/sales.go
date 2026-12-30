@@ -73,6 +73,32 @@ type ValidationError struct {
 
 func (e *ValidationError) Error() string { return "sales: " + e.Field + ": " + e.Message }
 
+// IdempotencyConflictError names the sale that already used a client_sale_id
+// with a different request. It matches ErrIdempotencyConflict.
+type IdempotencyConflictError struct {
+	SaleID     uuid.UUID
+	SaleNumber int64
+}
+
+func (e *IdempotencyConflictError) Error() string { return ErrIdempotencyConflict.Error() }
+
+// Is reports whether target is ErrIdempotencyConflict.
+func (e *IdempotencyConflictError) Is(target error) bool { return target == ErrIdempotencyConflict }
+
+// InactivePresentationError names the first line whose presentation or product
+// is inactive. It matches ErrPresentationInactive.
+type InactivePresentationError struct {
+	// Line is the index of the line in the request.
+	Line int
+}
+
+func (e *InactivePresentationError) Error() string {
+	return fmt.Sprintf("sales: items[%d]: presentation or product is inactive", e.Line)
+}
+
+// Is reports whether target is ErrPresentationInactive.
+func (e *InactivePresentationError) Is(target error) bool { return target == ErrPresentationInactive }
+
 // SupervisorPIN is what an owner or admin enters to approve a sale.
 type SupervisorPIN struct {
 	UserID uuid.UUID
@@ -676,7 +702,7 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 				return ErrPresentationNotFound
 			}
 			if !pres.PresentationIsActive || !pres.ProductIsActive {
-				return ErrPresentationInactive
+				return &InactivePresentationError{Line: i}
 			}
 			factorMilli, err := fromNumeric(pres.ConversionFactor, qtyExp)
 			if err != nil {
@@ -1045,7 +1071,7 @@ func loadSaleByClientSaleID(
 			return fmt.Errorf("sales: lookup client_sale_id: %w", err)
 		}
 		if !bytes.Equal(saleRow.RequestHash, reqHash) {
-			return ErrIdempotencyConflict
+			return &IdempotencyConflictError{SaleID: saleRow.ID, SaleNumber: saleRow.SaleNumber}
 		}
 		detail, err = loadSaleChildren(ctx, q, saleRow)
 		if err != nil {
