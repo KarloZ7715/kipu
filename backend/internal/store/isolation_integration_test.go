@@ -338,6 +338,42 @@ var tenantTables = []tenantTable{
 		},
 	},
 	{
+		name:     "sale_returns",
+		countAll: "SELECT count(*) FROM sale_returns",
+		countOf:  "SELECT count(*) FROM sale_returns WHERE tenant_id = $1",
+		// Returns are append-only, like sales.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE sale_returns SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			return q.CreateSaleReturn(ctx, saleReturnParams(victim))
+		},
+	},
+	{
+		name:     "sale_return_items",
+		countAll: "SELECT count(*) FROM sale_return_items",
+		countOf:  "SELECT count(*) FROM sale_return_items WHERE tenant_id = $1",
+		// Returns are append-only, like sales.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE sale_return_items SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			return q.CreateSaleReturnItem(ctx, saleReturnItemParams(victim))
+		},
+	},
+	{
+		name:     "sale_return_refunds",
+		countAll: "SELECT count(*) FROM sale_return_refunds",
+		countOf:  "SELECT count(*) FROM sale_return_refunds WHERE tenant_id = $1",
+		// Returns are append-only, like sales.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE sale_return_refunds SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			return q.CreateSaleReturnRefund(ctx, saleRefundParams(victim))
+		},
+	},
+	{
 		name:     "sale_counters",
 		countAll: "SELECT count(*) FROM sale_counters",
 		countOf:  "SELECT count(*) FROM sale_counters WHERE tenant_id = $1",
@@ -422,7 +458,7 @@ func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, vic
 		owner := seedStock(ctx, t, tx, seedInventoryOwner(ctx, t, tx, prefix))
 		// A sale needs an open cash session.
 		owner = seedCash(ctx, t, tx, seedPurchaseReversal(ctx, t, tx, seedPurchase(ctx, t, tx, owner)))
-		return seedStockCount(ctx, t, tx, seedCustomer(ctx, t, tx, seedSale(ctx, t, tx, owner)))
+		return seedStockCount(ctx, t, tx, seedCustomer(ctx, t, tx, seedSaleReturn(ctx, t, tx, seedSale(ctx, t, tx, owner))))
 	}
 	victim = seed("victim")
 	attacker = seed("attacker")

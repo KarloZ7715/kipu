@@ -259,6 +259,9 @@ function KardexMovementRow({
 
   const facts = [
     m.source?.type === 'count' ? 'Conteo físico' : null,
+    m.source?.type === 'sale_return' && m.type === 'writeoff'
+      ? 'Devolución de cliente'
+      : null,
     m.reason_code ? REASON_LABELS[m.reason_code] : null,
     m.authorized_by_name ? `Aprobó: ${m.authorized_by_name}` : null,
   ].filter(Boolean)

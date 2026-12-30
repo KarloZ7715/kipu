@@ -89,6 +89,9 @@ type seededUser struct {
 	// saleID and saleItemID are set after seedSale.
 	saleID     uuid.UUID
 	saleItemID uuid.UUID
+	// saleReturnID and allocationID are set after seedSaleReturn.
+	saleReturnID uuid.UUID
+	allocationID uuid.UUID
 	// customerID is set after seedCustomer.
 	customerID uuid.UUID
 	// registerID and sessionID are set after seedCash.

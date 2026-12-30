@@ -66,11 +66,13 @@ const (
 	// SourceCount applies the difference found by a physical count. See
 	// CountStock.
 	SourceCount SourceType = "count"
+	// SourceSaleReturn is stock a customer brought back. See ReturnStock.
+	SourceSaleReturn SourceType = "sale_return"
 )
 
 // Source identifies the document or operation that caused a batch of
 // movements. ID is required for SourcePurchase, SourcePurchaseReversal,
-// SourceSale, and SourceCount, must be nil for SourceCatalogImport, SourceLotAssignment, and
+// SourceSale, SourceSaleReturn, and SourceCount, must be nil for SourceCatalogImport, SourceLotAssignment, and
 // SourceSupplierReturn, and is optional for SourceAdjustment.
 type Source struct {
 	Type SourceType
@@ -82,7 +84,7 @@ func (s Source) validate() error {
 		return fmt.Errorf("%w: source_id must be nil or non-zero", ErrInvalidMovement)
 	}
 	switch s.Type {
-	case SourcePurchase, SourcePurchaseReversal, SourceSale, SourceCount:
+	case SourcePurchase, SourcePurchaseReversal, SourceSale, SourceSaleReturn, SourceCount:
 		if s.ID == nil {
 			return fmt.Errorf("%w: %s requires source_id", ErrInvalidMovement, s.Type)
 		}
@@ -339,6 +341,8 @@ func ApplyMovements(ctx context.Context, tx pgx.Tx, source Source, movements []M
 		return nil, fmt.Errorf("%w: a supplier return needs an approval", ErrInvalidMovement)
 	case SourcePurchaseReversal:
 		return nil, fmt.Errorf("%w: a purchase is reversed as a whole", ErrInvalidMovement)
+	case SourceSaleReturn:
+		return nil, fmt.Errorf("%w: returned stock keeps the cost it was sold at", ErrInvalidMovement)
 	case SourceCount:
 		return nil, fmt.Errorf("%w: a count is recorded with its adjustment", ErrInvalidMovement)
 	}
