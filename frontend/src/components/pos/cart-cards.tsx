@@ -1,5 +1,6 @@
 import { cn } from 'cn'
 import type { RefObject } from 'react'
+import { LineDiscountFields } from '@/components/pos/discount-fields'
 import {
   LineNotes,
   PresentationSelect,
@@ -15,6 +16,7 @@ import {
 } from '@/components/ui/sheet'
 import { formatCopBigInt } from '@/lib/money'
 import { lineName } from '@/lib/pos-cart'
+import { discountLabel } from '@/lib/pos-discount'
 
 /** The cart on narrow screens; a tap edits a line in a bottom sheet. */
 export function CartCards({
@@ -54,6 +56,8 @@ export function CartCards({
                   <span className="block truncate text-xs text-muted-foreground">
                     {line.quantityRaw || '—'} ×{' '}
                     {item?.presentation_name ?? line.presentationName}
+                    {discountLabel(line.discount) &&
+                      ` · ${discountLabel(line.discount)}`}
                   </span>
                   <LineNotes priced={priced} serverError={errorFor(line.key)} />
                 </span>
@@ -99,6 +103,15 @@ export function CartCards({
                 disabled={disabled}
                 onChange={(raw) => props.onQuantity(editing.line.key, raw)}
                 onStep={(step) => props.onStep(editing.line.key, step)}
+                onDone={() => onEdit(null)}
+              />
+              <LineDiscountFields
+                priced={editing}
+                disabled={disabled}
+                cashier={props.cashier}
+                onChange={(discount) =>
+                  props.onDiscount(editing.line.key, discount)
+                }
                 onDone={() => onEdit(null)}
               />
               <LineNotes

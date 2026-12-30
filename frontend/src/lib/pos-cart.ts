@@ -12,11 +12,19 @@ import {
   calculateSale,
   type LineInput,
   type LineTotals,
+  lineAmountCents,
+  percentCents,
   roundCash50Delta,
+  salePercentCents,
   type SaleTotals,
   type TaxRegime,
 } from '@/lib/pos-math'
 import { milliToQtyString } from '@/lib/kardex'
+import {
+  DISCOUNT_ERRORS,
+  discountFields,
+  parseDiscount,
+} from '@/lib/pos-discount'
 import { formatMilli, parseQuantityInput } from '@/lib/stock'
 
 export const MAX_SALE_LINES = 200
@@ -160,6 +168,7 @@ export type PricedLine = {
   line: PosCartLine
   /** Undefined when the catalog no longer sells it. */
   item: CatalogItem | undefined
+  /** With the line's own discount, before its share of the sale's. */
   totals: LineTotals | null
   error: string | null
 }
@@ -171,9 +180,14 @@ export const lineName = (priced: PricedLine) =>
 
 export type PricedCart = {
   lines: PricedLine[]
-  /** Of the lines that could be priced. */
+  /** Of the lines that could be priced, with every discount. */
   totals: SaleTotals | null
-  /** Every line is priced, so it can be charged. */
+  /** The priced lines, in the order of `totals.lines`. */
+  inputs: LineInput[]
+  /** What the total would be without the discount on the sale. */
+  beforeSaleDiscountCents: bigint
+  saleDiscountError: string | null
+  /** Every line and discount is valid, so it can be charged. */
   chargeable: boolean
 }
 
@@ -187,6 +201,50 @@ function lineInput(item: CatalogItem, qtyMilli: bigint): LineInput | null {
     taxRateBps: rate,
     priceIncludesTax: item.price_includes_tax,
   }
+}
+
+/** The line's own discount in cents, or why it cannot be applied. */
+function lineDiscount(
+  line: PosCartLine,
+  input: LineInput,
+): { cents: bigint; error: string | null } {
+  const parsed = parseDiscount(line.discount)
+  if (parsed === undefined) return { cents: 0n, error: null }
+  if (parsed === null) {
+    return { cents: 0n, error: DISCOUNT_ERRORS[line.discount!.kind] }
+  }
+  const gross = lineAmountCents(input.qtyMilli, input.unitPriceCents)
+  if (parsed.kind === 'percent') {
+    return { cents: percentCents(gross, parsed.bps), error: null }
+  }
+  return parsed.cents > gross
+    ? { cents: 0n, error: 'El descuento supera el valor de la línea.' }
+    : { cents: parsed.cents, error: null }
+}
+
+/** The discount on the whole sale in cents, or why it cannot be applied. */
+function saleDiscountOf(
+  cart: PosCart,
+  inputs: LineInput[],
+): { cents: bigint; error: string | null } {
+  const parsed = parseDiscount(cart.saleDiscount)
+  if (parsed === undefined) return { cents: 0n, error: null }
+  if (parsed === null) {
+    return { cents: 0n, error: DISCOUNT_ERRORS[cart.saleDiscount!.kind] }
+  }
+  if (parsed.kind === 'percent') {
+    return { cents: salePercentCents(inputs, parsed.bps), error: null }
+  }
+  const amount = inputs.reduce(
+    (sum, i) =>
+      sum +
+      lineAmountCents(i.qtyMilli, i.unitPriceCents) -
+      (i.discountCents ?? 0n),
+    0n,
+  )
+  return parsed.cents > amount
+    ? { cents: 0n, error: 'El descuento supera el valor de la venta.' }
+    : { cents: parsed.cents, error: null }
 }
 
 export function priceCart(
@@ -222,7 +280,11 @@ export function priceCart(
       } catch {
         input = null
       }
-      if (!input) error = 'La cantidad supera el máximo permitido.'
+      if (input) {
+        const discount = lineDiscount(line, input)
+        input = { ...input, discountCents: discount.cents }
+        error = discount.error
+      } else error = 'La cantidad supera el máximo permitido.'
     }
     if (input) {
       slots.push(priced.length)
@@ -232,22 +294,32 @@ export function priceCart(
   }
 
   let totals: SaleTotals | null = null
+  let beforeSaleDiscountCents = 0n
+  let saleDiscountError: string | null = null
   if (inputs.length > 0) {
     try {
-      totals = calculateSale(regime, inputs)
-      if (totals.totalCents > MAX_CENTS) totals = null
+      const before = calculateSale(regime, inputs)
+      before.lines.forEach((t, i) => {
+        priced[slots[i]].totals = t
+      })
+      beforeSaleDiscountCents = before.totalCents
+      const discount = saleDiscountOf(cart, inputs)
+      saleDiscountError = discount.error
+      totals = calculateSale(regime, inputs, discount.cents)
+      if (before.totalCents > MAX_CENTS) totals = null
     } catch {
       totals = null
     }
-    totals?.lines.forEach((t, i) => {
-      priced[slots[i]].totals = t
-    })
   }
   return {
     lines: priced,
     totals,
+    inputs,
+    beforeSaleDiscountCents,
+    saleDiscountError,
     chargeable:
       totals !== null &&
+      saleDiscountError === null &&
       priced.length > 0 &&
       priced.every((p) => p.error === null),
   }
@@ -258,13 +330,14 @@ export function cashDueCents(totalCents: bigint): bigint {
   return totalCents + roundCash50Delta(totalCents)
 }
 
-export function buildCashSale(
+/** The body of POST /sales, without the PIN that may approve it. */
+export function buildSale(
   cart: PosCart,
   sessionId: string,
   totalCents: bigint,
-  tenderedCents: bigint,
+  payments: SalePayload['payments'],
+  buyer?: SalePayload['buyer'],
 ): SalePayload {
-  const due = cashDueCents(totalCents)
   return {
     client_sale_id: cart.clientSaleId,
     session_id: sessionId,
@@ -272,16 +345,10 @@ export function buildCashSale(
     items: cart.lines.map((line) => ({
       presentation_id: line.presentationId,
       quantity: milliToQtyString(parseSaleQuantity(line.quantityRaw)!),
+      ...discountFields(line.discount),
     })),
-    payments:
-      due === 0n
-        ? []
-        : [
-            {
-              method: 'cash',
-              amount_cents: Number(due),
-              tendered_cents: Number(tenderedCents),
-            },
-          ],
+    ...discountFields(cart.saleDiscount),
+    payments,
+    ...(buyer && { buyer }),
   }
 }

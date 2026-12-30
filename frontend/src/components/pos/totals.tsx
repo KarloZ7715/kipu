@@ -1,5 +1,10 @@
 import { type ReactNode, type RefObject, useState } from 'react'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
+import {
+  NeedsPinPill,
+  type SaleDiscountProps,
+  SaleDiscountRow,
+} from '@/components/pos/discount-fields'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -19,25 +24,35 @@ export function RoundingNote() {
   )
 }
 
-function Breakdown({ totals }: { totals: SaleTotals | null }) {
+type BreakdownProps = {
+  totals: SaleTotals | null
+  saleDiscount: SaleDiscountProps
+}
+
+function Breakdown({ totals, saleDiscount }: BreakdownProps) {
   const hasInc = totals?.lines.some((l) => l.taxType === 'inc')
   return (
-    <dl className="flex flex-col gap-1.5 text-sm">
-      <div className="flex justify-between gap-3">
-        <dt className="text-muted-foreground">Subtotal</dt>
-        <dd className="tabular-nums">
-          {formatCopBigInt(totals?.subtotalCents ?? 0n)}
-        </dd>
-      </div>
-      <div className="flex justify-between gap-3">
-        <dt className="text-muted-foreground">
-          {hasInc ? 'IVA e INC' : 'IVA'}
-        </dt>
-        <dd className="tabular-nums">
-          {formatCopBigInt(totals?.taxTotalCents ?? 0n)}
-        </dd>
-      </div>
-    </dl>
+    <div className="flex flex-col gap-1.5 text-sm">
+      <dl className="flex flex-col gap-1.5">
+        <div className="flex justify-between gap-3">
+          <dt className="text-muted-foreground">Subtotal</dt>
+          <dd className="tabular-nums">
+            {formatCopBigInt(
+              (totals?.totalCents ?? 0n) + saleDiscount.offCents,
+            )}
+          </dd>
+        </div>
+        <div className="flex justify-between gap-3">
+          <dt className="text-muted-foreground">
+            {hasInc ? 'IVA e INC incluidos' : 'IVA incluido'}
+          </dt>
+          <dd className="tabular-nums">
+            {formatCopBigInt(totals?.taxTotalCents ?? 0n)}
+          </dd>
+        </div>
+      </dl>
+      <SaleDiscountRow key={saleDiscount.saleId} {...saleDiscount} />
+    </div>
   )
 }
 
@@ -56,6 +71,8 @@ function CashLine({ total }: { total: bigint }) {
 
 export function SummaryPanel({
   totals,
+  saleDiscount,
+  needsPin,
   register,
   cashier,
   canCharge,
@@ -64,6 +81,9 @@ export function SummaryPanel({
   footer,
 }: {
   totals: SaleTotals | null
+  saleDiscount: SaleDiscountProps
+  /** A cashier's discount is over the limit; the PIN is asked when charging. */
+  needsPin: boolean
   register: string
   cashier: string
   canCharge: boolean
@@ -81,7 +101,8 @@ export function SummaryPanel({
       </p>
       {header}
       <div className="mt-auto flex flex-col gap-3">
-        <Breakdown totals={totals} />
+        <Breakdown totals={totals} saleDiscount={saleDiscount} />
+        {needsPin && <NeedsPinPill />}
         <div className="border-t border-border pt-3">
           <p className="text-xs font-bold tracking-wider text-muted-foreground uppercase">
             Total
@@ -107,11 +128,15 @@ export function SummaryPanel({
 /** Pinned above the bottom navigation on narrow screens. */
 export function PayBar({
   totals,
+  saleDiscount,
+  needsPin,
   canCharge,
   onCharge,
   returnFocus,
 }: {
   totals: SaleTotals | null
+  saleDiscount: SaleDiscountProps
+  needsPin: boolean
   canCharge: boolean
   onCharge: () => void
   returnFocus: RefObject<HTMLInputElement | null>
@@ -130,9 +155,15 @@ export function PayBar({
           <span className="truncate text-xl font-extrabold tabular-nums">
             {formatCopBigInt(total)}
           </span>
-          <span className="truncate text-xs text-muted-foreground">
-            Efectivo {formatCopBigInt(cashDueCents(total))} · Ver detalle ▴
-          </span>
+          {needsPin ? (
+            <span className="truncate rounded-sm bg-paper-note px-1 text-xs font-bold text-maiz-ink">
+              Necesita PIN de supervisor
+            </span>
+          ) : (
+            <span className="truncate text-xs text-muted-foreground">
+              Efectivo {formatCopBigInt(cashDueCents(total))} · Ver detalle ▴
+            </span>
+          )}
         </button>
         <Button
           className="h-12 shrink-0 px-6 text-base font-extrabold"
@@ -146,13 +177,14 @@ export function PayBar({
         <SheetContent
           side="bottom"
           finalFocus={returnFocus}
-          className="rounded-t-xl pb-[env(safe-area-inset-bottom)]"
+          className="max-h-[85dvh] overflow-y-auto rounded-t-xl pb-[env(safe-area-inset-bottom)]"
         >
           <SheetHeader>
             <SheetTitle>Detalle de la venta</SheetTitle>
           </SheetHeader>
           <div className="flex flex-col gap-3 px-4 pb-4">
-            <Breakdown totals={totals} />
+            <Breakdown totals={totals} saleDiscount={saleDiscount} />
+            {needsPin && <NeedsPinPill />}
             <div className="flex justify-between border-t border-border pt-3 text-lg font-extrabold">
               <span>Total</span>
               <span className="tabular-nums">{formatCopBigInt(total)}</span>

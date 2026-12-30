@@ -1,5 +1,6 @@
 import { Trash2Icon } from 'lucide-react'
 import { cn } from 'cn'
+import { LineDiscountPopover } from '@/components/pos/discount-fields'
 import {
   LineNotes,
   PresentationSelect,
@@ -9,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { formatCop, formatCopBigInt } from '@/lib/money'
 import type { CatalogItem } from '@/lib/pos-catalog-db'
 import { lineName, type PricedLine } from '@/lib/pos-cart'
+import type { PosDiscount } from '@/lib/pos-cart-store'
 
 export type CartViewProps = {
   lines: PricedLine[]
@@ -17,6 +19,9 @@ export type CartViewProps = {
   selectedKey: string | null
   flashKey: string | null
   lineError: { key: string; message: string; writeOff: boolean } | null
+  /** Shows the help about the discount limit. */
+  cashier: boolean
+  onDiscount: (key: string, discount: PosDiscount | null) => void
   onSelect: (key: string) => void
   onQuantity: (key: string, raw: string) => void
   onStep: (key: string, step: 1 | -1) => void
@@ -62,12 +67,20 @@ export function CartTable(props: CartViewProps) {
                 <p className="truncate font-semibold" title={lineName(priced)}>
                   {lineName(priced)}
                 </p>
-                <PresentationSelect
-                  priced={priced}
-                  siblings={props.siblingsOf(line.productId)}
-                  disabled={disabled}
-                  onChange={(next) => props.onPresentation(key, next)}
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <PresentationSelect
+                    priced={priced}
+                    siblings={props.siblingsOf(line.productId)}
+                    disabled={disabled}
+                    onChange={(next) => props.onPresentation(key, next)}
+                  />
+                  <LineDiscountPopover
+                    priced={priced}
+                    disabled={disabled}
+                    cashier={props.cashier}
+                    onChange={(discount) => props.onDiscount(key, discount)}
+                  />
+                </div>
                 <LineNotes
                   priced={priced}
                   serverError={lineError?.key === key ? lineError : null}
