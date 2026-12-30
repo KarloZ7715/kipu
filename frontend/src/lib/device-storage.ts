@@ -11,6 +11,7 @@ const TENANT_PREFIXES = [
   'kipu:pos:cart:',
   'kipu:pos:paid:',
   'kipu:pos:active:',
+  'kipu:pos:deferred:',
   'kipu:pos:',
   'kipu:purchase-draft:',
 ]

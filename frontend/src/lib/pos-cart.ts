@@ -43,6 +43,13 @@ export function parseSaleQuantity(raw: string): bigint | null {
 
 const quantityRawOf = (milli: bigint) => formatMilli(milli).replace(/\./g, '')
 
+/** Kept on the line to name it once the catalog drops it. */
+const rememberedOf = (item: CatalogItem) => ({
+  productName: item.product_name,
+  presentationName: item.presentation_name,
+  baseUnit: item.base_unit,
+})
+
 export function addItem(
   cart: PosCart,
   item: CatalogItem,
@@ -58,7 +65,10 @@ export function addItem(
       ? existing.quantityRaw
       : quantityRawOf(milli + 1000n)
     return {
-      cart: patchLine(cart, existing.key, { quantityRaw }),
+      cart: patchLine(cart, existing.key, {
+        quantityRaw,
+        ...rememberedOf(item),
+      }),
       key: existing.key,
       editQuantity: bulk,
     }
@@ -72,12 +82,27 @@ export function addItem(
     discount: null,
     picks: null,
     seenPriceCents: item.sale_price_cents,
+    ...rememberedOf(item),
   }
   return {
     cart: { ...cart, lines: [...cart.lines, line] },
     key: line.key,
     editQuantity: bulk,
   }
+}
+
+/** Adds each item in turn. `left` are those the cart had no room for. */
+export function addItems(
+  cart: PosCart,
+  items: CatalogItem[],
+): { cart: PosCart; left: CatalogItem[] } {
+  const left: CatalogItem[] = []
+  for (const item of items) {
+    const added = addItem(cart, item)
+    if (added) cart = added.cart
+    else left.push(item)
+  }
+  return { cart, left }
 }
 
 export function patchLine(
@@ -112,6 +137,7 @@ export function switchPresentation(
     productId: item.product_id,
     picks: null,
     seenPriceCents: item.sale_price_cents,
+    ...rememberedOf(item),
   })
 }
 
@@ -139,7 +165,9 @@ export type PricedLine = {
 }
 
 export const lineName = (priced: PricedLine) =>
-  priced.item?.product_name ?? 'Producto retirado del catálogo'
+  priced.item?.product_name ??
+  priced.line.productName ??
+  'Producto retirado del catálogo'
 
 export type PricedCart = {
   lines: PricedLine[]
@@ -174,8 +202,18 @@ export function priceCart(
     const qty = parseSaleQuantity(line.quantityRaw)
     let error: string | null = null
     let input: LineInput | null = null
-    if (!item?.sellable) error = 'Ya no está a la venta. Quítalo.'
-    else if (qty === null) error = 'Escribe la cantidad.'
+    if (!item?.sellable) {
+      const swappable = index.byProduct
+        .get(line.productId)
+        ?.some((s) => s.sellable)
+      error = swappable
+        ? 'Ya no está a la venta. Cambia la presentación o quítalo.'
+        : 'Ya no está a la venta. Quítalo.'
+    } else if (qty === null) {
+      error = line.quantityRaw.trim()
+        ? 'Cantidad no válida. Usa coma para decimales (ej. 2,25).'
+        : 'Escribe la cantidad.'
+    }
     else {
       input = lineInput(item, qty)
       try {

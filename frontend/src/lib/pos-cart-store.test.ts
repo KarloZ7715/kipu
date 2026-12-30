@@ -9,14 +9,17 @@ import {
   newCart,
   type PosCart,
   prunePaid,
+  pushDeferred,
   readActiveCartId,
   readCart,
   saveCart,
   type SalePayload,
+  takeDeferred,
   wipeCarts,
   writeActiveCartId,
 } from '@/lib/pos-cart-store'
 import { chargeCart } from '@/lib/pos-checkout'
+import type { CatalogItem } from '@/lib/pos-catalog-db'
 import type { Sale } from '@/lib/receipt'
 
 /** Storage whose keys are enumerable, like the browser's. */
@@ -244,5 +247,43 @@ describe('cart locks', () => {
     first.release('t1', 'c')
     await new Promise((resolve) => setTimeout(resolve, 5))
     expect(await second.acquire('t1', 'c')).toBe(true)
+  })
+})
+
+describe('scans deferred to the next sale', () => {
+  const item = (id: string) => ({ presentation_id: id }) as CatalogItem
+
+  it('survive a reload of the tab, per tenant, and are taken once', async () => {
+    pushDeferred('t1', [item('a')])
+    pushDeferred('t1', [item('b')])
+    pushDeferred('t2', [item('c')])
+
+    vi.resetModules()
+    const reloaded = await import('@/lib/pos-cart-store')
+
+    expect(reloaded.takeDeferred('t1')).toEqual([item('a'), item('b')])
+    expect(reloaded.takeDeferred('t1')).toEqual([])
+    expect(reloaded.takeDeferred('t2')).toEqual([item('c')])
+  })
+
+  it('are kept in memory when the tab cannot store them', () => {
+    sessionStorage.setItem = () => {
+      throw new Error('QuotaExceededError')
+    }
+    pushDeferred('t1', [item('a')])
+    expect(takeDeferred('t1')).toEqual([item('a')])
+    expect(takeDeferred('t1')).toEqual([])
+  })
+
+  it('are wiped with another business and on sign-out', () => {
+    pushDeferred('t1', [item('a')])
+    pushDeferred('t2', [item('b')])
+    wipeOtherTenants('t1')
+    expect(takeDeferred('t2')).toEqual([])
+    expect(takeDeferred('t1')).toEqual([item('a')])
+
+    pushDeferred('t1', [item('a')])
+    wipeCarts()
+    expect(takeDeferred('t1')).toEqual([])
   })
 })

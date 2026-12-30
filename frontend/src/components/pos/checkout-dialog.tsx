@@ -2,6 +2,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -20,9 +21,9 @@ import { parseCashInput } from '@/lib/cash'
 import { formatCopBigInt } from '@/lib/money'
 import type { CatalogItem } from '@/lib/pos-catalog-db'
 import { cashDueCents } from '@/lib/pos-cart'
-import { billSuggestions } from '@/lib/pos-checkout'
+import { billSuggestions, totalChangedMessage } from '@/lib/pos-checkout'
 
-/** Keys typed this soon after opening or scanning were not meant for here. */
+/** Keys typed this soon after opening, scanning, or a new warning were not meant for here. */
 const GUARD_MS = 300
 
 /** Cash checkout. Mount it only while open. */
@@ -59,6 +60,27 @@ export function CheckoutDialog({
   const [received, setReceived] = useState('')
   const [openedAt] = useState(() => performance.now())
   const inputRef = useRef<HTMLInputElement>(null)
+  // Warns when the total moves by itself, as after a catalog sync.
+  const [recalculations, setRecalculations] = useState(0)
+  const [seen, setSeen] = useState({ totalCents, recalculations })
+  const [moved, setMoved] = useState<string | null>(null)
+  if (
+    seen.totalCents !== totalCents ||
+    seen.recalculations !== recalculations
+  ) {
+    setSeen({ totalCents, recalculations })
+    setMoved(
+      seen.recalculations === recalculations
+        ? totalChangedMessage(seen.totalCents, totalCents)
+        : null,
+    )
+  }
+  // The newer of the two says what is on screen.
+  const warning = moved ?? message
+  const warnedAt = useRef(0)
+  useLayoutEffect(() => {
+    if (warning) warnedAt.current = performance.now()
+  }, [warning])
   const due = cashDueCents(totalCents)
   const parsed = received.trim() ? parseCashInput(received).cents : null
   const invalid = received.trim() !== '' && parsed === null
@@ -78,6 +100,7 @@ export function CheckoutDialog({
     if (
       event.repeat ||
       now - openedAt < GUARD_MS ||
+      now - warnedAt.current < GUARD_MS ||
       now - lastScanAt.current < GUARD_MS
     ) {
       event.preventDefault()
@@ -96,7 +119,7 @@ export function CheckoutDialog({
         initialFocus={inputRef}
         finalFocus={returnFocus}
         onKeyDownCapture={guardEnter}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:max-w-full max-md:translate-x-0 max-md:translate-y-0 max-md:content-start max-md:rounded-none"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md max-md:flex max-md:scroll-pb-24 max-md:flex-col max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:max-w-full max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
       >
         <DialogHeader>
           <DialogTitle>Cobrar en efectivo</DialogTitle>
@@ -117,21 +140,32 @@ export function CheckoutDialog({
               . No está en este cobro.
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" className="h-11" onClick={onAddScanned}>
+              <Button
+                type="button"
+                className="h-11"
+                onClick={() => {
+                  setRecalculations((n) => n + 1)
+                  onAddScanned()
+                  inputRef.current?.focus()
+                }}
+              >
                 Agregar y recalcular
               </Button>
               <Button
                 type="button"
                 variant="outline"
                 className="h-11"
-                onClick={onLeaveScanned}
+                onClick={() => {
+                  onLeaveScanned()
+                  inputRef.current?.focus()
+                }}
               >
                 Dejar para la próxima
               </Button>
             </div>
           </div>
         )}
-        {[message, notice].map(
+        {[warning, notice].map(
           (text, i) =>
             text && (
               <p
@@ -145,10 +179,12 @@ export function CheckoutDialog({
         )}
         <form
           noValidate
-          className="flex flex-col gap-4"
+          className="flex flex-col gap-4 max-md:shrink-0 max-md:grow"
           onSubmit={(e) => {
             e.preventDefault()
-            if (ready) onConfirm(due === 0n ? 0n : tendered)
+            if (!ready) return
+            setMoved(null)
+            onConfirm(due === 0n ? 0n : tendered)
           }}
         >
           <dl className="flex flex-col gap-1">
@@ -228,7 +264,8 @@ export function CheckoutDialog({
               </>
             )}
           </div>
-          <div className="flex gap-2">
+          {/* Stays in reach when a keyboard or a banner shortens the screen. */}
+          <div className="flex gap-2 max-md:sticky max-md:-bottom-4 max-md:-mx-4 max-md:mt-auto max-md:-mb-4 max-md:border-t max-md:border-border max-md:bg-popover max-md:p-4">
             <Button
               type="button"
               variant="outline"

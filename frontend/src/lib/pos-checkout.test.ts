@@ -3,9 +3,12 @@ import { buildCatalogIndex, type CatalogItem } from '@/lib/pos-catalog-db'
 import {
   addItem,
   buildCashSale,
+  lineName,
   parseSaleQuantity,
+  patchLine,
   priceCart,
   stepQuantity,
+  switchPresentation,
 } from '@/lib/pos-cart'
 import { newCart } from '@/lib/pos-cart-store'
 import { billSuggestions, mapSaleError } from '@/lib/pos-checkout'
@@ -153,5 +156,40 @@ describe('cart pricing', () => {
     expect(parseSaleQuantity('1,5')).toBe(1500n)
     expect(parseSaleQuantity('1.000')).toBeNull()
     expect(parseSaleQuantity('0')).toBeNull()
+  })
+
+  it('keeps the name of a withdrawn presentation and offers the others', () => {
+    const pound = item()
+    const kilo = item({ presentation_id: '2', presentation_name: 'Kilo' })
+    const { cart } = addItem(newCart(), pound)!
+
+    const alone = priceCart(cart, buildCatalogIndex([]), 'no_responsable')
+    expect(lineName(alone.lines[0])).toBe('Arroz')
+    expect(alone.lines[0].line.presentationName).toBe('Libra')
+    expect(alone.lines[0].error).toBe('Ya no está a la venta. Quítalo.')
+
+    const index = buildCatalogIndex([kilo])
+    const priced = priceCart(cart, index, 'no_responsable')
+    expect(priced.chargeable).toBe(false)
+    expect(priced.lines[0].error).toBe(
+      'Ya no está a la venta. Cambia la presentación o quítalo.',
+    )
+    const swapped = switchPresentation(cart, cart.lines[0].key, kilo)
+    expect(swapped.lines[0].presentationName).toBe('Kilo')
+    expect(priceCart(swapped, index, 'no_responsable').chargeable).toBe(true)
+  })
+
+  it('tells a dot used as a decimal mark from an empty quantity', () => {
+    const cheese = item({ base_unit: 'kg' })
+    const added = addItem(newCart(), cheese)!
+    const cart = patchLine(added.cart, added.key, { quantityRaw: '2.250' })
+    const priced = priceCart(
+      cart,
+      buildCatalogIndex([cheese]),
+      'no_responsable',
+    )
+    expect(priced.lines[0].error).toBe(
+      'Cantidad no válida. Usa coma para decimales (ej. 2,25).',
+    )
   })
 })

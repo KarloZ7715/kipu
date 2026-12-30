@@ -2,6 +2,8 @@
 // key and keeps one client_sale_id for life, so a sale can be retried but never
 // charged twice. A "paid" marker stops any tab from bringing a paid cart back.
 import type { components } from '@/api/schema'
+import type { BaseUnit } from '@/lib/money'
+import type { CatalogItem } from '@/lib/pos-catalog-db'
 
 /** The exact body of POST /sales. A supervisor PIN is never stored. */
 export type SalePayload = Omit<
@@ -20,6 +22,10 @@ export type PosCartLine = {
   picks: Array<{ batchId: string; quantityRaw: string }> | null
   /** Only to tell that the price changed. Never used to compute a total. */
   seenPriceCents: number
+  /** Only to name the line once the catalog drops it. */
+  productName?: string
+  presentationName?: string
+  baseUnit?: BaseUnit
 }
 
 export type PosCart = {
@@ -35,6 +41,7 @@ export type PosCart = {
 const CART = 'kipu:pos:cart:'
 const PAID = 'kipu:pos:paid:'
 const ACTIVE = 'kipu:pos:active:'
+const DEFERRED = 'kipu:pos:deferred:'
 const CHANNEL = 'kipu-pos-sync'
 const PAID_TTL_MS = 24 * 60 * 60 * 1000
 const TAB_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -229,8 +236,45 @@ export function writeActiveCartId(tenantId: string, id: string): void {
   }
 }
 
+/** Holds the scans that sessionStorage refused to store. */
+const unsavedDeferred = new Map<string, CatalogItem[]>()
+
+function readDeferred(tenantId: string): CatalogItem[] {
+  const unsaved = unsavedDeferred.get(tenantId)
+  if (unsaved) return unsaved
+  try {
+    const items: unknown = JSON.parse(
+      storage('session').getItem(`${DEFERRED}${tenantId}`) ?? '[]',
+    )
+    return Array.isArray(items) ? (items as CatalogItem[]) : []
+  } catch {
+    return []
+  }
+}
+
+/** Keeps scans for the next sale, across a reload of this tab. */
+export function pushDeferred(tenantId: string, items: CatalogItem[]): void {
+  if (items.length === 0) return
+  const all = [...readDeferred(tenantId), ...items]
+  try {
+    storage('session').setItem(`${DEFERRED}${tenantId}`, JSON.stringify(all))
+    unsavedDeferred.delete(tenantId)
+  } catch {
+    unsavedDeferred.set(tenantId, all)
+  }
+}
+
+/** The scans kept for the next sale, which are then forgotten. */
+export function takeDeferred(tenantId: string): CatalogItem[] {
+  const items = readDeferred(tenantId)
+  unsavedDeferred.delete(tenantId)
+  storage('session').removeItem(`${DEFERRED}${tenantId}`)
+  return items
+}
+
 /** Removes every business's carts and markers, when someone signs out. */
 export function wipeCarts(): void {
+  unsavedDeferred.clear()
   for (const kind of ['local', 'session'] as const) {
     const target = storage(kind)
     for (const key of Object.keys(target)) {

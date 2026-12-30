@@ -1,4 +1,5 @@
 import { cn } from 'cn'
+import type { RefObject } from 'react'
 import {
   LineNotes,
   PresentationSelect,
@@ -19,10 +20,12 @@ import { lineName } from '@/lib/pos-cart'
 export function CartCards({
   editingKey,
   onEdit,
+  returnFocus,
   ...props
 }: CartViewProps & {
   editingKey: string | null
   onEdit: (key: string | null) => void
+  returnFocus: RefObject<HTMLInputElement | null>
 }) {
   const { lines, disabled, flashKey, lineError } = props
   const editing = lines.find((p) => p.line.key === editingKey)
@@ -49,7 +52,8 @@ export function CartCards({
                     {lineName(priced)}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {line.quantityRaw || '—'} × {item?.presentation_name}
+                    {line.quantityRaw || '—'} ×{' '}
+                    {item?.presentation_name ?? line.presentationName}
                   </span>
                   <LineNotes priced={priced} serverError={errorFor(line.key)} />
                 </span>
@@ -70,6 +74,7 @@ export function CartCards({
         {editing && (
           <SheetContent
             side="bottom"
+            finalFocus={returnFocus}
             initialFocus={() =>
               document.querySelector<HTMLInputElement>(
                 `[data-slot="sheet-content"] [data-qty]`,

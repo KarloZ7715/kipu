@@ -22,6 +22,7 @@ import { dateInColombia, todayInColombia } from '@/lib/dates'
 import { readDevicePref, writeDevicePref } from '@/lib/device-storage'
 import {
   addItem,
+  addItems,
   buildCashSale,
   patchLine,
   priceCart,
@@ -30,8 +31,13 @@ import {
   stepQuantity,
   switchPresentation,
 } from '@/lib/pos-cart'
-import type { PosCart, PosCartLine } from '@/lib/pos-cart-store'
-import type { CatalogItem } from '@/lib/pos-catalog-db'
+import {
+  type PosCart,
+  type PosCartLine,
+  pushDeferred,
+  takeDeferred,
+} from '@/lib/pos-cart-store'
+import type { CatalogItem, CatalogSnapshot } from '@/lib/pos-catalog-db'
 import {
   chargeCart,
   mapSaleError,
@@ -67,7 +73,15 @@ function catalogAge(generatedAt: string): string {
   return `Catálogo de ${time.startsWith('1:') ? 'la' : 'las'} ${time}`
 }
 
-type LineError = NonNullable<CartViewProps['lineError']>
+type LineError = NonNullable<CartViewProps['lineError']> & {
+  /** The catalog it was raised against; a newer one may have fixed it. */
+  snapshot: CatalogSnapshot | null
+}
+
+const namesOf = (items: CatalogItem[]) =>
+  items
+    .map((i) => `${i.product_name} (${i.presentation_name})`)
+    .join(', ')
 
 export function PosWorkspace({
   user,
@@ -89,8 +103,9 @@ export function PosWorkspace({
   const { mutate: checkError } = useOnError()
   const { showError, showSuccess } = useKipuToast()
   const catalog = usePosCatalog(tenantId)
+  const paidElsewhere = useRef(() => {})
   const { state, update, reload, startNew, retry } = usePosCart(tenantId, () =>
-    showSuccess('Esa venta ya se cobró en otra pestaña.'),
+    paidElsewhere.current(),
   )
 
   const searchRef = useRef<HTMLInputElement>(null)
@@ -115,8 +130,8 @@ export function PosWorkspace({
   const checkoutRef = useRef(false)
   const sendingRef = useRef(false)
   const lastScanAt = useRef(0)
-  /** Scanned during a charge, for the next sale. */
-  const deferred = useRef<CatalogItem[]>([])
+  /** What `scanned` holds, for callbacks that outlive a render. */
+  const pending = useRef<CatalogItem[]>([])
 
   const cart = state.status === 'ready' ? state.cart : null
   const locked = Boolean(cart?.attempt)
@@ -127,13 +142,52 @@ export function PosWorkspace({
   const totals = priced?.totals ?? null
   const canCharge = Boolean(priced?.chargeable) && online && !locked && !sending
 
-  const setCheckout = (open: boolean) => {
+  const setPending = (items: CatalogItem[]) => {
+    pending.current = items
+    setScanned(items)
+  }
+  const takePending = () => {
+    const items = pending.current
+    setPending([])
+    return items
+  }
+
+  /**
+   * Puts scans that are in no sale into the open one, or keeps them for the
+   * next one if it cannot take them. Returns what to tell the cashier.
+   */
+  const absorb = (items: CatalogItem[]) => {
+    if (items.length === 0) return null
+    let left = items
+    change((current) => {
+      const result = addItems(current, items)
+      left = result.left
+      return result.cart
+    })
+    const added = items.filter((item) => !left.includes(item))
+    pushDeferred(tenantId, left)
+    return [
+      added.length && `Se agregó a la venta: ${namesOf(added)}.`,
+      left.length && `Para la próxima venta: ${namesOf(left)}.`,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  /** Closing never drops a scan. Returns the notice about them, if any. */
+  const setCheckout = (open: boolean, waiting: CatalogItem[] = []) => {
     checkoutRef.current = open
     setCheckoutOpen(open)
-    if (!open) {
-      setCheckoutMessage(null)
-      setScanned([])
-    }
+    if (open) return null
+    setCheckoutMessage(null)
+    const message = absorb([...waiting, ...takePending()])
+    if (message) setNotice(message)
+    return message
+  }
+
+  const startNextSale = () => {
+    const waiting = takeDeferred(tenantId)
+    startNew((fresh) => addItems(fresh, waiting).cart)
   }
 
   const focusSearch = () => searchRef.current?.focus()
@@ -187,12 +241,16 @@ export function PosWorkspace({
             ?.focus()
         }, 100)
       } else focusOn(`[data-qty="${result.key}"]`)
-    } else if (
-      desktop &&
-      !(document.activeElement instanceof HTMLInputElement)
-    ) {
-      // A second Enter from the scanner must not press a button.
-      focusSearch()
+    } else if (desktop && !checkoutRef.current) {
+      const focused = document.activeElement
+      // A second Enter from the scanner must not press a button, and the next
+      // keys must not land in another line's quantity.
+      if (
+        !(focused instanceof HTMLInputElement) ||
+        focused.hasAttribute('data-qty')
+      ) {
+        focusSearch()
+      }
     }
   }
 
@@ -207,10 +265,10 @@ export function PosWorkspace({
       void catalog.refresh()
     }
     if (sendingRef.current) {
-      deferred.current.push(item)
+      pushDeferred(tenantId, [item])
       setNotice(`${name} quedó para la próxima venta.`)
     } else if (checkoutRef.current) {
-      setScanned((prev) => [...prev, item])
+      setPending([...pending.current, item])
     } else if (locked) {
       setNotice(`No se agregó ${name}: hay un cobro sin confirmar.`)
     } else if (!cart) {
@@ -267,17 +325,42 @@ export function PosWorkspace({
     return () => clearTimeout(timer)
   }, [removed])
 
+  useEffect(() => {
+    paidElsewhere.current = () => {
+      // This tab is already on a new cart.
+      setCheckout(false, takeDeferred(tenantId))
+      showSuccess('Esa venta ya se cobró en otra pestaña.')
+    }
+  })
+
+  const unchargeable =
+    checkoutOpen && !sending && priced !== null && !priced.chargeable
+  const closeUnchargeable = () => {
+    const added = setCheckout(false)
+    setNotice(
+      [
+        'La venta cambió y ya no se puede cobrar así. Revisa las líneas.',
+        added,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    )
+  }
+  const closeUnchargeableRef = useRef(closeUnchargeable)
+  useEffect(() => {
+    closeUnchargeableRef.current = closeUnchargeable
+  })
+  useEffect(() => {
+    if (unchargeable) closeUnchargeableRef.current()
+  }, [unchargeable])
+
   const finish = (sale: Sale) => {
     setLastSale(sale)
     setCheckout(false)
     setRemoved(null)
     setLineError(null)
     setSelectedKey(null)
-    const waiting = deferred.current
-    deferred.current = []
-    startNew((fresh) =>
-      waiting.reduce((c, item) => addItem(c, item)?.cart ?? c, fresh),
-    )
+    startNextSale()
     refreshStock()
     for (const key of [
       'sales',
@@ -305,7 +388,9 @@ export function PosWorkspace({
         : buildCashSale(cart, sessionId, totals.totalCents, tendered)
     const lines = cart.lines.map((l) => ({
       productId: l.productId,
-      baseUnit: catalog.index.byPresentation.get(l.presentationId)?.base_unit,
+      baseUnit:
+        catalog.index.byPresentation.get(l.presentationId)?.base_unit ??
+        l.baseUnit,
     }))
     const keys = cart.lines.map((l) => l.key)
     sendingRef.current = true
@@ -327,7 +412,7 @@ export function PosWorkspace({
     }
     if (result.status === 'gone') {
       setCheckout(false)
-      startNew()
+      startNextSale()
       return
     }
     reload()
@@ -362,7 +447,7 @@ export function PosWorkspace({
       }
       case 'already_paid':
         setCheckout(false)
-        startNew()
+        startNextSale()
         setNotice(
           <>
             Esta venta ya se había cobrado.{' '}
@@ -384,11 +469,14 @@ export function PosWorkspace({
         setCheckout(false)
         const key = keys[failure.index]
         if (key) {
-          setLineError({ key, ...failure })
+          setLineError({ key, ...failure, snapshot: catalog.snapshot })
           showLine(key)
           if (desktop) focusOn(`[data-row="${key}"]`)
         } else setNotice(failure.message)
-        void catalog.refresh()
+        // The refresh this rejection asks for must not clear it.
+        void catalog.refresh().then((snapshot) =>
+          setLineError((current) => current && { ...current, snapshot }),
+        )
         return
       }
       default:
@@ -469,7 +557,8 @@ export function PosWorkspace({
     disabled: locked || sending,
     selectedKey,
     flashKey,
-    lineError,
+    // A newer catalog makes the server's answer stale.
+    lineError: lineError?.snapshot === catalog.snapshot ? lineError : null,
     onSelect: setSelectedKey,
     onQuantity: (key, raw) =>
       change((c) => patchLine(c, key, { quantityRaw: raw })),
@@ -517,6 +606,13 @@ export function PosWorkspace({
         </Button>
       )}
     </div>
+  )
+
+  const shortcuts = (
+    <p className="text-[11px] text-muted-foreground">
+      F2 buscar · ↑↓ elegir línea · + − cantidad · Enter editar · Supr quitar ·
+      F4 cobrar · Esc volver
+    </p>
   )
 
   const banners = (
@@ -619,7 +715,12 @@ export function PosWorkspace({
       desktop ? (
         <CartTable {...view} />
       ) : (
-        <CartCards {...view} editingKey={editingKey} onEdit={setEditingKey} />
+        <CartCards
+          {...view}
+          editingKey={editingKey}
+          onEdit={setEditingKey}
+          returnFocus={searchRef}
+        />
       )
     ) : (
       <div className="flex flex-col items-center gap-4 p-6">
@@ -649,15 +750,9 @@ export function PosWorkspace({
       {desktop ? (
         <div className="grid h-[calc(100dvh-3.5rem)] grid-cols-[minmax(0,1fr)_360px] gap-3 p-3">
           <section className="flex min-h-0 flex-col gap-2 rounded-xl border border-border bg-card p-3">
-            {statusBar}
             {search}
             {banners}
-            {hasLines && lastSaleView}
             <div className="min-h-0 flex-1 overflow-y-auto">{contents}</div>
-            <p className="text-[11px] text-muted-foreground">
-              F2 buscar · ↑↓ elegir línea · + − cantidad · Enter editar · Supr
-              quitar · F4 cobrar · Esc volver
-            </p>
           </section>
           <SummaryPanel
             totals={totals}
@@ -665,6 +760,13 @@ export function PosWorkspace({
             cashier={user.full_name}
             canCharge={canCharge}
             onCharge={openCheckout}
+            header={statusBar}
+            footer={
+              <>
+                {hasLines && lastSaleView}
+                {shortcuts}
+              </>
+            }
           />
         </div>
       ) : (
@@ -678,6 +780,7 @@ export function PosWorkspace({
             totals={totals}
             canCharge={canCharge}
             onCharge={openCheckout}
+            returnFocus={searchRef}
           />
         </div>
       )}
@@ -692,13 +795,10 @@ export function PosWorkspace({
           lastScanAt={lastScanAt}
           returnFocus={searchRef}
           onAddScanned={() => {
-            for (const item of scanned) add(item)
-            setScanned([])
+            // Taken first: a weighed item closes the checkout midway.
+            for (const item of takePending()) add(item)
           }}
-          onLeaveScanned={() => {
-            deferred.current.push(...scanned)
-            setScanned([])
-          }}
+          onLeaveScanned={() => pushDeferred(tenantId, takePending())}
           onConfirm={(tendered) => void charge(tendered)}
           onClose={() => setCheckout(false)}
         />

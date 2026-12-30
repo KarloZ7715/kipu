@@ -32,7 +32,9 @@ export function SearchBox({
 }) {
   const listId = useId()
   const [highlight, setHighlight] = useState(0)
+  const [focused, setFocused] = useState(false)
   const results = index.search(query)
+  const open = focused && results.length > 0
   const active = results[highlight] ? highlight : 0
 
   const submit = () => {
@@ -74,10 +76,10 @@ export function SearchBox({
       <Input
         ref={ref}
         role="combobox"
-        aria-expanded={results.length > 0}
+        aria-expanded={open}
         aria-controls={listId}
         aria-activedescendant={
-          results.length > 0 ? `${listId}-${active}` : undefined
+          open ? `${listId}-${active}` : undefined
         }
         aria-label="Buscar producto o código"
         placeholder={
@@ -91,12 +93,16 @@ export function SearchBox({
           onQueryChange(e.target.value)
         }}
         onKeyDown={handleKeyDown}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         className="h-12 bg-card pl-9 text-base"
       />
       <ul
         id={listId}
         role="listbox"
-        hidden={results.length === 0}
+        hidden={!open}
+        // Before the field loses focus, on an option or the scrollbar.
+        onMouseDown={(e) => e.preventDefault()}
         className="absolute inset-x-0 top-full z-20 mt-1 max-h-80 overflow-y-auto rounded-lg border border-border bg-popover py-1 shadow-lg"
       >
         {results.map((item, i) => (
@@ -105,8 +111,6 @@ export function SearchBox({
             id={`${listId}-${i}`}
             role="option"
             aria-selected={i === active}
-            // Before the field loses focus.
-            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               onPick(item)
               onQueryChange('')

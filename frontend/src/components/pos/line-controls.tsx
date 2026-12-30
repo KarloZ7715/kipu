@@ -18,27 +18,33 @@ export function PresentationSelect({
   disabled: boolean
   onChange: (item: CatalogItem) => void
 }) {
-  const { item } = priced
-  if (!item) return null
-  if (siblings.length < 2) {
+  const { item, line } = priced
+  // A withdrawn presentation can still be swapped for one on sale.
+  const options = item ? siblings : siblings.filter((s) => s.sellable)
+  if (options.length < (item ? 2 : 1)) {
     return (
       <span className="text-xs text-muted-foreground">
-        {item.presentation_name}
+        {item?.presentation_name ?? line.presentationName}
       </span>
     )
   }
   return (
     <select
-      aria-label={`Presentación de ${item.product_name}`}
-      value={item.presentation_id}
+      aria-label={`Presentación de ${lineName(priced)}`}
+      value={item?.presentation_id ?? ''}
       disabled={disabled}
       onChange={(e) => {
-        const next = siblings.find((s) => s.presentation_id === e.target.value)
+        const next = options.find((s) => s.presentation_id === e.target.value)
         if (next) onChange(next)
       }}
-      className="h-7 max-w-full rounded-md border border-border bg-card px-1.5 text-xs focus-visible:outline-2 focus-visible:outline-monte"
+      className="h-7 max-w-full rounded-md border border-border bg-card px-1.5 text-xs focus-visible:outline-2 focus-visible:outline-monte max-lg:h-11 max-lg:min-w-11 max-lg:text-sm"
     >
-      {siblings.map((s) => (
+      {!item && (
+        <option value="" disabled>
+          {line.presentationName ?? 'Elige otra presentación'} (ya no está)
+        </option>
+      )}
+      {options.map((s) => (
         <option key={s.presentation_id} value={s.presentation_id}>
           {s.presentation_name}
         </option>
@@ -71,6 +77,7 @@ export function QuantityStepper({
         type="button"
         variant="outline"
         size="icon-lg"
+        className="max-lg:size-11"
         aria-label="Una menos"
         disabled={disabled}
         onClick={() => onStep(-1)}
@@ -98,12 +105,13 @@ export function QuantityStepper({
           // Not the second Enter of the scan that opened the field.
           if (!e.repeat && performance.now() - focusedAt.current > 300) onDone()
         }}
-        className="h-9 w-20 bg-card text-center tabular-nums"
+        className="h-9 w-20 bg-card text-center tabular-nums max-lg:h-11"
       />
       <Button
         type="button"
         variant="outline"
         size="icon-lg"
+        className="max-lg:size-11"
         aria-label="Una más"
         disabled={disabled}
         onClick={() => onStep(1)}

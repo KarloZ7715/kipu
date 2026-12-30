@@ -58,7 +58,7 @@ export function CartTable(props: CartViewProps) {
                 key === flashKey && 'bg-monte-tint',
               )}
             >
-              <td className="px-3 py-1">
+              <td className="px-3 py-0.5">
                 <p className="truncate font-semibold" title={lineName(priced)}>
                   {lineName(priced)}
                 </p>

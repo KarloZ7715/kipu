@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, type RefObject, useState } from 'react'
 import { HelpNotePopover } from '@/components/brand/help-note-popover'
 import { Button } from '@/components/ui/button'
 import {
@@ -60,21 +60,27 @@ export function SummaryPanel({
   cashier,
   canCharge,
   onCharge,
+  header,
+  footer,
 }: {
   totals: SaleTotals | null
   register: string
   cashier: string
   canCharge: boolean
   onCharge: () => void
+  /** Above and below the totals, to leave the cart its full height. */
+  header: ReactNode
+  footer: ReactNode
 }) {
   const total = totals?.totalCents ?? 0n
   return (
-    <aside className="flex min-h-0 flex-col gap-4 overflow-y-auto rounded-xl border border-border bg-card p-5">
+    <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5">
       <p className="text-sm break-words">
         <strong>{register}</strong>
         <span className="text-muted-foreground"> · {cashier}</span>
       </p>
-      <div className="mt-auto flex flex-col gap-4">
+      {header}
+      <div className="mt-auto flex flex-col gap-3">
         <Breakdown totals={totals} />
         <div className="border-t border-border pt-3">
           <p className="text-xs font-bold tracking-wider text-muted-foreground uppercase">
@@ -93,6 +99,7 @@ export function SummaryPanel({
           Cobrar <kbd className="ml-2 text-sm font-semibold opacity-80">F4</kbd>
         </Button>
       </div>
+      {footer}
     </aside>
   )
 }
@@ -102,10 +109,12 @@ export function PayBar({
   totals,
   canCharge,
   onCharge,
+  returnFocus,
 }: {
   totals: SaleTotals | null
   canCharge: boolean
   onCharge: () => void
+  returnFocus: RefObject<HTMLInputElement | null>
 }) {
   const [open, setOpen] = useState(false)
   const total = totals?.totalCents ?? 0n
@@ -136,6 +145,7 @@ export function PayBar({
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
           side="bottom"
+          finalFocus={returnFocus}
           className="rounded-t-xl pb-[env(safe-area-inset-bottom)]"
         >
           <SheetHeader>
