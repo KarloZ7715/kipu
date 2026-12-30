@@ -996,6 +996,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reports/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report sales and gross profit by product */
+        get: operations["report-products"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/products.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the product report
+         * @description A CSV for spreadsheets in Spanish: fields end with ";", decimals with ",", and it starts with a byte order mark.
+         */
+        get: operations["download-products-report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report sales by day
+         * @description Sales, returns, cost, gross profit, and payments of a period. A return counts on the day it was made, so past days never change.
+         */
+        get: operations["report-sales"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/sales.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the sales report
+         * @description A CSV for spreadsheets in Spanish: fields end with ";", decimals with ",", and it starts with a byte order mark.
+         */
+        get: operations["download-sales-report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/stock-value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report the stock of today at average cost */
+        get: operations["report-stock-value"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/stock-value.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the stock value report
+         * @description A CSV for spreadsheets in Spanish: fields end with ";", decimals with ",", and it starts with a byte order mark.
+         */
+        get: operations["download-stock-value-report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/unsold-products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report products with stock and no sales
+         * @description Inactive products are included, since their stock still holds money.
+         */
+        get: operations["report-unsold-products"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/unsold-products.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the report of unsold products
+         * @description A CSV for spreadsheets in Spanish: fields end with ";", decimals with ",", and it starts with a byte order mark.
+         */
+        get: operations["download-unsold-products-report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sales": {
         parameters: {
             query?: never;
@@ -2801,6 +2955,28 @@ export interface components {
             /** @description One-time access token, from the link. */
             token: string;
         };
+        PaymentFiguresBody: {
+            /**
+             * @description Payment method.
+             * @enum {string}
+             */
+            method: "cash" | "nequi" | "daviplata" | "bre_b" | "bank_transfer" | "debit_card" | "credit_card" | "store_credit" | "on_account";
+            /**
+             * Format: int64
+             * @description Received for sales.
+             */
+            paid_cents: number;
+            /**
+             * Format: int64
+             * @description Payments received.
+             */
+            payment_count: number;
+            /**
+             * Format: int64
+             * @description Given back in returns.
+             */
+            refunded_cents: number;
+        };
         PaymentTotalBody: {
             /**
              * @description Payment method.
@@ -3096,6 +3272,83 @@ export interface components {
              * @description Total number of matching products.
              */
             total: number;
+        };
+        ProductSalesBody: {
+            /**
+             * @description Product base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /**
+             * Format: int64
+             * @description Cost, as in GET /reports/sales.
+             */
+            cost_cents: number;
+            /** @description Whether the product is active. */
+            is_active: boolean;
+            /**
+             * Format: int64
+             * @description Sold less returned, without taxes.
+             */
+            net_cents: number;
+            /** @description Stock today over every location, in base units (3-decimal string). */
+            on_hand: string;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Product name today. */
+            product_name: string;
+            /**
+             * Format: int64
+             * @description Gross profit.
+             */
+            profit_cents: number;
+            /** @description Sold less returned, in base units (3-decimal string). */
+            quantity: string;
+        };
+        ProductSalesOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ProductSalesOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Products sold or returned in the period. */
+            items: components["schemas"]["ProductSalesBody"][];
+            /**
+             * Format: int64
+             * @description Total products in the report.
+             */
+            total: number;
+        };
+        ProductStockBody: {
+            /**
+             * @description Product base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /**
+             * Format: int64
+             * @description Part of value_cents in expired lots.
+             */
+            expired_cents: number;
+            /** @description Whether the product is active. */
+            is_active: boolean;
+            /**
+             * Format: int64
+             * @description Zero or less: cost of what was sold without stock. Not part of value_cents.
+             */
+            negative_cents: number;
+            /** @description Stock over every location, in base units (3-decimal string). */
+            on_hand: string;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Product name today. */
+            product_name: string;
+            /**
+             * Format: int64
+             * @description Stock at hand, expired lots included.
+             */
+            value_cents: number;
         };
         PurchaseBody: {
             /**
@@ -3936,6 +4189,116 @@ export interface components {
              */
             total_cents?: number;
         };
+        SalesDayBody: {
+            /**
+             * Format: int64
+             * @description What rounding cash to $50 added: payments less refunds are total_cents plus this.
+             */
+            cash_rounding_cents: number;
+            /**
+             * Format: int64
+             * @description Cost of what was sold, less that of what went back to the shelf. Goods returned damaged stay as a cost.
+             */
+            cost_cents: number;
+            /** @description Day in Colombia, YYYY-MM-DD. */
+            date: string;
+            /**
+             * Format: int64
+             * @description total_cents without taxes.
+             */
+            net_cents: number;
+            /**
+             * Format: int64
+             * @description Gross profit: net_cents less cost_cents.
+             */
+            profit_cents: number;
+            /**
+             * Format: int64
+             * @description Returns and voids made, whatever day the sale was.
+             */
+            return_count: number;
+            /**
+             * Format: int64
+             * @description Total of the returns, with taxes.
+             */
+            returned_cents: number;
+            /**
+             * Format: int64
+             * @description Sales made.
+             */
+            sale_count: number;
+            /**
+             * Format: int64
+             * @description Total of the sales, with taxes.
+             */
+            sold_cents: number;
+            /**
+             * Format: int64
+             * @description Sold less returned, with taxes.
+             */
+            total_cents: number;
+        };
+        SalesFiguresBody: {
+            /**
+             * Format: int64
+             * @description What rounding cash to $50 added: payments less refunds are total_cents plus this.
+             */
+            cash_rounding_cents: number;
+            /**
+             * Format: int64
+             * @description Cost of what was sold, less that of what went back to the shelf. Goods returned damaged stay as a cost.
+             */
+            cost_cents: number;
+            /**
+             * Format: int64
+             * @description total_cents without taxes.
+             */
+            net_cents: number;
+            /**
+             * Format: int64
+             * @description Gross profit: net_cents less cost_cents.
+             */
+            profit_cents: number;
+            /**
+             * Format: int64
+             * @description Returns and voids made, whatever day the sale was.
+             */
+            return_count: number;
+            /**
+             * Format: int64
+             * @description Total of the returns, with taxes.
+             */
+            returned_cents: number;
+            /**
+             * Format: int64
+             * @description Sales made.
+             */
+            sale_count: number;
+            /**
+             * Format: int64
+             * @description Total of the sales, with taxes.
+             */
+            sold_cents: number;
+            /**
+             * Format: int64
+             * @description Sold less returned, with taxes.
+             */
+            total_cents: number;
+        };
+        SalesReportOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SalesReportOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Every day of the period, oldest first, also those without sales. */
+            days: components["schemas"]["SalesDayBody"][];
+            /** @description The whole period by payment method, only those used. */
+            payments: components["schemas"]["PaymentFiguresBody"][];
+            /** @description The whole period. */
+            totals: components["schemas"]["SalesFiguresBody"];
+        };
         SearchCatalogOutputBody: {
             /**
              * Format: uri
@@ -4141,6 +4504,40 @@ export interface components {
              */
             total: number;
         };
+        StockFiguresBody: {
+            /**
+             * Format: int64
+             * @description Part of value_cents in expired lots.
+             */
+            expired_cents: number;
+            /**
+             * Format: int64
+             * @description Zero or less: cost of what was sold without stock. Not part of value_cents.
+             */
+            negative_cents: number;
+            /**
+             * Format: int64
+             * @description Stock at hand, expired lots included.
+             */
+            value_cents: number;
+        };
+        StockValueOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/StockValueOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Products with stock, above or below zero, the most valuable first. */
+            items: components["schemas"]["ProductStockBody"][];
+            /**
+             * Format: int64
+             * @description Total products in the report.
+             */
+            total: number;
+            /** @description Every product, not only this page. */
+            totals: components["schemas"]["StockFiguresBody"];
+        };
         SupervisorPINBody: {
             /** @description The supervisor's 6 digit PIN. */
             pin: string;
@@ -4237,6 +4634,46 @@ export interface components {
             nit?: string | null;
             /** @description Optional phone number (null or omitted to clear). */
             phone?: string | null;
+        };
+        UnsoldProductBody: {
+            /**
+             * @description Product base inventory unit.
+             * @enum {string}
+             */
+            base_unit: "unit" | "kg" | "g" | "l" | "ml" | "m";
+            /** @description Whether the product is active. */
+            is_active: boolean;
+            /**
+             * Format: date-time
+             * @description Its latest sale, or null when it was never sold.
+             */
+            last_sold_at: string | null;
+            /** @description Stock today over every location, in base units (3-decimal string). */
+            on_hand: string;
+            /** @description Product ID. */
+            product_id: string;
+            /** @description Product name today. */
+            product_name: string;
+            /**
+             * Format: int64
+             * @description That stock at average cost.
+             */
+            value_cents: number;
+        };
+        UnsoldProductsOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UnsoldProductsOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Products, the most money held in them first. */
+            items: components["schemas"]["UnsoldProductBody"][];
+            /**
+             * Format: int64
+             * @description Total products in the report.
+             */
+            total: number;
         };
         UpdatePresentationInputBody: {
             /**
@@ -6757,6 +7194,297 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PurchaseReversalPreviewOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "report-products": {
+        parameters: {
+            query: {
+                /** @description First day in Colombia, YYYY-MM-DD. */
+                date_from: string;
+                /** @description Last day in Colombia, included, at most 366 days in all. */
+                date_to: string;
+                /** @description Figure to order by, highest first. */
+                sort?: "quantity" | "net" | "profit";
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductSalesOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "download-products-report": {
+        parameters: {
+            query: {
+                /** @description First day in Colombia, YYYY-MM-DD. */
+                date_from: string;
+                /** @description Last day in Colombia, included, at most 366 days in all. */
+                date_to: string;
+                /** @description Figure to order by, highest first. */
+                sort?: "quantity" | "net" | "profit";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Content-Disposition"?: string;
+                    "Content-Type"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "report-sales": {
+        parameters: {
+            query: {
+                /** @description First day in Colombia, YYYY-MM-DD. */
+                date_from: string;
+                /** @description Last day in Colombia, included, at most 366 days in all. */
+                date_to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesReportOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "download-sales-report": {
+        parameters: {
+            query: {
+                /** @description First day in Colombia, YYYY-MM-DD. */
+                date_from: string;
+                /** @description Last day in Colombia, included, at most 366 days in all. */
+                date_to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Content-Disposition"?: string;
+                    "Content-Type"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "report-stock-value": {
+        parameters: {
+            query?: {
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockValueOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "download-stock-value-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Content-Disposition"?: string;
+                    "Content-Type"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "report-unsold-products": {
+        parameters: {
+            query: {
+                /** @description First day in Colombia, YYYY-MM-DD. */
+                date_from: string;
+                /** @description Last day in Colombia, included, at most 366 days in all. */
+                date_to: string;
+                /** @description Maximum items to return. */
+                limit?: number;
+                /** @description Number of items to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnsoldProductsOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "download-unsold-products-report": {
+        parameters: {
+            query: {
+                /** @description First day in Colombia, YYYY-MM-DD. */
+                date_from: string;
+                /** @description Last day in Colombia, included, at most 366 days in all. */
+                date_to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Content-Disposition"?: string;
+                    "Content-Type"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
                 };
             };
             /** @description Error */
