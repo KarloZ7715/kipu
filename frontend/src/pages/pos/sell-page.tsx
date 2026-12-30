@@ -7,8 +7,8 @@ import {
   NoRegisterIllustration,
 } from '@/components/brand/cash-illustrations'
 import { OpenShiftForm } from '@/components/cash/open-shift-form'
+import { PosWorkspace } from '@/components/pos/pos-workspace'
 import { LoadError, RestrictedAccess } from '@/components/state-blocks'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
@@ -24,8 +24,6 @@ const HEADING =
 
 export function SellPage() {
   const { data: user } = useGetIdentity<Principal>()
-  const online = useOnlineStatus()
-
   useEffect(() => {
     document.title = 'Vender · Kipu'
   }, [])
@@ -39,6 +37,17 @@ export function SellPage() {
     )
   }
 
+  return user ? (
+    <ShiftGate user={user} />
+  ) : (
+    <Frame>
+      <Skeleton className="h-48 w-full rounded-xl" aria-busy="true" />
+    </Frame>
+  )
+}
+
+function Frame({ children }: { children: ReactNode }) {
+  const online = useOnlineStatus()
   return (
     <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-3 py-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -53,11 +62,7 @@ export function SellPage() {
           </p>
         )}
       </div>
-      {user ? (
-        <ShiftGate user={user} />
-      ) : (
-        <Skeleton className="h-48 w-full rounded-xl" aria-busy="true" />
-      )}
+      {children}
     </div>
   )
 }
@@ -95,20 +100,27 @@ function ShiftGate({ user }: { user: Principal }) {
 
   if (isError && !data) {
     return (
-      <LoadError
-        title="No pudimos cargar las cajas"
-        onRetry={() => void refetch()}
-      />
+      <Frame>
+        <LoadError
+          title="No pudimos cargar las cajas"
+          onRetry={() => void refetch()}
+        />
+      </Frame>
     )
   }
   if (!data) {
-    return <Skeleton className="h-48 w-full rounded-xl" aria-busy="true" />
+    return (
+      <Frame>
+        <Skeleton className="h-48 w-full rounded-xl" aria-busy="true" />
+      </Frame>
+    )
   }
 
   const gate = resolveShiftGate(data, savedId)
 
   if (gate.kind === 'no-register') {
     return (
+      <Frame>
       <Blank>
         <NoRegisterIllustration />
         <h2 className={HEADING}>Tu negocio no tiene cajas activas</h2>
@@ -118,6 +130,7 @@ function ShiftGate({ user }: { user: Principal }) {
             : 'Este negocio no tiene cajas activas. Contacta a soporte o configura una caja desde la administración.'}
         </p>
       </Blank>
+      </Frame>
     )
   }
 
@@ -126,6 +139,7 @@ function ShiftGate({ user }: { user: Principal }) {
       gate.registers.find((r) => r.id === (openingId ?? savedId)) ??
       gate.registers[0]
     return (
+      <Frame>
       <Blank>
         <EmptyShiftsIllustration />
         <h2 className={HEADING}>Abre el turno para vender</h2>
@@ -150,11 +164,13 @@ function ShiftGate({ user }: { user: Principal }) {
           />
         </div>
       </Blank>
+      </Frame>
     )
   }
 
   if (gate.kind === 'choose' || (changing && gate.open.length > 1)) {
     return (
+      <Frame>
       <div className="mx-auto w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xs">
         <RegisterPicker
           legend="¿Qué caja usa este equipo?"
@@ -163,34 +179,19 @@ function ShiftGate({ user }: { user: Principal }) {
           onSelect={choose}
         />
       </div>
+      </Frame>
     )
   }
 
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-card px-4 py-3">
-        <Badge>{gate.register.name}</Badge>
-        <p className="min-w-0 text-sm break-words text-muted-foreground">
-          {user.full_name}
-        </p>
-        {gate.open.length > 1 && (
-          <Button
-            variant="outline"
-            className="ml-auto h-11"
-            onClick={() => setChanging(true)}
-          >
-            Cambiar caja
-          </Button>
-        )}
-      </div>
-      <Blank>
-        <h2 className={HEADING}>Caja lista</h2>
-        <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">
-          Aquí vas a escanear productos y armar la venta. Esta parte aún no está
-          disponible.
-        </p>
-      </Blank>
-    </>
+    <PosWorkspace
+      // A cart belongs to the device; its session is whatever is open now.
+      key={gate.register.id}
+      user={user}
+      register={gate.register.name}
+      sessionId={gate.register.open_session!.id}
+      onChangeRegister={gate.open.length > 1 ? () => setChanging(true) : null}
+    />
   )
 }
 

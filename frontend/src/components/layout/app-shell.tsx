@@ -35,6 +35,8 @@ import {
 } from '@/components/ui/alert-dialog'
 import { useKipuToast } from '@/hooks/use-kipu-toast'
 import { alertsBadge } from '@/lib/lots'
+import { hasPendingCarts, wipeCarts } from '@/lib/pos-cart-store'
+import { wipeSnapshots } from '@/lib/pos-catalog-db'
 import { clearAllDrafts } from '@/lib/purchase-draft'
 import type { Role } from '@/lib/roles'
 import type { Principal } from '@/providers/auth-provider'
@@ -150,15 +152,17 @@ export function AppShell() {
   const queryClient = useQueryClient()
   const { showError } = useKipuToast()
 
-  const [dialog, setDialog] = useState<'switch' | 'admin' | 'close' | null>(
-    null,
-  )
+  const [dialog, setDialog] = useState<
+    'switch' | 'admin' | 'close' | 'pending' | null
+  >(null)
 
   const handleLogout = () => {
     logout(undefined, {
       onSuccess: (result) => {
         if (result.success) {
           clearAllDrafts()
+          wipeCarts()
+          void wipeSnapshots()
           queryClient.clear()
           return
         }
@@ -173,9 +177,13 @@ export function AppShell() {
     })
   }
 
-  // A cashier cannot get back in without a password, so ask first.
-  const requestLogout = () =>
-    user?.role === 'cashier' ? setDialog('close') : handleLogout()
+  // A cashier cannot get back in without a password, so ask first; and anyone
+  // about to lose a sale is told.
+  const requestLogout = () => {
+    if (user && hasPendingCarts(user.tenant_id)) setDialog('pending')
+    else if (user?.role === 'cashier') setDialog('close')
+    else handleLogout()
+  }
 
   const isCatalogSection = pathname.startsWith('/catalogo')
   const isPurchasingSection = pathname.startsWith('/compras')
@@ -409,16 +417,23 @@ export function AppShell() {
         <AdminLoginDialog onClose={() => setDialog(null)} />
       )}
       <AlertDialog
-        open={dialog === 'close'}
+        open={dialog === 'close' || dialog === 'pending'}
         onOpenChange={(open) => {
           if (!open) setDialog(null)
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>¿Cerrar este equipo?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {dialog === 'pending'
+                ? 'Hay ventas sin cobrar en este equipo'
+                : '¿Cerrar este equipo?'}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Para volver a entrar se necesita correo y contraseña.
+              {dialog === 'pending' &&
+                'Si sales, se borran. Si alguna quedó sin confirmar, compruébala primero. '}
+              {user?.role === 'cashier' &&
+                'Para volver a entrar se necesita correo y contraseña.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -429,7 +444,7 @@ export function AppShell() {
                 handleLogout()
               }}
             >
-              Cerrar este equipo
+              {user?.role === 'cashier' ? 'Cerrar este equipo' : 'Salir'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
