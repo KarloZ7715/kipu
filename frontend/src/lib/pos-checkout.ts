@@ -8,7 +8,7 @@ import {
 } from '@/lib/pos-cart-store'
 import type { Sale } from '@/lib/receipt'
 import { formatMilli, parseQuantityInput } from '@/lib/stock'
-import { isUnconfirmed } from '@/lib/write-errors'
+import { isUnconfirmed, pinErrorMessage } from '@/lib/write-errors'
 import type { CatalogHttpError } from '@/providers/data-provider'
 
 const BILLS_CENTS = [1_000_000n, 2_000_000n, 5_000_000n, 10_000_000n]
@@ -25,12 +25,19 @@ export function billSuggestions(dueCents: bigint): bigint[] {
   return [...amounts].sort((a, b) => (a < b ? -1 : 1)).slice(0, 3)
 }
 
+const APPROVAL_REQUIRED = 'supervisor approval required'
+
 export type SaleLineRef = { productId: string; baseUnit: BaseUnit | undefined }
 
 export type SaleFailure =
   | { kind: 'total_changed'; totalCents: bigint }
   | { kind: 'already_paid'; saleId: string; saleNumber: number }
   | { kind: 'session_closed' }
+  /** A cashier's discount needs a supervisor's PIN; nothing was recorded. */
+  | { kind: 'approval_required' }
+  /** The supervisor's PIN was refused or is locked. */
+  | { kind: 'pin'; message: string }
+  | { kind: 'buyer'; message: string }
   | { kind: 'line'; index: number; message: string; writeOff: boolean }
   | { kind: 'other'; message: string }
 
@@ -50,6 +57,15 @@ export function mapSaleError(
     message,
     writeOff,
   })
+
+  const pin = pinErrorMessage(err)
+  if (pin) return { kind: 'pin', message: pin }
+  if (statusCode === 403 && detail === APPROVAL_REQUIRED) {
+    return { kind: 'approval_required' }
+  }
+  if (statusCode === 422 && location.startsWith('body.buyer')) {
+    return { kind: 'buyer', message: 'Revisa los datos del comprador.' }
+  }
 
   if (statusCode === 409) {
     if (location === 'body.total_cents') {
@@ -114,7 +130,12 @@ export function mapSaleError(
     return { kind: 'session_closed' }
   }
   if (statusCode === 422 && itemIndex !== undefined) {
-    return onLine(Number(itemIndex), 'Revisa la cantidad de este producto.')
+    return onLine(
+      Number(itemIndex),
+      location.includes('discount')
+        ? 'Revisa el descuento de este producto.'
+        : 'Revisa la cantidad de este producto.',
+    )
   }
   const message =
     statusCode === 401
@@ -139,35 +160,47 @@ export type ChargeResult =
   /** This device could not store the attempt, so nothing was sent. */
   | { status: 'not_saved' }
 
+/** A supervisor's PIN, sent with a sale and never stored. */
+export type SaleApproval = { user_id: string; pin: string }
+
+export type SaleRequest = SalePayload & { approval?: SaleApproval }
+
 /**
  * Charges a cart. The body is stored before it is sent, and while its outcome
- * is unknown every retry sends that same body, whatever `payload` says.
+ * is unknown every retry sends that same body, whatever `payload` says. The
+ * approval travels with this one request only.
  */
 export async function chargeCart(
   tenantId: string,
   clientSaleId: string,
   payload: SalePayload | null,
-  post: (body: SalePayload) => Promise<Sale>,
+  post: (body: SaleRequest) => Promise<Sale>,
+  approval?: SaleApproval,
 ): Promise<ChargeResult> {
   const cart = readCart(tenantId, clientSaleId)
   if (!cart) return { status: 'gone' }
   const retry = cart.attempt !== null
-  const body = cart.attempt ?? payload
-  if (!body) return { status: 'gone' }
+  const source: SaleRequest | null = cart.attempt ?? payload
+  if (!source) return { status: 'gone' }
+  const { approval: _, ...body } = source
   if (!retry && !saveCart(tenantId, { ...cart, attempt: body })) {
     return { status: 'not_saved' }
   }
 
   try {
-    const sale = await post(body)
+    const sale = await post(approval ? { ...body, approval } : body)
     markPaid(tenantId, clientSaleId, sale.sale_number)
     return { status: 'paid', sale }
   } catch (error) {
-    const { statusCode, problemErrors } = error as Partial<CatalogHttpError>
+    const { statusCode, detail, problemErrors } =
+      error as Partial<CatalogHttpError>
     // The server checks who asks before looking for the sale, so these say
-    // nothing about an earlier attempt.
+    // nothing about an earlier attempt. Asking for a supervisor comes after
+    // that look, so it proves the sale was never recorded.
     const silent =
-      retry && (statusCode === 401 || statusCode === 403 || statusCode === 429)
+      retry &&
+      (statusCode === 401 || statusCode === 403 || statusCode === 429) &&
+      detail !== APPROVAL_REQUIRED
     if (isUnconfirmed(error) || silent) return { status: 'unconfirmed', error }
     if (problemErrors?.[0]?.location === 'body.client_sale_id') {
       const value = problemErrors[0].value as { sale_number?: number }

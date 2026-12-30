@@ -1,12 +1,17 @@
 import {
+  type FormEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react'
-import { RoundingNote } from '@/components/pos/totals'
+import { flushSync } from 'react-dom'
+import { SupervisorApprovalFields } from '@/components/inventory/supervisor-approval-fields'
+import { BuyerFields } from '@/components/pos/buyer-fields'
+import { PaymentFields } from '@/components/pos/payment-fields'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -15,18 +20,39 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
-import { parseCashInput } from '@/lib/cash'
-import { formatCopBigInt } from '@/lib/money'
+import {
+  type Approval,
+  approvalErrors,
+  EMPTY_APPROVAL,
+} from '@/lib/approval'
+import { formatDecimalInput, formatCopBigInt } from '@/lib/money'
+import {
+  type Buyer,
+  type BuyerDraft,
+  EMPTY_BUYER,
+  readBuyer,
+} from '@/lib/pos-buyer'
 import type { CatalogItem } from '@/lib/pos-catalog-db'
-import { cashDueCents } from '@/lib/pos-cart'
-import { billSuggestions, totalChangedMessage } from '@/lib/pos-checkout'
+import { type SaleApproval, totalChangedMessage } from '@/lib/pos-checkout'
+import type { SalePayload } from '@/lib/pos-cart-store'
+import {
+  INITIAL_PAYMENT,
+  type PaymentDraft,
+  planPayment,
+} from '@/lib/pos-payments'
+import type { Role } from '@/lib/roles'
 
 /** Keys typed this soon after opening, scanning, or a new warning were not meant for here. */
 const GUARD_MS = 300
 
-/** Cash checkout. Mount it only while open. */
+export type Confirmation = {
+  payments: SalePayload['payments']
+  buyer: Buyer | undefined
+  approval: SaleApproval | undefined
+}
+
+/** Checkout. Mount it only while open. */
 export function CheckoutDialog({
   totalCents,
   canCharge,
@@ -36,6 +62,10 @@ export function CheckoutDialog({
   scanned,
   lastScanAt,
   returnFocus,
+  role,
+  needsApproval,
+  limitPercent,
+  pinError,
   onAddScanned,
   onLeaveScanned,
   onConfirm,
@@ -52,12 +82,41 @@ export function CheckoutDialog({
   scanned: CatalogItem[]
   lastScanAt: RefObject<number>
   returnFocus: RefObject<HTMLInputElement | null>
+  role: Role
+  /** A supervisor has to approve the discount with their PIN. */
+  needsApproval: boolean
+  /** The cashier's discount limit, or null when it could not be read. */
+  limitPercent: string | null
+  /** A new object each time the server refuses the PIN. */
+  pinError: { message: string } | null
   onAddScanned: () => void
   onLeaveScanned: () => void
-  onConfirm: (tenderedCents: bigint) => void
+  onConfirm: (confirmation: Confirmation) => void
   onClose: () => void
 }) {
-  const [received, setReceived] = useState('')
+  const [draft, setDraft] = useState<PaymentDraft>(INITIAL_PAYMENT)
+  const [buyer, setBuyer] = useState<BuyerDraft | null>(null)
+  const [approval, setApproval] = useState<Approval>(EMPTY_APPROVAL)
+  /** Field errors show once confirming was tried. */
+  const [tried, setTried] = useState(false)
+  const submitRef = useRef<HTMLButtonElement>(null)
+  const pinRef = useRef<HTMLInputElement>(null)
+  const buyerRef = useRef<HTMLFieldSetElement>(null)
+  const approvalRef = useRef<HTMLDivElement>(null)
+  // A refused PIN is typed again; everything else stays.
+  const [seenPinError, setSeenPinError] = useState(pinError)
+  if (seenPinError !== pinError) {
+    setSeenPinError(pinError)
+    if (pinError) setApproval((current) => ({ ...current, pin: '' }))
+  }
+  const [seenApproval, setSeenApproval] = useState(needsApproval)
+  if (seenApproval !== needsApproval) {
+    setSeenApproval(needsApproval)
+    if (needsApproval) setTried(false)
+  }
+  useEffect(() => {
+    if (pinError) pinRef.current?.focus()
+  }, [pinError])
   const [openedAt] = useState(() => performance.now())
   const inputRef = useRef<HTMLInputElement>(null)
   // Warns when the total moves by itself, as after a catalog sync.
@@ -81,18 +140,42 @@ export function CheckoutDialog({
   useLayoutEffect(() => {
     if (warning) warnedAt.current = performance.now()
   }, [warning])
-  const due = cashDueCents(totalCents)
-  const parsed = received.trim() ? parseCashInput(received).cents : null
-  const invalid = received.trim() !== '' && parsed === null
-  // Empty means the customer pays exactly.
-  const tendered = received.trim() ? BigInt(parsed ?? 0) : due
-  const missing = due - tendered
+  const plan = planPayment(totalCents, draft)
+  const read = buyer ? readBuyer(buyer) : null
+  const invalidApproval = approvalErrors(approval)
   const ready =
-    canCharge &&
-    !sending &&
-    !invalid &&
-    missing <= 0n &&
-    scanned.length === 0
+    canCharge && !sending && plan.payments !== null && scanned.length === 0
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!ready || !plan.payments) return
+    flushSync(() => setTried(true))
+    if (read && Object.keys(read.errors).length) {
+      ;(
+        buyerRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+        buyerRef.current?.querySelector<HTMLInputElement>('input')
+      )?.focus()
+      return
+    }
+    if (needsApproval) {
+      if (!approval.userId) {
+        approvalRef.current?.querySelector<HTMLElement>('button')?.focus()
+        return
+      }
+      if (invalidApproval.pin) {
+        pinRef.current?.focus()
+        return
+      }
+    }
+    setMoved(null)
+    onConfirm({
+      payments: plan.payments,
+      buyer: read?.buyer,
+      approval: needsApproval
+        ? { user_id: approval.userId, pin: approval.pin }
+        : undefined,
+    })
+  }
 
   const guardEnter = (event: KeyboardEvent) => {
     if (event.key !== 'Enter') return
@@ -116,15 +199,20 @@ export function CheckoutDialog({
       }}
     >
       <DialogContent
-        initialFocus={inputRef}
+        initialFocus={() => inputRef.current ?? submitRef.current}
         finalFocus={returnFocus}
         onKeyDownCapture={guardEnter}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md max-md:flex max-md:scroll-pb-24 max-md:flex-col max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:max-w-full max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
+        className="max-h-[calc(100dvh-2rem)] scroll-pb-24 overflow-y-auto sm:max-w-md max-md:flex max-md:flex-col max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:max-w-full max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
       >
         <DialogHeader>
-          <DialogTitle>Cobrar en efectivo</DialogTitle>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 pr-8">
+            <DialogTitle>Cobrar</DialogTitle>
+            <p className="font-extrabold tabular-nums">
+              Total {formatCopBigInt(totalCents)}
+            </p>
+          </div>
           <DialogDescription className="sr-only">
-            Escribe cuánto recibes, o confirma si es exacto.
+            Elige cómo paga y confirma el cobro.
           </DialogDescription>
         </DialogHeader>
         {scanned.length > 0 && (
@@ -180,92 +268,66 @@ export function CheckoutDialog({
         <form
           noValidate
           className="flex flex-col gap-4 max-md:shrink-0 max-md:grow"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!ready) return
-            setMoved(null)
-            onConfirm(due === 0n ? 0n : tendered)
-          }}
+          onSubmit={submit}
         >
-          <dl className="flex flex-col gap-1">
-            <div className="flex justify-between">
-              <dt>Total</dt>
-              <dd className="font-bold tabular-nums">
-                {formatCopBigInt(totalCents)}
-              </dd>
-            </div>
-            <div className="flex justify-between">
-              <dt className="flex items-center gap-2">
-                En efectivo <RoundingNote />
-              </dt>
-              <dd className="text-lg font-extrabold tabular-nums">
-                {formatCopBigInt(due)}
-              </dd>
-            </div>
-          </dl>
-          <label className="flex flex-col gap-1.5 text-sm font-semibold">
-            Recibido
-            <Input
-              ref={inputRef}
-              inputMode="decimal"
-              autoComplete="off"
-              maxLength={20}
-              value={received}
-              placeholder={formatCopBigInt(due)}
-              aria-invalid={invalid || undefined}
-              onChange={(e) => setReceived(e.target.value)}
-              className="h-12 bg-card text-xl tabular-nums"
-            />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11"
-              onClick={() => {
-                setReceived('')
-                inputRef.current?.focus()
-              }}
+          <PaymentFields
+            totalCents={totalCents}
+            draft={draft}
+            plan={plan}
+            inputRef={inputRef}
+            onChange={setDraft}
+          />
+          {needsApproval && (
+            <div
+              ref={approvalRef}
+              className="flex flex-col gap-3 rounded-lg bg-paper-note p-3"
             >
-              Exacto
-            </Button>
-            {billSuggestions(due).map((bill) => (
-              <Button
-                key={String(bill)}
-                type="button"
-                variant="outline"
-                className="h-11 tabular-nums"
-                onClick={() => {
-                  setReceived(formatCopBigInt(bill).replace('$ ', ''))
-                  inputRef.current?.focus()
+              <p className="text-sm font-semibold text-maiz-ink">
+                Descuento supera tu tope
+                {limitPercent !== null &&
+                  ` (${formatDecimalInput(limitPercent)} %)`}
+                . Pide el PIN de un supervisor.
+              </p>
+              <SupervisorApprovalFields
+                role={role}
+                value={approval}
+                onChange={setApproval}
+                pinRef={pinRef}
+                errors={{
+                  userId: tried ? invalidApproval.userId : undefined,
+                  pin:
+                    pinError && !approval.pin
+                      ? pinError.message
+                      : tried
+                        ? invalidApproval.pin
+                        : undefined,
                 }}
+              />
+            </div>
+          )}
+          {buyer ? (
+            <BuyerFields
+              value={buyer}
+              errors={tried && read ? read.errors : {}}
+              containerRef={buyerRef}
+              onChange={setBuyer}
+              onRemove={() => setBuyer(null)}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Consumidor final ·{' '}
+              <button
+                type="button"
+                aria-label="Cambiar comprador"
+                className="min-h-11 font-semibold text-monte underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-monte"
+                onClick={() => setBuyer(EMPTY_BUYER)}
               >
-                {formatCopBigInt(bill)}
-              </Button>
-            ))}
-          </div>
-          <div aria-live="polite" className="rounded-lg bg-monte-tint p-3">
-            {invalid ? (
-              <p className="font-semibold text-destructive">
-                Escribe un monto válido.
-              </p>
-            ) : missing > 0n ? (
-              <p className="text-2xl font-extrabold text-destructive tabular-nums">
-                Faltan {formatCopBigInt(missing)}
-              </p>
-            ) : (
-              <>
-                <p className="text-xs font-bold tracking-wider uppercase">
-                  Vueltas
-                </p>
-                <p className="text-4xl font-extrabold break-all tabular-nums">
-                  {formatCopBigInt(-missing)}
-                </p>
-              </>
-            )}
-          </div>
-          {/* Stays in reach when a keyboard or a banner shortens the screen. */}
-          <div className="flex gap-2 max-md:sticky max-md:-bottom-4 max-md:-mx-4 max-md:mt-auto max-md:-mb-4 max-md:border-t max-md:border-border max-md:bg-popover max-md:p-4">
+                Cambiar
+              </button>
+            </p>
+          )}
+          {/* Stays in reach when a keyboard, PIN fields, or a banner shortens the screen. */}
+          <div className="sticky -bottom-4 -mx-4 mt-auto -mb-4 flex gap-2 border-t border-border bg-popover p-4">
             <Button
               type="button"
               variant="outline"
@@ -276,6 +338,7 @@ export function CheckoutDialog({
               Cancelar <kbd className="ml-1 text-xs opacity-70">Esc</kbd>
             </Button>
             <Button
+              ref={submitRef}
               type="submit"
               className="h-12 flex-[2] font-bold"
               disabled={!ready}

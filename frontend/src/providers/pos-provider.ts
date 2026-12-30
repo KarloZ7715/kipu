@@ -1,7 +1,7 @@
 import { apiClient } from '@/api/client'
 import type { components } from '@/api/schema'
 import type { CatalogResponse } from '@/lib/pos-catalog-db'
-import type { SalePayload } from '@/lib/pos-cart-store'
+import type { SaleRequest } from '@/lib/pos-checkout'
 import type { Sale } from '@/lib/receipt'
 import { toHttpError } from '@/providers/data-provider'
 
@@ -59,7 +59,7 @@ export async function getPosAvailability(
   return items
 }
 
-export async function postSale(body: SalePayload): Promise<Sale> {
+export async function postSale(body: SaleRequest): Promise<Sale> {
   const { data, error, response } = await apiClient.POST('/sales', {
     body,
     signal: AbortSignal.timeout(SALE_TIMEOUT_MS),

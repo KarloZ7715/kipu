@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildCatalogIndex, type CatalogItem } from '@/lib/pos-catalog-db'
 import {
   addItem,
-  buildCashSale,
+  buildSale,
   lineName,
   parseSaleQuantity,
   patchLine,
@@ -11,6 +11,7 @@ import {
   switchPresentation,
 } from '@/lib/pos-cart'
 import { newCart } from '@/lib/pos-cart-store'
+import { INITIAL_PAYMENT, planPayment } from '@/lib/pos-payments'
 import { billSuggestions, mapSaleError } from '@/lib/pos-checkout'
 
 const pesos = (n: number) => BigInt(n) * 100n
@@ -128,9 +129,12 @@ describe('cart pricing', () => {
 
     const priced = priceCart(cart, buildCatalogIndex([rice]), 'no_responsable')
     expect(priced.chargeable).toBe(true)
-    expect(
-      buildCashSale(cart, 's', priced.totals!.totalCents, 2_000_000n),
-    ).toEqual({
+    const total = priced.totals!.totalCents
+    const plan = planPayment(total, {
+      ...INITIAL_PAYMENT,
+      receivedRaw: '20.000',
+    })
+    expect(buildSale(cart, 's', total, plan.payments!)).toEqual({
       client_sale_id: cart.clientSaleId,
       session_id: 's',
       total_cents: 1_003_000,

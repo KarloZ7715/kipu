@@ -1,11 +1,14 @@
 import { useOnError } from '@refinedev/core'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { WifiOffIcon, XIcon } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { CartCards } from '@/components/pos/cart-cards'
 import { CartTable, type CartViewProps } from '@/components/pos/cart-table'
-import { CheckoutDialog } from '@/components/pos/checkout-dialog'
+import {
+  CheckoutDialog,
+  type Confirmation,
+} from '@/components/pos/checkout-dialog'
 import { HeldSalesStrip } from '@/components/pos/held-sales-strip'
 import { LastSale } from '@/components/pos/last-sale'
 import { SearchBox } from '@/components/pos/search-box'
@@ -24,7 +27,7 @@ import { readDevicePref, writeDevicePref } from '@/lib/device-storage'
 import {
   addItem,
   addItems,
-  buildCashSale,
+  buildSale,
   patchLine,
   priceCart,
   removeLine,
@@ -49,11 +52,14 @@ import {
   mapSaleError,
   totalChangedMessage,
 } from '@/lib/pos-checkout'
+import { withinDiscountLimit } from '@/lib/pos-math'
 import { buildResumeChanges, markPricesSeen } from '@/lib/pos-resume'
+import { parseRateToBps } from '@/lib/money'
 import { printReceipt } from '@/lib/print-receipt'
 import type { Sale } from '@/lib/receipt'
 import type { Principal } from '@/providers/auth-provider'
 import { lookupBarcode } from '@/providers/data-provider'
+import { getCashierDiscountLimit } from '@/providers/discount-provider'
 import { getPosAvailability, postSale } from '@/providers/pos-provider'
 
 const OFFLINE = 'Sin conexión. Puedes armar la venta, pero no cobrarla.'
@@ -137,6 +143,9 @@ export function PosWorkspace({
   } | null>(null)
   const [checkoutOpen, setCheckoutOpen] = useState(false)
   const [checkoutMessage, setCheckoutMessage] = useState<string | null>(null)
+  const [pinError, setPinError] = useState<{ message: string } | null>(null)
+  /** The server asked for a supervisor, whatever this screen computed. */
+  const [approvalForced, setApprovalForced] = useState(false)
   const [sending, setSending] = useState(false)
   const [scanned, setScanned] = useState<CatalogItem[]>([])
   const [lastSale, setLastSale] = useState<Sale | null>(null)
@@ -164,6 +173,20 @@ export function PosWorkspace({
       ? priceCart(cart, catalog.index, catalog.snapshot.taxRegime)
       : null
   const totals = priced?.totals ?? null
+  const cashier = user.role === 'cashier'
+  const discountPolicy = useQuery({
+    queryKey: ['discount-policy'],
+    queryFn: getCashierDiscountLimit,
+    enabled: cashier,
+  })
+  const limitPercent = discountPolicy.data ?? null
+  const limitBps = limitPercent === null ? null : parseRateToBps(limitPercent)
+  const needsPin =
+    cashier &&
+    limitBps !== null &&
+    totals !== null &&
+    priced !== null &&
+    !withinDiscountLimit(priced.inputs, totals, limitBps)
   const canCharge = Boolean(priced?.chargeable) && online && !locked && !sending
   useEffect(() => {
     activeId.current = cart?.clientSaleId ?? null
@@ -205,8 +228,13 @@ export function PosWorkspace({
   const setCheckout = (open: boolean, waiting: CatalogItem[] = []) => {
     checkoutRef.current = open
     setCheckoutOpen(open)
-    if (open) return null
+    if (open) {
+      setNotice(null)
+      if (cashier) void discountPolicy.refetch()
+      return null
+    }
     setCheckoutMessage(null)
+    setPinError(null)
     const message = absorb([...waiting, ...takePending()])
     if (message) setNotice(message)
     return message
@@ -234,6 +262,7 @@ export function PosWorkspace({
   /** A change made by hand or by a scan makes old server errors stale. */
   const change = (apply: (cart: PosCart) => PosCart) => {
     setLineError(null)
+    setApprovalForced(false)
     return update(apply)
   }
 
@@ -330,7 +359,9 @@ export function PosWorkspace({
     if (!online) showError(OFFLINE)
     else if (locked) showError('Primero comprueba el cobro pendiente.')
     else if (priced?.chargeable) setCheckout(true)
-    else if (cart?.lines.length) {
+    else if (priced?.saleDiscountError) {
+      showError('Revisa el descuento de la venta antes de cobrar.')
+    } else if (cart?.lines.length) {
       showError('Revisa las líneas antes de cobrar.')
     }
   }
@@ -354,6 +385,7 @@ export function PosWorkspace({
     setSelectedKey(null)
     setEditingKey(null)
     setResumed(null)
+    setApprovalForced(false)
   }
 
   const holdSale = () => {
@@ -496,6 +528,7 @@ export function PosWorkspace({
     setRemoved(null)
     setLineError(null)
     setSelectedKey(null)
+    setApprovalForced(false)
     startNextSale()
     refreshStock()
     for (const key of [
@@ -515,13 +548,19 @@ export function PosWorkspace({
     }
   }
 
-  /** Sends the sale, or resends the saved one when `tendered` is null. */
-  const charge = async (tendered: bigint | null) => {
+  /** Sends the sale, or resends the saved one when there is no confirmation. */
+  const charge = async (confirmation: Confirmation | null) => {
     if (!cart || sendingRef.current) return
     const payload =
-      tendered === null || !totals
+      !confirmation || !totals
         ? null
-        : buildCashSale(cart, sessionId, totals.totalCents, tendered)
+        : buildSale(
+            cart,
+            sessionId,
+            totals.totalCents,
+            confirmation.payments,
+            confirmation.buyer,
+          )
     const lines = cart.lines.map((l) => ({
       productId: l.productId,
       baseUnit:
@@ -532,12 +571,14 @@ export function PosWorkspace({
     sendingRef.current = true
     setSending(true)
     setCheckoutMessage(null)
+    setPinError(null)
     setNotice(null)
     const result = await chargeCart(
       tenantId,
       cart.clientSaleId,
       payload,
       postSale,
+      confirmation?.approval,
     )
     sendingRef.current = false
     setSending(false)
@@ -568,6 +609,27 @@ export function PosWorkspace({
     }
     const failure = mapSaleError(result.error, { isManager, lines })
     switch (failure.kind) {
+      case 'pin':
+        setApprovalForced(true)
+        if (checkoutRef.current) setPinError({ message: failure.message })
+        else setNotice(failure.message)
+        return
+      case 'approval_required': {
+        setApprovalForced(true)
+        void discountPolicy.refetch()
+        if (checkoutRef.current) {
+          setCheckoutMessage('Falta el PIN de un supervisor.')
+        } else {
+          setNotice(
+            'No quedó cobrada: falta el PIN de un supervisor. Vuelve a Cobrar.',
+          )
+        }
+        return
+      }
+      case 'buyer':
+        if (checkoutRef.current) setCheckoutMessage(failure.message)
+        else setNotice(failure.message)
+        return
       case 'total_changed': {
         const message = totalChangedMessage(
           BigInt(result.payload.total_cents ?? 0),
@@ -624,7 +686,8 @@ export function PosWorkspace({
   const handleKey = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey) return
     // Not by role: toasts are dialogs too.
-    const layer = '[data-slot$="dialog-content"], [data-slot="sheet-content"]'
+    const layer =
+      '[data-slot$="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"]'
     if (event.altKey || document.querySelector(`${layer}, .note`)) return
     const target = event.target as HTMLElement
     if (event.key === 'F2') {
@@ -700,6 +763,9 @@ export function PosWorkspace({
     flashKey,
     // A newer catalog makes the server's answer stale.
     lineError: lineError?.snapshot === catalog.snapshot ? lineError : null,
+    cashier,
+    onDiscount: (key, discount) =>
+      change((c) => patchLine(c, key, { discount })),
     onSelect: setSelectedKey,
     onQuantity: (key, raw) =>
       change((c) => patchLine(c, key, { quantityRaw: raw })),
@@ -708,6 +774,23 @@ export function PosWorkspace({
       change((c) => switchPresentation(c, key, item)),
     onRemove: remove,
     onDone: focusSearch,
+  }
+
+  const saleOffCents =
+    priced && totals ? priced.beforeSaleDiscountCents - totals.totalCents : 0n
+  const storedSaleDiscountCents =
+    totals?.lines.reduce((sum, l) => sum + l.saleDiscountCents, 0n) ?? 0n
+  const saleDiscount = {
+    saleId: cart?.clientSaleId ?? '',
+    discount: cart?.saleDiscount ?? null,
+    offCents: saleOffCents,
+    includesTax: Boolean(
+      totals && saleOffCents > 0n && saleOffCents !== storedSaleDiscountCents,
+    ),
+    error: priced?.saleDiscountError ?? null,
+    disabled: locked || sending || !cart?.lines.length,
+    onChange: (next: PosCart['saleDiscount']) =>
+      change((c) => ({ ...c, saleDiscount: next })),
   }
 
   const status = !online
@@ -944,6 +1027,8 @@ export function PosWorkspace({
           </section>
           <SummaryPanel
             totals={totals}
+            saleDiscount={saleDiscount}
+            needsPin={needsPin}
             register={register}
             cashier={user.full_name}
             canCharge={canCharge}
@@ -968,6 +1053,8 @@ export function PosWorkspace({
           {contents}
           <PayBar
             totals={totals}
+            saleDiscount={saleDiscount}
+            needsPin={needsPin}
             canCharge={canCharge}
             onCharge={openCheckout}
             returnFocus={searchRef}
@@ -984,12 +1071,16 @@ export function PosWorkspace({
           scanned={scanned}
           lastScanAt={lastScanAt}
           returnFocus={searchRef}
+          role={user.role}
+          needsApproval={cashier && (needsPin || approvalForced)}
+          limitPercent={limitPercent}
+          pinError={pinError}
           onAddScanned={() => {
             // Taken first: a weighed item closes the checkout midway.
             for (const item of takePending()) add(item)
           }}
           onLeaveScanned={() => pushDeferred(tenantId, takePending())}
-          onConfirm={(tendered) => void charge(tendered)}
+          onConfirm={(confirmation) => void charge(confirmation)}
           onClose={() => setCheckout(false)}
         />
       )}
