@@ -157,6 +157,178 @@ export function hasPendingCarts(tenantId: string): boolean {
   )
 }
 
+export const MAX_LABEL_LENGTH = 40
+const HELD_LABEL = 'En espera '
+const HELD_LABEL_PATTERN = /^En espera (\d+)$/
+
+const isPending = (cart: PosCart) =>
+  cart.lines.length > 0 || cart.attempt !== null
+
+/** The lowest "En espera N" no stored cart is using. */
+function nextHeldLabel(tenantId: string): string {
+  const used = new Set(
+    listCarts(tenantId).map((cart) =>
+      Number(HELD_LABEL_PATTERN.exec(cart.label ?? '')?.[1]),
+    ),
+  )
+  let n = 1
+  while (used.has(n)) n++
+  return `${HELD_LABEL}${n}`
+}
+
+/** Tells other tabs to reread their held sales. */
+export function notifyHeld(tenantId: string): void {
+  try {
+    const channel = new BroadcastChannel(CHANNEL)
+    channel.postMessage({ type: 'held-changed', tenantId, source: TAB_ID })
+    channel.close()
+  } catch {
+    // The storage event still reaches the other tabs.
+  }
+}
+
+/**
+ * Sets a cart aside. Not an empty one, nor one with a charge in doubt. False
+ * when nothing was stored, so the caller must keep showing it.
+ */
+export function holdCart(
+  tenantId: string,
+  id: string,
+  now = new Date(),
+): boolean {
+  const cart = readCart(tenantId, id)
+  if (!cart || cart.attempt || cart.lines.length === 0) return false
+  const saved = saveCart(tenantId, {
+    ...cart,
+    label: cart.label ?? nextHeldLabel(tenantId),
+    heldAt: now.toISOString(),
+  })
+  if (saved) notifyHeld(tenantId)
+  return saved
+}
+
+/** Takes a cart off hold, keeping its label and client_sale_id. */
+export function unholdCart(tenantId: string, id: string): PosCart | null {
+  const cart = readCart(tenantId, id)
+  if (!cart) return null
+  const active = { ...cart, heldAt: null }
+  saveCart(tenantId, active)
+  notifyHeld(tenantId)
+  return active
+}
+
+export type SwitchResult =
+  | { status: 'switched'; cart: PosCart }
+  | { status: 'gone' }
+  /** The cart on screen has a charge in doubt, so it cannot be set aside. */
+  | { status: 'blocked' }
+  | { status: 'not_saved' }
+
+/**
+ * Puts the held cart `targetId` in place of `currentId`, which is held first if
+ * it has lines and dropped if it is empty. The caller holds the target's lock.
+ */
+export function switchCart(
+  tenantId: string,
+  currentId: string | null,
+  targetId: string,
+): SwitchResult {
+  if (!readCart(tenantId, targetId)) return { status: 'gone' }
+  const current = currentId ? readCart(tenantId, currentId) : null
+  if (current && current.clientSaleId !== targetId) {
+    if (current.attempt) return { status: 'blocked' }
+    if (current.lines.length === 0) {
+      removeCart(tenantId, current.clientSaleId)
+    } else if (!holdCart(tenantId, current.clientSaleId)) {
+      return { status: 'not_saved' }
+    }
+  }
+  const cart = unholdCart(tenantId, targetId)
+  return cart ? { status: 'switched', cart } : { status: 'gone' }
+}
+
+/** An empty name gives a held cart its number back, and leaves others unnamed. */
+export function renameCart(
+  tenantId: string,
+  id: string,
+  label: string,
+): boolean {
+  const cart = readCart(tenantId, id)
+  if (!cart) return false
+  const name = label.trim().slice(0, MAX_LABEL_LENGTH).trim()
+  const saved = saveCart(tenantId, {
+    ...cart,
+    label: name || (cart.heldAt ? nextHeldLabel(tenantId) : null),
+  })
+  if (saved) notifyHeld(tenantId)
+  return saved
+}
+
+/** A cart with a charge in doubt is never discarded. */
+export function discardCart(tenantId: string, id: string): boolean {
+  const cart = readCart(tenantId, id)
+  if (!cart || cart.attempt) return false
+  removeCart(tenantId, id)
+  notifyHeld(tenantId)
+  return true
+}
+
+/**
+ * The sales waiting beside the one on screen: every held cart, and any pending
+ * one that no tab owns, such as after a crash. Oldest first.
+ */
+export function listWaitingCarts(
+  tenantId: string,
+  activeId: string | null,
+  owned: ReadonlySet<string> = new Set(),
+): PosCart[] {
+  return listCarts(tenantId)
+    .filter(
+      (cart) =>
+        cart.clientSaleId !== activeId &&
+        isPending(cart) &&
+        (cart.heldAt !== null || !owned.has(cart.clientSaleId)),
+    )
+    .sort(
+      (a, b) =>
+        (a.heldAt ?? '').localeCompare(b.heldAt ?? '') ||
+        a.clientSaleId.localeCompare(b.clientSaleId),
+    )
+}
+
+/** Every sale still pending on this device, for the shift-close warning. */
+export function countHeldSales(tenantId: string): number {
+  return listCarts(tenantId).filter(isPending).length
+}
+
+/** Calls `onChange` when another tab may have changed the waiting sales. */
+export function subscribeHeld(
+  tenantId: string,
+  onChange: () => void,
+): () => void {
+  let channel: BroadcastChannel | null = null
+  try {
+    channel = new BroadcastChannel(CHANNEL)
+    channel.onmessage = ({ data }) => {
+      if (data?.source !== TAB_ID && data?.tenantId === tenantId) onChange()
+    }
+  } catch {
+    // Older browsers rely on the storage event.
+  }
+  const prefixes = [cartKey(tenantId, ''), paidKey(tenantId, '')]
+  const onStorage = (event: StorageEvent) => {
+    if (prefixes.some((prefix) => event.key?.startsWith(prefix))) onChange()
+  }
+  // A tab that closes or crashes frees its cart without telling anyone.
+  window.addEventListener('focus', onChange)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    channel?.close()
+    window.removeEventListener('focus', onChange)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
 export function markPaid(
   tenantId: string,
   id: string,
@@ -318,6 +490,21 @@ export function createCartLocks(
           })
           .catch(() => resolve(true))
       })
+    },
+    /** The carts some tab holds. Empty without Web Locks. */
+    async owned(tenantId: string): Promise<Set<string>> {
+      const prefix = cartKey(tenantId, '')
+      try {
+        const snapshot = await manager?.query()
+        return new Set(
+          snapshot?.held
+            ?.map((lock) => lock.name ?? '')
+            .filter((name) => name.startsWith(prefix))
+            .map((name) => name.slice(prefix.length)),
+        )
+      } catch {
+        return new Set()
+      }
     },
     /** Deferred, so a remount that asks again keeps the lock it has. */
     release(tenantId: string, id: string): void {

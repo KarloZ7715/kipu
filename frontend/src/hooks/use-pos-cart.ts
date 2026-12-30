@@ -2,15 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   addCart,
   createCartLocks,
+  discardCart,
+  holdCart,
   listCarts,
+  listWaitingCarts,
   newCart,
   type PosCart,
   prunePaid,
   readActiveCartId,
   readCart,
   removeCart,
+  renameCart,
   saveCart,
+  subscribeHeld,
   subscribePaid,
+  switchCart,
+  type SwitchResult,
+  unholdCart,
   writeActiveCartId,
 } from '@/lib/pos-cart-store'
 
@@ -23,11 +31,27 @@ export type CartState =
   | { status: 'elsewhere' }
   | { status: 'ready'; cart: PosCart }
 
+export type ResumeResult =
+  | 'resumed'
+  | 'elsewhere'
+  | Exclude<SwitchResult['status'], 'switched'>
+
 /** The cart this tab is working on, stored on every change. */
 export function usePosCart(tenantId: string, onPaidElsewhere: () => void) {
   const [state, setState] = useState<CartState>({ status: 'loading' })
   const cartId = useRef<string | null>(null)
   const paidElsewhere = useRef(onPaidElsewhere)
+  const [waiting, setWaiting] = useState<PosCart[]>([])
+  const listing = useRef(0)
+
+  /** Rereads the sales waiting beside this one. */
+  const refreshWaiting = useCallback(async () => {
+    const turn = ++listing.current
+    const owned = await locks.owned(tenantId)
+    if (turn === listing.current) {
+      setWaiting(listWaitingCarts(tenantId, cartId.current, owned))
+    }
+  }, [tenantId])
 
   useEffect(() => {
     paidElsewhere.current = onPaidElsewhere
@@ -38,8 +62,9 @@ export function usePosCart(tenantId: string, onPaidElsewhere: () => void) {
       cartId.current = cart.clientSaleId
       writeActiveCartId(tenantId, cart.clientSaleId)
       setState({ status: 'ready', cart })
+      void refreshWaiting()
     },
-    [tenantId],
+    [tenantId, refreshWaiting],
   )
 
   /** Starts an empty cart, optionally already holding something. */
@@ -63,15 +88,21 @@ export function usePosCart(tenantId: string, onPaidElsewhere: () => void) {
       if (active) {
         const mine = await locks.acquire(tenantId, active.clientSaleId)
         if (isCancelled()) return
-        if (mine) show(active)
-        else {
+        if (mine) {
+          const unheld = active.heldAt
+            ? unholdCart(tenantId, active.clientSaleId)
+            : null
+          show(unheld ?? active)
+        } else {
           cartId.current = null
           setState({ status: 'elsewhere' })
+          void refreshWaiting()
         }
         return
       }
       // A cart left by a closed tab comes back; empty ones are dropped.
-      for (const cart of listCarts(tenantId)) {
+      // Held sales wait in the strip until the cashier picks one.
+      for (const cart of listCarts(tenantId).filter((c) => !c.heldAt)) {
         const mine = await locks.acquire(tenantId, cart.clientSaleId)
         if (isCancelled()) return
         if (!mine) continue
@@ -84,7 +115,7 @@ export function usePosCart(tenantId: string, onPaidElsewhere: () => void) {
       }
       startNew()
     },
-    [tenantId, show, startNew],
+    [tenantId, show, startNew, refreshWaiting],
   )
 
   useEffect(() => {
@@ -98,6 +129,11 @@ export function usePosCart(tenantId: string, onPaidElsewhere: () => void) {
       if (cartId.current) locks.release(tenantId, cartId.current)
     }
   }, [tenantId, open])
+
+  useEffect(
+    () => subscribeHeld(tenantId, () => void refreshWaiting()),
+    [tenantId, refreshWaiting],
+  )
 
   useEffect(
     () =>
@@ -133,5 +169,64 @@ export function usePosCart(tenantId: string, onPaidElsewhere: () => void) {
 
   const retry = useCallback(() => void open(() => false), [open])
 
-  return { state, update, reload, startNew, retry }
+  /** Sets the cart aside and starts an empty one. */
+  const hold = useCallback(() => {
+    const id = cartId.current
+    if (!id || !holdCart(tenantId, id)) return false
+    startNew()
+    return true
+  }, [tenantId, startNew])
+
+  /** Brings a waiting cart on screen, setting aside the one there. */
+  const resume = useCallback(
+    async (id: string): Promise<ResumeResult> => {
+      if (!(await locks.acquire(tenantId, id))) return 'elsewhere'
+      const currentId = cartId.current
+      const result = switchCart(tenantId, currentId, id)
+      if (result.status !== 'switched') {
+        if (id !== currentId) locks.release(tenantId, id)
+        void refreshWaiting()
+        return result.status
+      }
+      if (currentId && currentId !== id) locks.release(tenantId, currentId)
+      show(result.cart)
+      return 'resumed'
+    },
+    [tenantId, show, refreshWaiting],
+  )
+
+  const rename = useCallback(
+    (id: string, label: string) => {
+      renameCart(tenantId, id, label)
+      if (id === cartId.current) reload()
+      void refreshWaiting()
+    },
+    [tenantId, reload, refreshWaiting],
+  )
+
+  /** False when another tab has it open, or it has a charge in doubt. */
+  const discard = useCallback(
+    async (id: string) => {
+      if (id === cartId.current) return false
+      if (!(await locks.acquire(tenantId, id))) return false
+      const done = discardCart(tenantId, id)
+      locks.release(tenantId, id)
+      void refreshWaiting()
+      return done
+    },
+    [tenantId, refreshWaiting],
+  )
+
+  return {
+    state,
+    waiting,
+    update,
+    reload,
+    startNew,
+    retry,
+    hold,
+    resume,
+    rename,
+    discard,
+  }
 }

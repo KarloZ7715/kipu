@@ -209,8 +209,9 @@ export function ShiftPage() {
         })
       )}
 
-      {dialog?.kind === 'close' && (
+      {dialog?.kind === 'close' && user && (
         <CloseSessionDialog
+          tenantId={user.tenant_id}
           sessionId={dialog.sessionId}
           registerName={dialog.registerName}
           openedByName={dialog.openedByName}
