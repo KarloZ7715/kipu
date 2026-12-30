@@ -6,7 +6,7 @@ import { parseSaleQuantity } from '@/lib/pos-cart'
 import type { PosCart } from '@/lib/pos-cart-store'
 import type { CatalogIndex } from '@/lib/pos-catalog-db'
 import { QTY_SCALE } from '@/lib/pos-math'
-import { formatMilli } from '@/lib/stock'
+import { formatMilli, parseQuantityInput } from '@/lib/stock'
 
 export type Availability = components['schemas']['POSAvailabilityItemBody']
 
@@ -29,6 +29,11 @@ export function buildResumeChanges(
   const changes = new Set<string>()
   /** In base units, over every line of the product. */
   const wanted = new Map<string, { name: string; milli: bigint }>()
+  /** Base units picked by hand from each lot, over every line. */
+  const picked = new Map<
+    string,
+    { productId: string; name: string; lotCode: string; milli: bigint }
+  >()
   for (const line of cart.lines) {
     const item = index.byPresentation.get(line.presentationId)
     if (!item?.sellable) {
@@ -48,6 +53,29 @@ export function buildResumeChanges(
       name: item.product_name,
       milli: before + (quantity * factor) / QTY_SCALE,
     })
+    for (const pick of line.picks ?? []) {
+      picked.set(pick.batchId, {
+        productId: line.productId,
+        name: item.product_name,
+        lotCode: pick.lotCode ?? 'elegido',
+        milli:
+          (picked.get(pick.batchId)?.milli ?? 0n) +
+          (parseQuantityInput(pick.quantityRaw) ?? 0n),
+      })
+    }
+  }
+  for (const [batchId, pick] of picked) {
+    const found = availability.find((a) => a.product_id === pick.productId)
+    if (!found) continue
+    const lot = found.lots.find((l) => l.batch_id === batchId)
+    const left = lot ? (parseDecimalToMilli(lot.quantity) ?? 0n) : 0n
+    if (left <= 0n) {
+      changes.add(`${pick.name}: el lote ${pick.lotCode} venció o se agotó.`)
+    } else if (left < pick.milli) {
+      changes.add(
+        `${pick.name}: el lote ${pick.lotCode} ya no alcanza, quedan ${formatMilli(left)}.`,
+      )
+    }
   }
   for (const found of availability) {
     const want = wanted.get(found.product_id)

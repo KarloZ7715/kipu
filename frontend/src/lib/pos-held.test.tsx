@@ -272,6 +272,26 @@ describe('changes since a sale was held', () => {
     ).toEqual(['Leche no alcanza: solo quedan 19.'])
   })
 
+  it('flags lots chosen by hand that are gone or short', () => {
+    const picks = [{ batchId: 'l', lotCode: 'A1', quantityRaw: '2' }]
+    const held = { ...newCart(), lines: [line({ picks })] }
+    const after = (lots: Availability['lots']) =>
+      buildResumeChanges(held, buildCatalogIndex([item()]), [
+        stock({ sellable_quantity: '50.000', requires_lot: true, lots }),
+      ])
+    const lot = (quantity: string) => ({
+      batch_id: 'l',
+      lot_code: 'A1',
+      expires_on: '2027-01-01',
+      quantity,
+    })
+    expect(after([])).toEqual(['Leche: el lote A1 venció o se agotó.'])
+    expect(after([lot('1.000')])).toEqual([
+      'Leche: el lote A1 ya no alcanza, quedan 1.',
+    ])
+    expect(after([lot('2.000')])).toEqual([])
+  })
+
   it('flags a withdrawn presentation', () => {
     expect(changes([], [])).toEqual(['Leche ya no está a la venta.'])
   })

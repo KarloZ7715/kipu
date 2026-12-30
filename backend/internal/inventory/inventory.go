@@ -192,6 +192,11 @@ type InsufficientStockError struct {
 	// ExpiredMilli is the stock in expired lots at the location, which
 	// AvailableMilli leaves out. Only a sale without picks sets it.
 	ExpiredMilli int64
+	// Line and Pick are indexes into the lines given to SellStock and the
+	// picks of that line. Line is nil outside a sale, and Pick is nil when the
+	// lot, if any, was not chosen by hand.
+	Line *int
+	Pick *int
 }
 
 func (e *InsufficientStockError) Error() string {

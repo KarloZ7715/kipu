@@ -6,6 +6,7 @@ import {
   PresentationSelect,
   QuantityStepper,
 } from '@/components/pos/line-controls'
+import { LotSection } from '@/components/pos/lot-picker'
 import type { CartViewProps } from '@/components/pos/cart-table'
 import { Button } from '@/components/ui/button'
 import {
@@ -15,8 +16,9 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { formatCopBigInt } from '@/lib/money'
-import { lineName } from '@/lib/pos-cart'
+import { hasLotChoice, lineName } from '@/lib/pos-cart'
 import { discountLabel } from '@/lib/pos-discount'
+import { lotSummary } from '@/lib/pos-lots'
 
 /** The cart on narrow screens; a tap edits a line in a bottom sheet. */
 export function CartCards({
@@ -40,14 +42,18 @@ export function CartCards({
         {lines.map((priced) => {
           const { line, item, totals } = priced
           return (
-            <li key={line.key} data-row={line.key}>
+            <li
+              key={line.key}
+              data-row={line.key}
+              className={cn(
+                'rounded-xl border border-border bg-card',
+                line.key === flashKey && 'bg-monte-tint',
+              )}
+            >
               <button
                 type="button"
                 onClick={() => onEdit(line.key)}
-                className={cn(
-                  'flex min-h-18 w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2 text-left',
-                  line.key === flashKey && 'bg-monte-tint',
-                )}
+                className="flex min-h-18 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left"
               >
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold">
@@ -58,13 +64,22 @@ export function CartCards({
                     {item?.presentation_name ?? line.presentationName}
                     {discountLabel(line.discount) &&
                       ` · ${discountLabel(line.discount)}`}
+                    {hasLotChoice(priced) && ` · ${lotSummary(line.picks)}`}
                   </span>
-                  <LineNotes priced={priced} serverError={errorFor(line.key)} />
                 </span>
                 <span className="shrink-0 font-bold tabular-nums">
                   {totals ? formatCopBigInt(totals.lineTotalCents) : '—'}
                 </span>
               </button>
+              {/* Outside the card's button: a server error brings its own. */}
+              <div className="px-3 pb-2 empty:hidden">
+                <LineNotes
+                  priced={priced}
+                  serverError={errorFor(line.key)}
+                  disabled={disabled}
+                  onAction={(action) => props.onLineAction(line.key, action)}
+                />
+              </div>
             </li>
           )
         })}
@@ -105,6 +120,20 @@ export function CartCards({
                 onStep={(step) => props.onStep(editing.line.key, step)}
                 onDone={() => onEdit(null)}
               />
+              {hasLotChoice(editing) && (
+                <LotSection
+                  key={editing.line.key}
+                  priced={editing}
+                  sessionId={props.sessionId}
+                  isManager={props.isManager}
+                  disabled={disabled}
+                  onPicks={(picks) => props.onPicks(editing.line.key, picks)}
+                  onWriteOff={props.onWriteOff}
+                  expiredNoted={errorFor(editing.line.key)?.actions.some(
+                    (a) => a.type === 'write_off' || a.type === 'remove',
+                  )}
+                />
+              )}
               <LineDiscountFields
                 priced={editing}
                 disabled={disabled}
@@ -117,6 +146,11 @@ export function CartCards({
               <LineNotes
                 priced={editing}
                 serverError={errorFor(editing.line.key)}
+                disabled={disabled}
+                onAction={(action) => {
+                  onEdit(null)
+                  props.onLineAction(editing.line.key, action)
+                }}
               />
               <div className="flex w-full gap-2">
                 <Button

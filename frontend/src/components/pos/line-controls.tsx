@@ -1,10 +1,10 @@
 import { MinusIcon, PlusIcon } from 'lucide-react'
 import { type ComponentProps, useRef } from 'react'
-import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { formatCop, getBaseUnitShortLabel } from '@/lib/money'
 import type { CatalogItem } from '@/lib/pos-catalog-db'
+import type { LineAction } from '@/lib/pos-checkout'
 import { isBulk, lineName, type PricedLine } from '@/lib/pos-cart'
 
 export function PresentationSelect({
@@ -122,13 +122,30 @@ export function QuantityStepper({
   )
 }
 
+function actionLabel(action: LineAction): string {
+  switch (action.type) {
+    case 'write_off':
+      return 'Dar de baja'
+    case 'remove':
+      return 'Quitar del carrito'
+    case 'keep':
+      return `Dejar ${action.quantityRaw}`
+    case 'auto_lot':
+      return 'Usar lote auto'
+  }
+}
+
 /** What is wrong with a line, or what changed since it was added. */
 export function LineNotes({
   priced,
   serverError,
+  disabled,
+  onAction,
 }: {
   priced: PricedLine
-  serverError: { message: string; writeOff: boolean } | null
+  serverError: { message: string; actions: LineAction[] } | null
+  disabled: boolean
+  onAction: (action: LineAction) => void
 }) {
   const { item, line } = priced
   const error = serverError?.message ?? priced.error
@@ -136,13 +153,27 @@ export function LineNotes({
     <>
       {error && (
         <p role="alert" className="text-xs font-semibold text-destructive">
-          {error}{' '}
-          {serverError?.writeOff && (
-            <Link to="/inventario/alertas" className="underline">
-              Ver alertas
-            </Link>
-          )}
+          {error}
         </p>
+      )}
+      {serverError && serverError.actions.length > 0 && (
+        <div className="flex flex-wrap gap-2 py-1">
+          {serverError.actions.map((action) => (
+            <Button
+              key={action.type}
+              type="button"
+              variant="outline"
+              className="h-8 max-lg:h-11"
+              disabled={disabled}
+              onClick={(e) => {
+                e.stopPropagation()
+                onAction(action)
+              }}
+            >
+              {actionLabel(action)}
+            </Button>
+          ))}
+        </div>
       )}
       {item && item.sale_price_cents !== line.seenPriceCents && (
         <p className="text-xs font-medium text-maiz-ink">

@@ -341,6 +341,11 @@ func (l ledger) sellLots(ctx context.Context, rules productRules, lines []SaleLi
 			stock, ok := lots[key{lines[i].LocationID, p.BatchID}]
 			if !ok {
 				err := l.missingLot(ctx, rules.ProductID, lines[i].LocationID, p)
+				var short *InsufficientStockError
+				if errors.As(err, &short) {
+					short.Line, short.Pick = &i, &j
+					return nil, short
+				}
 				if errors.Is(err, ErrBatchExpired) {
 					return nil, &ExpiredPickError{Line: i, Pick: j, BatchID: p.BatchID}
 				}
@@ -350,7 +355,9 @@ func (l ledger) sellLots(ctx context.Context, rules productRules, lines []SaleLi
 				return nil, &ExpiredPickError{Line: i, Pick: j, BatchID: p.BatchID}
 			}
 			if stock.availableMilli < p.QtyMilli {
-				return nil, insufficientLot(rules.ProductID, lines[i].LocationID, p, stock.availableMilli)
+				short := insufficientLot(rules.ProductID, lines[i].LocationID, p, stock.availableMilli)
+				short.Line, short.Pick = &i, &j
+				return nil, short
 			}
 			stock.availableMilli -= p.QtyMilli
 		}
@@ -368,6 +375,7 @@ func (l ledger) sellLots(ctx context.Context, rules productRules, lines []SaleLi
 				AvailableMilli: lines[i].QtyMilli - missing,
 				RequestedMilli: lines[i].QtyMilli,
 				ExpiredMilli:   expiredStock(byLocation[lines[i].LocationID]),
+				Line:           &i,
 			}
 		}
 		picks[i] = taken
@@ -398,6 +406,10 @@ func (l ledger) sell(ctx context.Context, b *balance, line int, qtyMilli int64) 
 	cost := b.avgMicros
 	row, err := l.record(ctx, b, entry{typ: MovementSaleOut, qtyMilli: -qtyMilli})
 	if err != nil {
+		var short *InsufficientStockError
+		if errors.As(err, &short) {
+			short.Line = &line
+		}
 		return SaleAllocation{}, fmt.Errorf("line %d: %w", line, err)
 	}
 	return SaleAllocation{Line: line, BatchID: b.batchID, QtyMilli: qtyMilli, UnitCostMicros: cost, MovementID: row.ID}, nil
@@ -419,7 +431,7 @@ func (l ledger) missingLot(ctx context.Context, productID, locationID uuid.UUID,
 	return insufficientLot(productID, locationID, p, 0)
 }
 
-func insufficientLot(productID, locationID uuid.UUID, p BatchPick, availableMilli int64) error {
+func insufficientLot(productID, locationID uuid.UUID, p BatchPick, availableMilli int64) *InsufficientStockError {
 	return &InsufficientStockError{
 		LocationID: locationID, ProductID: productID, BatchID: &p.BatchID,
 		AvailableMilli: availableMilli, RequestedMilli: p.QtyMilli,
