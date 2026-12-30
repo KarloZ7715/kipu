@@ -6,6 +6,7 @@ import {
   saveCart,
   type SalePayload,
 } from '@/lib/pos-cart-store'
+import { wholePresentations } from '@/lib/pos-lots'
 import type { Sale } from '@/lib/receipt'
 import { formatMilli, parseQuantityInput } from '@/lib/stock'
 import { isUnconfirmed, pinErrorMessage } from '@/lib/write-errors'
@@ -27,7 +28,24 @@ export function billSuggestions(dueCents: bigint): bigint[] {
 
 const APPROVAL_REQUIRED = 'supervisor approval required'
 
-export type SaleLineRef = { productId: string; baseUnit: BaseUnit | undefined }
+export type SaleLineRef = {
+  productId: string
+  baseUnit: BaseUnit | undefined
+  /** The presentation's conversion factor, in thousandths. */
+  factorMilli?: bigint | null
+  /** What the line sells, in base units. */
+  baseMilli?: bigint | null
+  /** Base units taken from each lot chosen by hand. */
+  pickedMilli?: bigint[]
+}
+
+/** A way out of a rejected line, offered beside its message. */
+export type LineAction =
+  | { type: 'write_off'; productId: string }
+  | { type: 'remove' }
+  /** Sell what can still be sold, in presentations. */
+  | { type: 'keep'; quantityRaw: string }
+  | { type: 'auto_lot' }
 
 export type SaleFailure =
   | { kind: 'total_changed'; totalCents: bigint }
@@ -38,7 +56,7 @@ export type SaleFailure =
   /** The supervisor's PIN was refused or is locked. */
   | { kind: 'pin'; message: string }
   | { kind: 'buyer'; message: string }
-  | { kind: 'line'; index: number; message: string; writeOff: boolean }
+  | { kind: 'line'; index: number; message: string; actions: LineAction[] }
   | { kind: 'other'; message: string }
 
 /** Reads a definitive rejection. `lines` are in the order they were sent. */
@@ -51,12 +69,11 @@ export function mapSaleError(
   const location = problem?.location ?? ''
   const value = (problem?.value ?? {}) as Record<string, unknown>
   const itemIndex = /^body\.items\[(\d+)\]/.exec(location)?.[1]
-  const onLine = (index: number, message: string, writeOff = false) => ({
-    kind: 'line' as const,
-    index,
-    message,
-    writeOff,
-  })
+  const onLine = (
+    index: number,
+    message: string,
+    actions: LineAction[] = [],
+  ) => ({ kind: 'line' as const, index, message, actions })
 
   const pin = pinErrorMessage(err)
   if (pin) return { kind: 'pin', message: pin }
@@ -83,9 +100,6 @@ export function mapSaleError(
     }
     if (detail === 'cash session is closed') return { kind: 'session_closed' }
     if (location === 'body.items') {
-      const index = lines.findIndex((l) => l.productId === value.product_id)
-      const unit = lines[index]?.baseUnit ?? 'unit'
-      const label = unit === 'unit' ? 'unidades' : getBaseUnitShortLabel(unit)
       const milli = (raw: unknown) => {
         const text = String(raw ?? '0')
         const sign = text.startsWith('-') ? -1n : 1n
@@ -96,16 +110,54 @@ export function mapSaleError(
       }
       const available = milli(value.available)
       const expired = milli(value.expired_quantity)
-      if (
-        expired > 0n &&
-        (available === 0n || available + expired >= milli(value.requested))
-      ) {
+      const requested = milli(value.requested)
+      // The error names a product, which may be on several lines. `requested`
+      // is what the failing line, or one of its picks, asked for.
+      const own = lines.flatMap((l, i) =>
+        l.productId === value.product_id ? [i] : [],
+      )
+      const auto = own.findLast(
+        (i) => !lines[i].pickedMilli && lines[i].baseMilli === requested,
+      )
+      const picked =
+        auto === undefined && expired === 0n
+          ? own.find((i) => lines[i].pickedMilli?.includes(requested))
+          : undefined
+      const index = auto ?? picked ?? own[0] ?? -1
+      const unit = lines[index]?.baseUnit ?? 'unit'
+      const label = unit === 'unit' ? 'unidades' : getBaseUnitShortLabel(unit)
+      if (picked !== undefined) {
+        return onLine(
+          picked,
+          `En el lote elegido solo quedan ${formatMilli(available)} ${label}.`,
+          [{ type: 'auto_lot' }],
+        )
+      }
+      if (expired > 0n) {
+        const wayOut: LineAction = isManager
+          ? { type: 'write_off', productId: String(value.product_id) }
+          : { type: 'remove' }
+        if (available <= 0n) {
+          const next = isManager ? 'Dalas de baja.' : 'Avísale a un administrador.'
+          return onLine(
+            index,
+            `Hay ${formatMilli(expired)} ${label}, pero están vencidas. ${next}`,
+            [wayOut],
+          )
+        }
+        const keep = wholePresentations(
+          available,
+          lines[index]?.factorMilli ?? 0n,
+        )
         return onLine(
           index,
-          `Hay ${formatMilli(expired)} ${label}, pero están vencidas. ${
-            isManager ? 'Dalas de baja.' : 'Avísale a un administrador.'
-          }`,
-          isManager,
+          `Solo puedes vender ${formatMilli(available)} ${label}. Otras ${formatMilli(expired)} están vencidas.`,
+          [
+            ...(keep === null
+              ? []
+              : [{ type: 'keep' as const, quantityRaw: String(keep) }]),
+            wayOut,
+          ],
         )
       }
       return onLine(
@@ -113,12 +165,17 @@ export function mapSaleError(
         `No hay suficientes existencias: quedan ${formatMilli(available)} ${label}.`,
       )
     }
+    if (/^body\.items\[\d+\]\.picks\[\d+\]\.batch_id$/.test(location)) {
+      return onLine(
+        Number(itemIndex),
+        'Ese lote ya venció. Elige otro lote o usa Lote auto.',
+        [{ type: 'auto_lot' }],
+      )
+    }
     if (itemIndex !== undefined) {
       return onLine(
         Number(itemIndex),
-        location.includes('batch_id')
-          ? 'El lote elegido está vencido.'
-          : 'Este producto ya no está a la venta. Quítalo.',
+        'Este producto ya no está a la venta. Quítalo.',
       )
     }
     return {

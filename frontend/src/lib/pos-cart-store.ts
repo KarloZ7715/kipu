@@ -19,7 +19,12 @@ export type PosCartLine = {
   productId: string
   quantityRaw: string
   discount: PosDiscount | null
-  picks: Array<{ batchId: string; quantityRaw: string }> | null
+  /** Lots chosen by hand, in base units; null leaves the choice to the server. */
+  picks: Array<{
+    batchId: string
+    quantityRaw: string
+    lotCode?: string
+  }> | null
   /** Only to tell that the price changed. Never used to compute a total. */
   seenPriceCents: number
   /** Only to name the line once the catalog drops it. */

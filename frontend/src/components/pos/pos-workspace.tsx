@@ -2,7 +2,7 @@ import { useOnError } from '@refinedev/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { WifiOffIcon, XIcon } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { CartCards } from '@/components/pos/cart-cards'
 import { CartTable, type CartViewProps } from '@/components/pos/cart-table'
 import {
@@ -28,6 +28,7 @@ import {
   addItem,
   addItems,
   buildSale,
+  parseSaleQuantity,
   patchLine,
   priceCart,
   removeLine,
@@ -52,10 +53,12 @@ import {
   mapSaleError,
   totalChangedMessage,
 } from '@/lib/pos-checkout'
+import { baseQtyMilli } from '@/lib/pos-lots'
 import { withinDiscountLimit } from '@/lib/pos-math'
 import { buildResumeChanges, markPricesSeen } from '@/lib/pos-resume'
-import { parseRateToBps } from '@/lib/money'
+import { parseDecimalToMilli, parseRateToBps } from '@/lib/money'
 import { printReceipt } from '@/lib/print-receipt'
+import { parseQuantityInput } from '@/lib/stock'
 import type { Sale } from '@/lib/receipt'
 import type { Principal } from '@/providers/auth-provider'
 import { lookupBarcode } from '@/providers/data-provider'
@@ -109,6 +112,7 @@ export function PosWorkspace({
 }) {
   const tenantId = user.tenant_id
   const isManager = user.role === 'owner' || user.role === 'admin'
+  const navigate = useNavigate()
   const desktop = useMediaQuery('(min-width: 1024px)')
   const online = useOnlineStatus()
   const queryClient = useQueryClient()
@@ -561,12 +565,23 @@ export function PosWorkspace({
             confirmation.payments,
             confirmation.buyer,
           )
-    const lines = cart.lines.map((l) => ({
-      productId: l.productId,
-      baseUnit:
-        catalog.index.byPresentation.get(l.presentationId)?.base_unit ??
-        l.baseUnit,
-    }))
+    const lines = cart.lines.map((l) => {
+      const item = catalog.index.byPresentation.get(l.presentationId)
+      return {
+        productId: l.productId,
+        baseUnit: item?.base_unit ?? l.baseUnit,
+        factorMilli: item && parseDecimalToMilli(item.conversion_factor),
+        baseMilli:
+          item &&
+          baseQtyMilli(
+            parseSaleQuantity(l.quantityRaw),
+            item.conversion_factor,
+          ),
+        pickedMilli: l.picks?.map(
+          (p) => parseQuantityInput(p.quantityRaw) ?? 0n,
+        ),
+      }
+    })
     const keys = cart.lines.map((l) => l.key)
     sendingRef.current = true
     setSending(true)
@@ -755,6 +770,12 @@ export function PosWorkspace({
     return () => window.removeEventListener('keydown', listener)
   }, [])
 
+  /** The cart stays on this device while the stock is written off. */
+  const writeOff = (productId: string) =>
+    void navigate(`/catalogo/productos/${productId}/kardex?baja=1`)
+  const setPicks = (key: string, picks: PosCartLine['picks']) =>
+    change((c) => patchLine(c, key, { picks }))
+
   const view: CartViewProps = {
     lines: priced?.lines ?? [],
     siblingsOf: (productId) => catalog.index.byProduct.get(productId) ?? [],
@@ -764,6 +785,27 @@ export function PosWorkspace({
     // A newer catalog makes the server's answer stale.
     lineError: lineError?.snapshot === catalog.snapshot ? lineError : null,
     cashier,
+    sessionId,
+    isManager,
+    onPicks: setPicks,
+    onWriteOff: writeOff,
+    onLineAction: (key, action) => {
+      switch (action.type) {
+        case 'write_off':
+          writeOff(action.productId)
+          break
+        case 'remove':
+          remove(key)
+          break
+        case 'keep':
+          change((c) =>
+            patchLine(c, key, { quantityRaw: action.quantityRaw }),
+          )
+          break
+        case 'auto_lot':
+          setPicks(key, null)
+      }
+    },
     onDiscount: (key, discount) =>
       change((c) => patchLine(c, key, { discount })),
     onSelect: setSelectedKey,

@@ -6,11 +6,13 @@ import {
   PresentationSelect,
   QuantityStepper,
 } from '@/components/pos/line-controls'
+import { LotPopover } from '@/components/pos/lot-picker'
 import { Button } from '@/components/ui/button'
 import { formatCop, formatCopBigInt } from '@/lib/money'
 import type { CatalogItem } from '@/lib/pos-catalog-db'
-import { lineName, type PricedLine } from '@/lib/pos-cart'
-import type { PosDiscount } from '@/lib/pos-cart-store'
+import { hasLotChoice, lineName, type PricedLine } from '@/lib/pos-cart'
+import type { PosCartLine, PosDiscount } from '@/lib/pos-cart-store'
+import type { LineAction } from '@/lib/pos-checkout'
 
 export type CartViewProps = {
   lines: PricedLine[]
@@ -18,7 +20,12 @@ export type CartViewProps = {
   disabled: boolean
   selectedKey: string | null
   flashKey: string | null
-  lineError: { key: string; message: string; writeOff: boolean } | null
+  lineError: { key: string; message: string; actions: LineAction[] } | null
+  sessionId: string
+  isManager: boolean
+  onPicks: (key: string, picks: PosCartLine['picks']) => void
+  onLineAction: (key: string, action: LineAction) => void
+  onWriteOff: (productId: string) => void
   /** Shows the help about the discount limit. */
   cashier: boolean
   onDiscount: (key: string, discount: PosDiscount | null) => void
@@ -74,6 +81,16 @@ export function CartTable(props: CartViewProps) {
                     disabled={disabled}
                     onChange={(next) => props.onPresentation(key, next)}
                   />
+                  {hasLotChoice(priced) && (
+                    <LotPopover
+                      priced={priced}
+                      sessionId={props.sessionId}
+                      isManager={props.isManager}
+                      disabled={disabled}
+                      onPicks={(picks) => props.onPicks(key, picks)}
+                      onWriteOff={props.onWriteOff}
+                    />
+                  )}
                   <LineDiscountPopover
                     priced={priced}
                     disabled={disabled}
@@ -84,6 +101,8 @@ export function CartTable(props: CartViewProps) {
                 <LineNotes
                   priced={priced}
                   serverError={lineError?.key === key ? lineError : null}
+                  disabled={disabled}
+                  onAction={(action) => props.onLineAction(key, action)}
                 />
               </td>
               <td className="px-2">

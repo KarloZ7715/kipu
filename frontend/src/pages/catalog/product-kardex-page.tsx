@@ -596,6 +596,17 @@ export function ProductKardexPage() {
   const lotCodes = new Map(
     batchesQuery.data?.batches.map((b) => [b.batch_id, b.lot_code]),
   )
+  // ?baja=1 comes from a sale that found only expired stock. It waits for the
+  // lots, so the dialog opens on the expired one.
+  const writeOffAsked =
+    canAccess && searchParams.get('baja') === '1' && !batchesQuery.isPending
+  const expiredLots = writeOffAsked
+    ? (batchesQuery.data?.batches.filter(
+        (b) => b.batch_id && b.is_expired && parseQtyToMilli(b.quantity) > 0n,
+      ) ?? [])
+    : []
+  const expiredLot =
+    expiredLots.find((b) => b.location_id === locationFilter) ?? expiredLots[0]
   // A failed load keeps the button, so the dialog can offer a retry.
   const canCorrectCost =
     canSeeCosts &&
@@ -1434,10 +1445,18 @@ export function ProductKardexPage() {
 
       {canAccess && productId && (
         <AdjustStockDialog
-          open={stockOpen}
-          onOpenChange={setStockOpen}
+          open={stockOpen || writeOffAsked}
+          onOpenChange={(open) => {
+            setStockOpen(open)
+            if (!open && searchParams.has('baja')) updateParams({ baja: null })
+          }}
           productId={productId}
-          preferredLocationId={locationFilter || undefined}
+          preferredLocationId={
+            expiredLot?.location_id ?? (locationFilter || undefined)
+          }
+          preferredBatchId={expiredLot?.batch_id ?? undefined}
+          preferredReason={expiredLot ? 'expired' : undefined}
+          preferredQuantity={expiredLot?.quantity}
         />
       )}
 

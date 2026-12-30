@@ -25,6 +25,7 @@ import {
   discountFields,
   parseDiscount,
 } from '@/lib/pos-discount'
+import { baseQtyMilli, picksMilli } from '@/lib/pos-lots'
 import { formatMilli, parseQuantityInput } from '@/lib/stock'
 
 export const MAX_SALE_LINES = 200
@@ -124,7 +125,16 @@ export function patchLine(
 ): PosCart {
   return {
     ...cart,
-    lines: cart.lines.map((l) => (l.key === key ? { ...l, ...patch } : l)),
+    lines: cart.lines.map((l) => {
+      if (l.key !== key) return l
+      // Picks add up to one presentation and quantity; another drops them.
+      const stale =
+        (patch.quantityRaw !== undefined &&
+          patch.quantityRaw !== l.quantityRaw) ||
+        (patch.presentationId !== undefined &&
+          patch.presentationId !== l.presentationId)
+      return { ...l, ...(stale && { picks: null }), ...patch }
+    }),
   }
 }
 
@@ -176,6 +186,10 @@ export type PricedLine = {
   totals: LineTotals | null
   error: string | null
 }
+
+/** Lots matter for lot-tracked products, and for picks that must be undone. */
+export const hasLotChoice = (priced: PricedLine) =>
+  Boolean(priced.item?.requires_lot || priced.line.picks)
 
 export const lineName = (priced: PricedLine) =>
   priced.item?.product_name ??
@@ -275,8 +289,13 @@ export function priceCart(
       error = line.quantityRaw.trim()
         ? 'Cantidad no válida. Usa coma para decimales (ej. 2,25).'
         : 'Escribe la cantidad.'
-    }
-    else {
+    } else if (
+      line.picks &&
+      (!item.requires_lot ||
+        picksMilli(line.picks) !== baseQtyMilli(qty, item.conversion_factor))
+    ) {
+      error = 'Vuelve a elegir el lote.'
+    } else {
       input = lineInput(item, qty)
       try {
         // Alone first, so one bad line does not hide the others' totals.
@@ -350,6 +369,12 @@ export function buildSale(
       presentation_id: line.presentationId,
       quantity: milliToQtyString(parseSaleQuantity(line.quantityRaw)!),
       ...discountFields(line.discount),
+      ...(line.picks && {
+        picks: line.picks.map((pick) => ({
+          batch_id: pick.batchId,
+          quantity: milliToQtyString(parseQuantityInput(pick.quantityRaw)!),
+        })),
+      }),
     })),
     ...discountFields(cart.saleDiscount),
     payments,

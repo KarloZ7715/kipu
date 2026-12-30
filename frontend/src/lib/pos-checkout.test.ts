@@ -67,7 +67,7 @@ describe('mapSaleError', () => {
     ).toMatchObject({
       index: 1,
       message: 'No hay suficientes existencias: quedan 1,5 kg.',
-      writeOff: false,
+      actions: [],
     })
   })
 
@@ -81,12 +81,92 @@ describe('mapSaleError', () => {
     expect(map('body.items', value)).toMatchObject({
       index: 0,
       message: 'Hay 4 unidades, pero están vencidas. Dalas de baja.',
-      writeOff: true,
+      actions: [{ type: 'write_off', productId: 'a' }],
     })
     expect(map('body.items', value, { isManager: false })).toMatchObject({
       message:
         'Hay 4 unidades, pero están vencidas. Avísale a un administrador.',
-      writeOff: false,
+      actions: [{ type: 'remove' }],
+    })
+  })
+
+  it.each([
+    // 30 base units make 3 presentations of 10.
+    [10_000n, [{ type: 'keep', quantityRaw: '3' }]],
+    // They do not make a whole number of presentations of 12.
+    [12_000n, []],
+  ])('offers what can still be sold, factor %s', (factorMilli, keep) => {
+    const failure = mapSaleError(
+      {
+        statusCode: 409,
+        problemErrors: [
+          {
+            location: 'body.items',
+            value: {
+              product_id: 'a',
+              available: '30.000',
+              requested: '50.000',
+              expired_quantity: '8.000',
+            },
+          },
+        ],
+      },
+      {
+        isManager: true,
+        lines: [
+          {
+            productId: 'a',
+            baseUnit: 'unit',
+            factorMilli,
+            baseMilli: 50_000n,
+          },
+        ],
+      },
+    )
+    expect(failure).toEqual({
+      kind: 'line',
+      index: 0,
+      message: 'Solo puedes vender 30 unidades. Otras 8 están vencidas.',
+      actions: [...keep, { type: 'write_off', productId: 'a' }],
+    })
+  })
+
+  it('finds the failing line among those of one product', () => {
+    const split = [
+      { productId: 'a', baseUnit: 'unit' as const, pickedMilli: [8000n] },
+      { productId: 'a', baseUnit: 'unit' as const, baseMilli: 5000n },
+    ]
+    const short = (value: object) =>
+      mapSaleError(
+        {
+          statusCode: 409,
+          problemErrors: [{ location: 'body.items', value }],
+        },
+        { isManager: false, lines: split },
+      )
+    expect(
+      short({
+        product_id: 'a',
+        available: '1.000',
+        requested: '5.000',
+        expired_quantity: '2.000',
+      }),
+    ).toMatchObject({ index: 1, actions: [{ type: 'remove' }] })
+    expect(
+      short({ product_id: 'a', available: '3.000', requested: '8.000' }),
+    ).toMatchObject({
+      index: 0,
+      message: 'En el lote elegido solo quedan 3 unidades.',
+      actions: [{ type: 'auto_lot' }],
+    })
+  })
+
+  it('offers the automatic lot when a picked one expired', () => {
+    expect(map('body.items[1].picks[0].batch_id')).toEqual({
+      kind: 'line',
+      index: 1,
+      message: 'Ese lote ya venció. Elige otro lote o usa Lote auto.',
+      actions: [{ type: 'auto_lot' }],
     })
   })
 
