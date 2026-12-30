@@ -1,6 +1,7 @@
-import { Authenticated, Refine, useIsAuthenticated } from '@refinedev/core'
+import { Refine, useIsAuthenticated } from '@refinedev/core'
 import routerProvider from '@refinedev/react-router'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { AuthSync } from '@/components/auth/auth-sync'
 import { KipuToastProvider } from '@/components/brand/kipu-toasts'
 import { AppShell } from '@/components/layout/app-shell'
 import { NegocioRedirect } from '@/pages/business/negocio-redirect'
@@ -14,11 +15,12 @@ import { CategoriesPage } from '@/pages/catalog/categories-page'
 import { ImportCatalogPage } from '@/pages/catalog/import-catalog-page'
 import { ProductKardexPage } from '@/pages/catalog/product-kardex-page'
 import { ProductsPage } from '@/pages/catalog/products-page'
-import { HomePage } from '@/pages/home'
+import { HomeRedirect } from '@/pages/home-redirect'
 import { StockAlertsPage } from '@/pages/inventory/stock-alerts-page'
 import { StockCountPage } from '@/pages/inventory/stock-count-page'
 import { LoginPage } from '@/pages/login'
 import { PasswordSetupPage } from '@/pages/password-setup'
+import { SellPage } from '@/pages/pos/sell-page'
 import { NewPurchasePage } from '@/pages/purchasing/new-purchase-page'
 import { PurchasesPage } from '@/pages/purchasing/purchases-page'
 import { SuppliersPage } from '@/pages/purchasing/suppliers-page'
@@ -48,6 +50,15 @@ function LoginRoute() {
     return <Navigate to="/" replace />
   }
   return <LoginPage />
+}
+
+// Only show the loading screen on the first check, never on background
+// identity refreshes, so open dialogs and forms are not wiped.
+function ProtectedShell() {
+  const { data, isPending } = useIsAuthenticated()
+  if (isPending) return <AuthLoading />
+  if (!data?.authenticated) return <Navigate to="/login" replace />
+  return <AppShell />
 }
 
 export default function App() {
@@ -83,21 +94,13 @@ export default function App() {
             reactQuery: { clientConfig: REACT_QUERY_CONFIG },
           }}
         >
+          <AuthSync />
           <Routes>
             <Route path="/login" element={<LoginRoute />} />
             <Route path="/crear-clave" element={<PasswordSetupPage />} />
-            <Route
-              element={
-                <Authenticated
-                  key="protected-routes"
-                  fallback={<Navigate to="/login" replace />}
-                  loading={<AuthLoading />}
-                >
-                  <AppShell />
-                </Authenticated>
-              }
-            >
-              <Route index element={<HomePage />} />
+            <Route element={<ProtectedShell />}>
+              <Route index element={<HomeRedirect />} />
+              <Route path="vender" element={<SellPage />} />
               <Route
                 path="catalogo"
                 element={<Navigate to="/catalogo/productos" replace />}

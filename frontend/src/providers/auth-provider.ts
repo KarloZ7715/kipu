@@ -1,6 +1,14 @@
 import type { AuthProvider } from '@refinedev/core'
 import { apiClient } from '@/api/client'
 import type { components } from '@/api/schema'
+import { publishAuthEvent } from '@/lib/auth-sync'
+import { wipeOtherTenants } from '@/lib/device-storage'
+import {
+  forgetPrincipal,
+  readCachedPrincipal,
+  rememberPrincipal,
+} from '@/lib/principal-cache'
+import { toHttpError } from '@/providers/data-provider'
 
 export type Principal = components['schemas']['PrincipalBody']
 
@@ -28,48 +36,88 @@ function mapLoginError(status: number, detail?: string) {
   }
 }
 
+function adoptPrincipal(principal: Principal) {
+  wipeOtherTenants(principal.tenant_id)
+  rememberPrincipal(principal)
+}
+
+/**
+ * Who is signed in. Only a request that got no answer falls back to the last
+ * confirmed identity; any answer from the server is believed.
+ */
 async function fetchPrincipal(): Promise<Principal | null> {
   try {
     const { data, response } = await apiClient.GET('/auth/me')
-    return response.ok && data ? data : null
-  } catch {
+    if (response.ok && data) {
+      adoptPrincipal(data)
+      return data
+    }
+    // A server failure says nothing about the session.
+    if (response.status >= 500) return readCachedPrincipal()
+    forgetPrincipal()
     return null
+  } catch (error) {
+    // fetch rejects with a TypeError when the request never got a response.
+    return error instanceof TypeError ? readCachedPrincipal() : null
   }
 }
 
-export const authProvider: AuthProvider = {
-  login: async ({ email, password }: LoginParams) => {
-    try {
-      const { error, response } = await apiClient.POST('/auth/login', {
-        body: { email, password },
-      })
-
-      if (response.ok) {
-        return {
-          success: true,
-          redirectTo: '/',
-        }
-      }
-
-      return {
-        success: false,
-        error: mapLoginError(response.status, error?.detail),
-      }
-    } catch {
-      return {
-        success: false,
-        error: {
-          name: 'Error de conexión',
-          message: 'No pudimos conectar con el servidor. Intenta de nuevo.',
-        },
-      }
+/**
+ * Signs in over whatever session there is, without signing out first, so local
+ * drafts survive. Returns what went wrong, or null.
+ */
+export async function signIn({ email, password }: LoginParams) {
+  try {
+    const { error, response } = await apiClient.POST('/auth/login', {
+      body: { email, password },
+    })
+    if (!response.ok) return mapLoginError(response.status, error?.detail)
+  } catch {
+    return {
+      name: 'Error de conexión',
+      message: 'No pudimos conectar con el servidor. Intenta de nuevo.',
     }
+  }
+  forgetPrincipal()
+  await fetchPrincipal()
+  publishAuthEvent('switch')
+  return null
+}
+
+export async function getPinUsers() {
+  const { data, error, response } = await apiClient.GET('/auth/pin-users')
+  if (!response.ok || !data) {
+    throw toHttpError(response.status, error, 'No pudimos cargar los cajeros.')
+  }
+  return data.users
+}
+
+export async function switchCashier(userId: string, pin: string) {
+  const { data, error, response } = await apiClient.POST('/auth/pin-switch', {
+    body: { user_id: userId, pin },
+  })
+  if (!response.ok || !data) {
+    throw toHttpError(response.status, error, 'No pudimos cambiar de cajero.')
+  }
+  adoptPrincipal(data)
+  publishAuthEvent('switch')
+  return data
+}
+
+export const authProvider: AuthProvider = {
+  login: async (params: LoginParams) => {
+    const error = await signIn(params)
+    return error
+      ? { success: false, error }
+      : { success: true, redirectTo: '/' }
   },
 
   logout: async () => {
     try {
       const { response } = await apiClient.POST('/auth/logout')
       if (response.ok) {
+        forgetPrincipal()
+        publishAuthEvent('logout')
         return {
           success: true,
           redirectTo: '/login',
@@ -87,20 +135,10 @@ export const authProvider: AuthProvider = {
     }
   },
 
-  check: async () => {
-    try {
-      const { response } = await apiClient.GET('/auth/me')
-      if (response.ok) {
-        return { authenticated: true }
-      }
-    } catch {
-      // Treat network failures as unauthenticated.
-    }
-    return {
-      authenticated: false,
-      redirectTo: '/login',
-    }
-  },
+  check: async () =>
+    (await fetchPrincipal())
+      ? { authenticated: true }
+      : { authenticated: false, redirectTo: '/login' },
 
   getIdentity: () => fetchPrincipal(),
 
@@ -111,6 +149,7 @@ export const authProvider: AuthProvider = {
     const status = errObj?.status ?? errObj?.statusCode
 
     if (status === 401) {
+      forgetPrincipal()
       return {
         logout: true,
         redirectTo: '/login',
