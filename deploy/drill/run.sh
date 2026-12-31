@@ -25,7 +25,7 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 cleanup() {
   if [[ "${KEEP:-}" != 1 ]]; then
-    kipu --profile ops down -v --remove-orphans >/dev/null 2>&1 || true
+    kipu --profile ops --profile restore down -v --remove-orphans >/dev/null 2>&1 || true
     storage down -v --remove-orphans >/dev/null 2>&1 || true
   fi
 }
@@ -65,7 +65,7 @@ SQL
 # Killed, not stopped: a clean shutdown would archive the last changes.
 lose_server() {
   kipu kill >/dev/null 2>&1
-  kipu --profile ops down -v --remove-orphans >/dev/null 2>&1
+  kipu --profile ops --profile restore down -v --remove-orphans >/dev/null 2>&1
 }
 
 restore() { # $1: label, rest: pgBackRest options

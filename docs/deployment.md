@@ -1,6 +1,6 @@
 # Deployment, backups, and recovery
 
-Production runs on one server with Docker Compose: Caddy (TLS, the app, and `/api`), the Go API, PostgreSQL 16, and a `backup` service. Everything is in [`deploy/`](../deploy). This repository is public: server addresses, accounts, and who holds each secret are documented in Linear.
+Production runs on one server with Docker Compose: Caddy (TLS, the app, and `/api`), the Go API, PostgreSQL 16, and a `backup` service. Everything is in [`deploy/`](../deploy). This repository is public: server addresses, accounts, and who holds each secret are documented privately.
 
 Commands run from `deploy/` on the server.
 
@@ -31,7 +31,7 @@ Passwords in `.env` only apply when the database is created. To change one later
 
 ```sh
 docker compose exec backup kipu-backup backup
-date -u                              # note it: the moment to go back to
+date -u '+%Y-%m-%d %H:%M:%S+00'      # note it: the moment to go back to
 # set KIPU_VERSION in .env to the new commit, then build or load its images
 docker compose run --rm migrate
 docker compose up -d --wait
@@ -42,13 +42,13 @@ The first command after changing `KIPU_VERSION` recreates PostgreSQL, because ev
 ### Going back
 
 - **The schema did not change, or the previous version works with it:** set `KIPU_VERSION` back and run `docker compose up -d --wait`.
-- **A migration damaged data:** restore to the moment noted before it, as below. Everything recorded since then is lost, so prefer a corrective migration when sales have continued.
+- **A migration damaged data:** set `KIPU_VERSION` back to the previous commit and check that commit out. Only then restore to the moment noted before the migration, [as below](#restoring): otherwise `docker compose up -d --wait` starts the new API against the old schema. Everything recorded since that moment is lost, so prefer a corrective migration when sales have continued.
 
 Do not run `goose down` in production: it drops columns and tables with their data.
 
 ## Staging
 
-Staging uses the same files with its own `.env`: another `COMPOSE_PROJECT_NAME`, domain, passwords, **bucket**, encryption key, and check. On the same server it also needs other ports and another `KIPU_WEB_NET`.
+Staging uses the same files on a separate server, with its own `.env`: another domain, passwords, **bucket**, encryption key, and check. It cannot share the production server: Let's Encrypt needs ports 80 and 443 to issue the certificate that the `Secure` session cookie depends on, and two copies risk running out of its 2 GB of memory.
 
 To try a migration on real data, restore a production backup elsewhere with `--archive-mode=off`, as in [rehearsing](#rehearsing). That copy holds customers' personal data: protect it like production and delete it afterwards.
 
@@ -76,13 +76,23 @@ The key on the server can also delete the bucket's contents. Keep the provider's
 
 Every 5 minutes the `backup` service pings `ALERT_PING_URL` when all is well, or `ALERT_PING_URL/fail` with the reason when:
 
-- a backup failed, found damaged database pages, or the bucket cannot be read;
+- a backup failed, found [damaged database pages](#damaged-pages), or the bucket cannot be read;
 - a change has waited over 10 minutes to be archived, or archiving is off;
 - the disk is at `DISK_ALERT_PERCENT` (80%) or more.
 
 If the server or the service stops, the pings stop and the monitoring service alerts. An invalid setting stops the service for the same reason. No ping is sent during a backup, so raise the grace time if a full one ever approaches 30 minutes. Run the checks by hand, which also takes any overdue backup, with `docker compose exec backup kipu-backup check`.
 
 If the disk fills up because WAL cannot be archived, fix the bucket or its credentials. Never delete files from `pg_wal`.
+
+### Damaged pages
+
+A backup that finds damaged pages still completes, but `restore` stops on it and leaves a database that cannot start. Act while a clean backup is still retained:
+
+1. Run `docker compose exec backup pgbackrest --stanza=kipu info`. Affected backups show `error(s) detected during backup`, and adding `--set=<label>` lists their damaged files. Note the label of the last backup without errors.
+2. Run `docker compose stop`, then `docker compose run --rm restore --set=<label>`. It starts from that backup and replays the archived changes up to the latest one. Finish as in [restoring](#restoring).
+3. Take a new full backup: `docker compose exec backup pgbackrest --stanza=kipu --type=full backup`.
+
+With no clean backup left, add `--no-checksum-page-error` to the restore. It warns instead of stopping and recovers what it can, but the damaged pages stay damaged.
 
 ## Restoring
 
@@ -103,6 +113,15 @@ docker compose exec backup kipu-backup check
 ```
 
 A large database can take longer to recover than `up --wait` allows. If it gives up, follow the PostgreSQL logs until `database system is ready to accept connections` and run it again.
+
+After a restore with `--type=time`, take a backup right away, once recovery has ended and the first command prints `f`:
+
+```sh
+docker compose exec postgres psql -U postgres -Atc 'SELECT pg_is_in_recovery()'
+docker compose exec backup kipu-backup backup
+```
+
+The restored database continues on a new timeline, and the service takes no backup of its own if today's already ran. Until the new timeline has one, a restore to the latest change can pick a backup made after the target on the old timeline, and stop with `forked from backup timeline`. If that happens, add `--set=<a backup that finished before the target>`. Do not use `--target-timeline=current`: it follows the old timeline, which brings the mistake back and drops everything recorded since the restore.
 
 Then compare the latest sales with a printed receipt, log in, and point the domain at the new server.
 

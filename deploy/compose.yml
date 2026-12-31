@@ -151,10 +151,11 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
 
-  # Restores into an empty volume, or over a stopped server's files.
+  # Restores into an empty volume, or over a stopped server's files. It has its
+  # own profile so that `--profile ops up` never runs it.
   restore:
     <<: *postgres-image
-    profiles: [ops]
+    profiles: [restore]
     user: postgres
     entrypoint: ["pgbackrest", "--stanza=kipu", "restore"]
     environment: *pgbackrest
