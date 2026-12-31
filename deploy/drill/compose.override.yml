@@ -1,0 +1,14 @@
+# Added to compose.yml by the drill: reaches the local bucket, whose
+# certificate is self-signed.
+services:
+  postgres: &storage
+    networks: [db, storage]
+    environment:
+      PGBACKREST_REPO1_STORAGE_VERIFY_TLS: "n"
+  backup: *storage
+  restore: *storage
+
+networks:
+  storage:
+    name: kipu-drill-storage
+    external: true

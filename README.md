@@ -12,6 +12,7 @@ Multi-tenant inventory, point of sale (POS), and operational finance platform fo
 
 - [Backend](backend/README.md)
 - [Receipt printing](docs/receipt-printing.md)
+- [Deployment, backups, and recovery](docs/deployment.md)
 
 ## Status
 
