@@ -344,6 +344,30 @@ export function UsersIcon({ active = false }: { active?: boolean }) {
   )
 }
 
+/** Negocio > Equipos: the counter monitor with a small device beside it. */
+export function DevicesIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M9.6 13.3 C7.6 13.4 5.6 13.2 3.6 13.3 C2.7 13.3 2.2 12.8 2.2 11.9 C2.4 9.3 2 6.8 2.2 4.3 C2.2 3.4 2.7 2.9 3.6 2.9 C7.4 2.7 11.2 3 15 2.8 C15.9 2.8 16.4 3.3 16.4 4.2 L16.4 5.4" />
+        <path d="M7.4 13.4 L7.3 16.8 M4.6 17 C6.3 16.8 7.9 17.1 9.6 16.9" />
+        <path d="M13.7 8.2 C14.7 8.1 15.7 8.3 16.7 8.2 C17.5 8.2 17.9 8.6 17.9 9.4 C17.8 11.6 18 13.7 17.9 15.9 C17.9 16.7 17.5 17.1 16.7 17.1 C15.7 17.2 14.7 17 13.7 17.1 C12.9 17.1 12.5 16.7 12.5 15.9 C12.6 13.7 12.4 11.6 12.5 9.4 C12.5 8.6 12.9 8.2 13.7 8.2 Z" />
+      </g>
+      <path d="M5.4 8.2 C6.6 8 7.8 8.4 9 8.1" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
 /** Vender: a shopping bag standing on the counter. */
 export function SellIcon({ active = false }: { active?: boolean }) {
   return (

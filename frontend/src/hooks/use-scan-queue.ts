@@ -4,6 +4,20 @@ import { useEffect, useRef } from 'react'
 const MAX_KEY_GAP_MS = 50
 const MIN_CODE_LENGTH = 4
 
+/**
+ * Whether a burst is someone typing a secret, not a scanner: anything in a
+ * password field, or what can be a PIN (4 to 6 digits) in a field marked
+ * `data-pin`. A longer code in a PIN field is still a scan.
+ */
+export function isSecretEntry(
+  field: Pick<HTMLInputElement, 'type' | 'hasAttribute'> | null,
+  code: string,
+): boolean {
+  if (!field) return false
+  if (field.type === 'password') return true
+  return field.hasAttribute('data-pin') && /^\d{4,6}$/.test(code)
+}
+
 /** Puts back what a field held before the scanner typed into it. */
 function restoreValue(field: HTMLInputElement, value: string) {
   if (field.value === value) return
@@ -51,6 +65,10 @@ export function useScanQueue({
         const scanned = inBurst ? code.trim() : ''
         code = ''
         if (scanned.length < MIN_CODE_LENGTH) return
+        const target =
+          event.target instanceof HTMLInputElement ? event.target : null
+        // The Enter goes on to the form that takes the PIN or password.
+        if (isSecretEntry(target, scanned)) return
         event.preventDefault()
         event.stopImmediatePropagation()
         if (field) restoreValue(field, before)

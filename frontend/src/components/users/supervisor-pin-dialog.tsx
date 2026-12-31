@@ -163,6 +163,7 @@ export function SupervisorPinDialog({
                 <Input
                   id="my-pin"
                   name="pin"
+                  data-pin=""
                   required
                   value={pin}
                   inputMode="numeric"

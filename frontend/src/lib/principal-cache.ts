@@ -8,13 +8,15 @@ type Principal = components['schemas']['PrincipalBody']
 const KEY = 'kipu:principal'
 
 export function rememberPrincipal(principal: Principal): void {
-  const { user_id, tenant_id, full_name, role, enabled_modules } = principal
+  const { user_id, tenant_id, full_name, role, enabled_modules, device } =
+    principal
   const value = JSON.stringify({
     user_id,
     tenant_id,
     full_name,
     role,
     enabled_modules,
+    device,
   })
   for (const open of [() => localStorage, () => sessionStorage]) {
     try {
@@ -33,7 +35,10 @@ export function readCachedPrincipal(): Principal | null {
       const parsed = JSON.parse(
         open().getItem(KEY) ?? 'null',
       ) as Principal | null
-      return parsed?.user_id && parsed.tenant_id && parsed.role ? parsed : null
+      return parsed?.user_id && parsed.tenant_id && parsed.role
+        ? // Copies saved before trusted devices existed carry none.
+          { ...parsed, device: parsed.device ?? null }
+        : null
     } catch {
       // Try the next storage.
     }

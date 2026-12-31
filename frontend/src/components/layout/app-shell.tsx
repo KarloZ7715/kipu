@@ -1,10 +1,11 @@
-import { useGetIdentity, useLogout } from '@refinedev/core'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useGetIdentity } from '@refinedev/core'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import {
   AlertsIcon,
   CountIcon,
+  DevicesIcon,
   DiscountIcon,
   DrawerCabinetIcon,
   FiscalIcon,
@@ -37,11 +38,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { useKipuToast } from '@/hooks/use-kipu-toast'
+import { useEndSession } from '@/hooks/use-end-session'
 import { alertsBadge } from '@/lib/lots'
-import { hasPendingCarts, wipeCarts } from '@/lib/pos-cart-store'
-import { wipeSnapshots } from '@/lib/pos-catalog-db'
-import { clearAllDrafts } from '@/lib/purchase-draft'
+import { hasPendingCarts } from '@/lib/pos-cart-store'
 import { withPeriod } from '@/lib/reports'
 import type { Role } from '@/lib/roles'
 import type { Principal } from '@/providers/auth-provider'
@@ -120,6 +119,7 @@ const SECTIONS: Section[] = [
         roles: ['owner'],
       },
       { to: '/negocio/usuarios', label: 'Usuarios', icon: UsersIcon },
+      { to: '/negocio/equipos', label: 'Equipos', icon: DevicesIcon },
       { to: '/negocio/descuentos', label: 'Descuentos', icon: DiscountIcon },
     ],
   },
@@ -171,43 +171,21 @@ function Underline() {
 export function AppShell() {
   const { pathname, search } = useLocation()
   const { data: user } = useGetIdentity<Principal>()
-  const { mutate: logout, isPending: isLoggingOut } = useLogout({
-    mutationOptions: { networkMode: 'always' },
-  })
-  const queryClient = useQueryClient()
-  const { showError } = useKipuToast()
+  const { endSession, isPending: isLoggingOut } = useEndSession()
+  const navigate = useNavigate()
 
   const [dialog, setDialog] = useState<
     'switch' | 'admin' | 'close' | 'pending' | null
   >(null)
 
-  const handleLogout = () => {
-    logout(undefined, {
-      onSuccess: (result) => {
-        if (result.success) {
-          clearAllDrafts()
-          wipeCarts()
-          void wipeSnapshots()
-          queryClient.clear()
-          return
-        }
-        showError(
-          result.error?.message ||
-            'No pudimos cerrar la sesión. Intenta de nuevo.',
-        )
-      },
-      onError: () => {
-        showError('No pudimos cerrar la sesión. Intenta de nuevo.')
-      },
-    })
-  }
-
-  // A cashier cannot get back in without a password, so ask first; and anyone
-  // about to lose a sale is told.
+  // A trusted device only locks, which loses nothing. Elsewhere signing out
+  // wipes: a cashier cannot get back in without a password, so ask first; and
+  // anyone about to lose a sale is told.
   const requestLogout = () => {
-    if (user && hasPendingCarts(user.tenant_id)) setDialog('pending')
+    if (user?.device) endSession()
+    else if (user && hasPendingCarts(user.tenant_id)) setDialog('pending')
     else if (user?.role === 'cashier') setDialog('close')
-    else handleLogout()
+    else endSession({ wipe: true })
   }
 
   const isCatalogSection = pathname.startsWith('/catalogo')
@@ -264,7 +242,9 @@ export function AppShell() {
     ? 'Una devolución cuenta el día en que se hizo, así los días pasados no cambian.'
     : pathname.startsWith('/inventario')
     ? 'Escanea productos en Conteo para cuadrar existencias sin esperar al cierre.'
-    : pathname.startsWith('/negocio')
+    : pathname.startsWith('/negocio/equipos')
+      ? 'Si un equipo se pierde o cambia de manos, revócalo desde aquí.'
+      : pathname.startsWith('/negocio')
       ? user?.role === 'admin'
         ? 'Configura un PIN de supervisor de 6 dígitos para autorizar ajustes y bajas de lote.'
         : 'Los cambios fiscales quedan en historial y aplican a las ventas desde su fecha.'
@@ -367,6 +347,11 @@ export function AppShell() {
             isLoggingOut={isLoggingOut}
             onSwitchCashier={() => setDialog('switch')}
             onAdminLogin={() => setDialog('admin')}
+            onAuthorizeDevice={
+              !user.device && allows(MANAGER_ROLES)
+                ? () => void navigate('/negocio/equipos?autorizar=1')
+                : null
+            }
             onLogout={requestLogout}
           />
         )}
@@ -452,6 +437,7 @@ export function AppShell() {
           role={user.role}
           attention={attention}
           isLoggingOut={isLoggingOut}
+          isTrustedDevice={Boolean(user.device)}
           onSwitchCashier={() => setDialog('switch')}
           onLogout={requestLogout}
         />
@@ -474,11 +460,11 @@ export function AppShell() {
             <AlertDialogTitle>
               {dialog === 'pending'
                 ? 'Hay ventas sin cobrar en este equipo'
-                : '¿Cerrar este equipo?'}
+                : '¿Cerrar sesión?'}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {dialog === 'pending' &&
-                'Si sales, se borran. Si alguna quedó sin confirmar, compruébala primero. '}
+                'Si cierras sesión, se borran. Si alguna quedó sin confirmar, compruébala primero. '}
               {user?.role === 'cashier' &&
                 'Para volver a entrar se necesita correo y contraseña.'}
             </AlertDialogDescription>
@@ -488,10 +474,10 @@ export function AppShell() {
             <AlertDialogAction
               onClick={() => {
                 setDialog(null)
-                handleLogout()
+                endSession({ wipe: true })
               }}
             >
-              {user?.role === 'cashier' ? 'Cerrar este equipo' : 'Salir'}
+              Cerrar sesión
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -3,6 +3,8 @@ import { apiClient } from '@/api/client'
 import type { components } from '@/api/schema'
 import { publishAuthEvent } from '@/lib/auth-sync'
 import { wipeOtherTenants } from '@/lib/device-storage'
+import { wipeCarts } from '@/lib/pos-cart-store'
+import { wipeSnapshots } from '@/lib/pos-catalog-db'
 import {
   forgetPrincipal,
   readCachedPrincipal,
@@ -84,6 +86,20 @@ export async function signIn({ email, password }: LoginParams) {
   return null
 }
 
+/** Logs a cashier in with their PIN alone, on a trusted device. */
+export async function devicePinLogin(userId: string, pin: string) {
+  const { data, error, response } = await apiClient.POST(
+    '/auth/device-pin-login',
+    { body: { user_id: userId, pin } },
+  )
+  if (!response.ok || !data) {
+    throw toHttpError(response.status, error, 'No pudimos entrar.')
+  }
+  adoptPrincipal(data)
+  publishAuthEvent('switch')
+  return data
+}
+
 export async function getPinUsers() {
   const { data, error, response } = await apiClient.GET('/auth/pin-users')
   if (!response.ok || !data) {
@@ -104,6 +120,13 @@ export async function switchCashier(userId: string, pin: string) {
   return data
 }
 
+/**
+ * `wipe` also removes the held sales and the catalog of the device. Only signing
+ * out of a computer that is not trusted asks for it: locking the register, and a
+ * session that expired, must lose nothing.
+ */
+export type LogoutParams = { wipe?: boolean }
+
 export const authProvider: AuthProvider = {
   login: async (params: LoginParams) => {
     const error = await signIn(params)
@@ -112,12 +135,16 @@ export const authProvider: AuthProvider = {
       : { success: true, redirectTo: '/' }
   },
 
-  logout: async () => {
+  logout: async (params?: LogoutParams) => {
     try {
       const { response } = await apiClient.POST('/auth/logout')
       if (response.ok) {
         forgetPrincipal()
-        publishAuthEvent('logout')
+        if (params?.wipe) {
+          wipeCarts()
+          void wipeSnapshots()
+        }
+        publishAuthEvent(params?.wipe ? 'logout' : 'lock')
         return {
           success: true,
           redirectTo: '/login',

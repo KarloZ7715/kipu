@@ -15,7 +15,8 @@ const PASSWORD = 'clave-de-prueba-1'
 export const OWNER = 'Ana Gómez'
 export const OWNER_PIN = '482915'
 export const CASHIER = 'Luis Pérez'
-const CASHIER_PIN = '1357'
+export const CASHIER_PIN = '1357'
+export const BUSINESS = 'Droguería de prueba SAS'
 
 export type Product = { id: string; presentationId: string; barcode: string }
 
@@ -34,7 +35,7 @@ export class Business {
     const { stdout } = await promisify(execFile)(
       path.join(BIN_DIR, 'business'),
       // prettier-ignore
-      ['create', '-app-url', APP_URL, '-legal-name', 'Droguería de prueba SAS',
+      ['create', '-app-url', APP_URL, '-legal-name', BUSINESS,
         '-document', '900123456', '-dv', '8', '-tax-regime', 'responsable_iva',
         '-owner-name', OWNER, '-owner-email', this.email],
       { env: { ...process.env, DATABASE_URL } },
@@ -116,8 +117,7 @@ export class Business {
     } satisfies Fields<Schemas['SetPINInputBody']>)
   }
 
-  /** Leaves a cashier using the browser, as after changing with their PIN. */
-  async switchToCashier() {
+  async addCashier() {
     const { user } = await this.send<Schemas['UserSavedOutputBody']>(
       'POST',
       '/users',
@@ -127,10 +127,23 @@ export class Business {
         pin: CASHIER_PIN,
       } satisfies Fields<Schemas['UserCreateInputBody']>,
     )
+    return user.id
+  }
+
+  /** Leaves a cashier using the browser, as after changing with their PIN. */
+  async switchToCashier() {
     await this.send('POST', '/auth/pin-switch', {
-      user_id: user.id,
+      user_id: await this.addCashier(),
       pin: CASHIER_PIN,
     } satisfies Fields<Schemas['PINSwitchInputBody']>)
+  }
+
+  /** Adds a second register to the only location. */
+  addRegister(code: string) {
+    return this.send<Schemas['CashRegisterBody']>('POST', '/cash-registers', {
+      code,
+      name: code,
+    } satisfies Fields<Schemas['CashRegisterCreateInputBody']>)
   }
 
   registers = () =>

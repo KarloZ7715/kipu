@@ -1,11 +1,25 @@
 // Tells the other tabs that the session cookie they share now belongs to someone
 // else, or to nobody.
+import { wipeTabCarts } from '@/lib/pos-cart-store'
+import { forgetSnapshots } from '@/lib/pos-catalog-db'
+import { forgetPrincipal } from '@/lib/principal-cache'
+import { clearAllDrafts } from '@/lib/purchase-draft'
 
 const CHANNEL = 'kipu-auth-sync'
 /** Also the key of the `storage` event used where BroadcastChannel fails. */
 const STORAGE_KEY = 'kipu:auth-sync'
 
-export type AuthEventType = 'switch' | 'logout'
+/**
+ * `lock` ends the session and keeps what the device holds: locking the register,
+ * or a session that expired. `logout` also means the held sales were wiped.
+ */
+export type AuthEventType = 'switch' | 'lock' | 'logout'
+
+const EVENT_TYPES: readonly unknown[] = [
+  'switch',
+  'lock',
+  'logout',
+] satisfies AuthEventType[]
 
 type AuthMessage = { type: AuthEventType; id: string; source: string }
 
@@ -40,7 +54,7 @@ export function createAuthMessageHandler(
   let lastId = ''
   return (data) => {
     const message = data as Partial<AuthMessage> | null
-    if (message?.type !== 'switch' && message?.type !== 'logout') return
+    if (!message?.type || !EVENT_TYPES.includes(message.type)) return
     if (!message.id || message.id === lastId || message.source === ownTab) {
       return
     }
@@ -72,5 +86,19 @@ export function subscribeAuthEvents(
   return () => {
     channel?.close()
     window.removeEventListener('storage', onStorage)
+  }
+}
+
+/**
+ * What this tab forgets when another one ends the session. It never wipes the
+ * stored carts: a tab that wakes up late would take those of a later user. The
+ * tab that signs out does that itself.
+ */
+export function forgetSession(type: 'lock' | 'logout'): void {
+  forgetPrincipal()
+  clearAllDrafts()
+  if (type === 'logout') {
+    wipeTabCarts()
+    forgetSnapshots()
   }
 }

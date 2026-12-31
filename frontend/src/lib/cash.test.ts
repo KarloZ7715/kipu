@@ -81,6 +81,14 @@ describe('stillUnconfirmed', () => {
     }
   })
 
+  it('keeps the doubt when a retry could not have its PIN checked', () => {
+    const busy = { statusCode: 503, detail: 'The server is busy. Try again.' }
+    expect(stillUnconfirmed(busy, true)).toBe(true)
+    // On the first attempt nothing was written.
+    expect(stillUnconfirmed(busy, false)).toBe(false)
+    expect(stillUnconfirmed(status(503), false)).toBe(true)
+  })
+
   it('ends the doubt when the API looked for the movement', () => {
     for (const code of [404, 409, 422]) {
       expect(stillUnconfirmed(status(code), true)).toBe(false)

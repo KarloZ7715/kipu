@@ -2095,6 +2095,27 @@
   }
 }
 
+/* Devices empty state: the pita runs from the PC to the empty stand, then its knot tightens.
+   It reuses .kx-ill (with --spring-knot), .kx-ill-put and the keyframes kx-ill-fade, kx-ill-draw
+   and cj-knot. Opt-in motion that settles in under 3s and never loops; the still pose is the
+   markup itself. */
+@media (prefers-reduced-motion: no-preference) {
+  .eq-place {
+    animation: kx-ill-fade 420ms ease-out 620ms backwards;
+  }
+  .eq-cord {
+    stroke-dasharray: 1 2;
+    animation: kx-ill-draw 760ms var(--ease-tie) 900ms backwards;
+  }
+  .eq-knot {
+    transform-box: view-box;
+    transform-origin: 173.6px 112px;
+    animation:
+      cj-knot 800ms var(--spring-knot) 1600ms backwards,
+      kx-ill-fade 120ms ease-out 1600ms backwards;
+  }
+}
+
 /* Always keep reduced-motion overrides last */
 @media (prefers-reduced-motion: reduce) {
   .stroke,

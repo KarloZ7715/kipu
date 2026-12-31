@@ -262,6 +262,7 @@ export function UserDialog({
                 </FieldLabel>
                 <Input
                   id="user-pin"
+                  data-pin=""
                   value={pin}
                   inputMode="numeric"
                   maxLength={6}

@@ -1,7 +1,7 @@
 import { apiClient } from '@/api/client'
 import type { components } from '@/api/schema'
 import type { Approval } from '@/lib/approval'
-import { isUnconfirmed } from '@/lib/write-errors'
+import { isPinBusy, isUnconfirmed } from '@/lib/write-errors'
 import {
   type CatalogHttpError,
   getCatalogErrorStatus,
@@ -151,13 +151,16 @@ export function isRepeatedMovement(err: unknown): boolean {
 /**
  * Whether a failed write leaves it unknown if the movement was recorded, now or
  * in an earlier attempt with the same ID. The API checks who asks and the PIN
- * before the ID, so a rejected PIN on a retry does not mean that the first
- * attempt failed.
+ * before the ID, so a rejected or unchecked PIN on a retry does not mean that the
+ * first attempt failed.
  */
 export function stillUnconfirmed(err: unknown, wasUnconfirmed: boolean) {
   if (isUnconfirmed(err)) return true
   const status = getCatalogErrorStatus(err)
-  return wasUnconfirmed && (status === 401 || status === 403 || status === 429)
+  return (
+    wasUnconfirmed &&
+    (status === 401 || status === 403 || status === 429 || isPinBusy(err))
+  )
 }
 
 /** What a rejected cash operation says to the person at the register. */

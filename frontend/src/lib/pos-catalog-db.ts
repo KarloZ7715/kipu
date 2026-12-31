@@ -76,6 +76,15 @@ export async function saveSnapshot(snapshot: CatalogSnapshot): Promise<void> {
   }
 }
 
+/**
+ * Drops the copies this page holds in memory, after another tab signed out, and
+ * keeps a download on its way from being saved.
+ */
+export function forgetSnapshots(): void {
+  generation += 1
+  memory.clear()
+}
+
 /** Removes every snapshot but `keepTenantId`'s. */
 export async function wipeSnapshots(keepTenantId?: string): Promise<void> {
   // Every identity check keeps one business; only signing out keeps none.

@@ -15,12 +15,15 @@ export function UserMenu({
   isLoggingOut,
   onSwitchCashier,
   onAdminLogin,
+  onAuthorizeDevice,
   onLogout,
 }: {
   user: Principal
   isLoggingOut: boolean
   onSwitchCashier: () => void
   onAdminLogin: () => void
+  /** Null unless this role can authorize the computer and it is not yet. */
+  onAuthorizeDevice: (() => void) | null
   onLogout: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -61,8 +64,10 @@ export function UserMenu({
           item('Cambiar cajero', onSwitchCashier)}
         {user.role !== 'owner' &&
           item('Entrar como administrador', onAdminLogin)}
+        {onAuthorizeDevice &&
+          item('Autorizar este equipo', onAuthorizeDevice)}
         {item(
-          user.role === 'cashier' ? 'Cerrar este equipo' : 'Salir',
+          user.device ? 'Bloquear caja' : 'Cerrar sesión',
           onLogout,
           isLoggingOut,
         )}

@@ -11,6 +11,16 @@ const KEY_CLASS = 'h-14 text-lg tabular-nums sm:h-11 pointer-coarse:h-14'
 
 export type PinUser = { user_id: string; full_name: string }
 
+/** The first letter of the first two words of a name. */
+const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0] ?? '')
+    .join('')
+    .toLocaleUpperCase('es-CO')
+
 /**
  * Picks a cashier and takes their PIN. A PIN has 4 to 6 digits, so it is only
  * sent with Enter or the button.
@@ -72,7 +82,7 @@ export function PinUnlockForm({
             onClick={(e) => {
               if (e.detail > 0) inputRef.current?.focus()
             }}
-            className="flex min-h-11 cursor-pointer items-center rounded-lg border border-border bg-card px-3 text-sm font-medium break-all has-checked:border-monte has-checked:bg-monte-tint has-checked:font-bold has-checked:text-monte has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
+            className="group flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-medium break-all has-checked:border-monte has-checked:bg-monte-tint has-checked:font-bold has-checked:text-monte has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
           >
             <input
               type="radio"
@@ -86,6 +96,12 @@ export function PinUnlockForm({
               }}
               className="sr-only"
             />
+            <span
+              aria-hidden="true"
+              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-bold text-foreground group-has-checked:bg-monte group-has-checked:text-primary-foreground"
+            >
+              {initials(user.full_name)}
+            </span>
             {user.full_name}
           </label>
         ))}
@@ -101,6 +117,7 @@ export function PinUnlockForm({
           ref={inputRef}
           autoFocus
           value={pin}
+          data-pin=""
           inputMode={isTouch ? 'none' : 'numeric'}
           autoComplete="off"
           spellCheck={false}

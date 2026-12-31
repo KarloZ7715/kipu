@@ -471,6 +471,18 @@ export function wipeCarts(): void {
 }
 
 /**
+ * Drops what only this tab remembers of the point of sale, after another tab
+ * signed out. The stored carts are shared by every tab and stay.
+ */
+export function wipeTabCarts(): void {
+  unsavedDeferred.clear()
+  const target = storage('session')
+  for (const key of Object.keys(target)) {
+    if (key.startsWith('kipu:pos:')) target.removeItem(key)
+  }
+}
+
+/**
  * One owner per cart across tabs, with the Web Locks API. Without it, every tab
  * is let in, and client_sale_id still stops a double charge.
  */

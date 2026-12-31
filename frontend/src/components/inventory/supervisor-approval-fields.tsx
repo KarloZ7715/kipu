@@ -112,6 +112,7 @@ export function SupervisorApprovalFields({
             id={`${id}-pin`}
             ref={pinRef}
             name="supervisor_pin"
+            data-pin=""
             inputMode="numeric"
             maxLength={6}
             autoComplete="off"
