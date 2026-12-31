@@ -8,7 +8,7 @@ Go modular monolith that serves the Kipu HTTP API and its OpenAPI spec.
 | --- | --- |
 | `cmd/api` | API server entrypoint. |
 | `cmd/business` | Operator command that opens a business and turns its optional modules on or off. |
-| `internal/auth` | Password hashing (`argon2id`), session manager (`scs`), and tenant-scoped principal loading. |
+| `internal/auth` | Password hashing (`argon2id`), session manager (`scs`), tenant-scoped principal loading, PINs, and trusted devices. |
 | `internal/config` | Environment-based configuration. |
 | `internal/database` | `pgx` connection pool and the `WithTenant` transaction helper. |
 | `internal/httpapi` | `Huma` API setup and HTTP operations. |
@@ -50,7 +50,18 @@ The counters live in the API process: v1.0 assumes a single instance, and a rest
 
 Behind a reverse proxy such as Caddy, set `TRUSTED_PROXY_CIDRS` to the single address the API sees the proxy connect from, as a `/32`: `127.0.0.1/32` when both run on the same host, or in Docker a static IP assigned to the proxy container. Otherwise every client shares the proxy's address and its limits. Never trust a subnet that contains the Docker network's gateway, such as the whole bridge subnet: traffic through a published port can arrive from the gateway, which would let clients spoof `X-Forwarded-For`. Do not publish the API port to the host's public network; only the proxy should reach it. Trust only proxies that overwrite or append to `X-Forwarded-For`, as Caddy's `reverse_proxy` does. Write IPv4 proxies as IPv4: the API refuses to start with IPv4-mapped IPv6 entries.
 
+PIN checks (`POST /auth/pin-switch`, `POST /auth/device-pin-login`, and supervisor approvals) have their own two slots, so a burst of them cannot take every database connection. One that waits 500ms returns `503` with `Retry-After: 1` and counts no attempt. `POST /auth/device-pin-login` also has its own limits: 20 failed logins per device, or 60 per client IP, in 15 minutes, and 60 requests per client IP in 5 minutes. As with an email, a successful login clears the device's finished failures. These counters are independent of the email login limits.
+
 Caddy has no built-in rate limiting; limiting at the edge needs a plugin such as [`caddy-ratelimit`](https://github.com/mholt/caddy-ratelimit), which is optional on top of these limits.
+
+## Trusted devices
+
+An `owner` or `admin` authorizes the browser of a shop computer with `POST /devices`. From then on its cashiers log in with their PIN alone, without anyone typing an email or password.
+
+- The browser holds a random 256-bit token in the `kipu_device` cookie (`HttpOnly`, `SameSite=Lax`, `Secure` as `COOKIE_SECURE`). The database stores only its SHA-256.
+- A device stays trusted for 90 days after its last login on it; each PIN or password login renews it. Revoke it before selling or retiring the computer.
+- A session opened on a trusted device is bound to it: revoking the device ends that session on its next request. Expiry never ends an open session.
+- One browser trusts one business. A login of another business leaves the cookie alone, and authorizing for it replaces the cookie without touching the first business's device.
 
 ## Commands
 
@@ -99,10 +110,15 @@ On Windows, use `127.0.0.1` instead of `localhost` in connection strings; Docker
 ## Endpoints
 
 - `GET /health`: liveness check, returns `{"status":"ok"}`.
-- `POST /auth/login`: verifies email/password, sets the `kipu_session` HTTP-only cookie, and returns the principal. Returns `429` or `503` with `Retry-After` under the [login limits](#login-limits).
+- `POST /auth/login`: verifies email/password, sets the `kipu_session` HTTP-only cookie, and returns the principal. Returns `429` or `503` with `Retry-After` under the [login limits](#login-limits). On a [trusted device](#trusted-devices) of the user's business it binds the session and renews the `kipu_device` cookie, and it removes a cookie that will never work again.
 - `POST /auth/password-setup`: sets a new user's first password with their one-time access (`204`). It does not log in or reset an existing password; a wrong, used, or expired access returns `403`.
 - `POST /auth/logout`: destroys the current session (`204`).
-- `GET /auth/me`: returns the authenticated principal resolved from the session cookie, with the business's optional modules in `enabled_modules`.
+- `GET /auth/me`: returns the authenticated principal resolved from the session cookie, with the business's optional modules in `enabled_modules` and, in `device`, the [trusted device](#trusted-devices) of the session or `null`. The register of a device is `null` while it is inactive.
+- `GET /auth/device`: without a session, what the `kipu_device` cookie is worth: `none`, `authorized`, `expired`, or `revoked`. An authorized device also gets the business name, its own name and register, and the active cashiers with a PIN. A suspended business returns `403`.
+- `POST /auth/device-pin-login`: logs a cashier in with `user_id` and `pin` on an authorized device. A missing, unknown, expired, or revoked device returns `401`; a wrong PIN, or any user who is not an active cashier of the business, `403` with the same message; a locked PIN or the [device limit](#login-limits) `429`. The PIN lockout is the one of `POST /auth/pin-switch`.
+- `GET /devices`: the business's trusted devices with their `status` and `is_current` (`owner`, `admin`).
+- `POST /devices`: authorizes this browser with a `name` and an optional `cash_register_id`, sets the cookie, and binds the session (`owner`, `admin`, `201`). A browser already authorized or a name in use returns `409`, and an unknown or inactive register `422`. An expired device of the same browser, or with the same name, is replaced.
+- `POST /devices/{id}/revoke`: stops trusting a device and ends its sessions (`owner`, `admin`, `204`, also when already revoked). Revoking the device of the current session keeps the session and removes the cookie.
 - `GET /auth/pin-users`: lists the tenant's active cashiers with a PIN, for the POS cashier picker.
 - `POST /auth/pin-switch`: switches the active user to another cashier of the session's tenant with their 4 to 6 digit PIN, without a full logout, and rotates the session token. A wrong PIN returns `403`; after 5 wrong PINs in a row that cashier's PIN is locked for 15 minutes (`429`), counted in Postgres.
 - `GET /auth/supervisors`: lists the tenant's active owners and admins with a PIN, for the approval picker (every role).

@@ -166,8 +166,14 @@ func TestParallelWrongPINsLockTheSupervisor(t *testing.T) {
 	results := make(chan error, attempts)
 	for range attempts {
 		go func() {
-			_, err := auth.ApproveByPIN(t.Context(), tenant.pool, tenant.id, tenant.owner, wrongPIN)
-			results <- err
+			// A check that finds no free slot is not counted: try again.
+			for {
+				_, err := auth.ApproveByPIN(t.Context(), tenant.pool, tenant.id, tenant.owner, wrongPIN)
+				if !errors.Is(err, auth.ErrLoginBusy) {
+					results <- err
+					return
+				}
+			}
 		}()
 	}
 	var invalid, locked int

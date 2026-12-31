@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/danielgtaylor/huma/v2"
@@ -90,7 +91,10 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		),
 		Tags:     []string{"Auth"},
 		Security: posRoles,
-		Errors:   []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests},
+		Errors: []int{
+			http.StatusUnauthorized, http.StatusForbidden,
+			http.StatusTooManyRequests, http.StatusServiceUnavailable,
+		},
 	}, func(ctx context.Context, input *PINSwitchInput) (*PrincipalOutput, error) {
 		current, ok := auth.PrincipalFromContext(ctx)
 		if !ok {
@@ -107,15 +111,19 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 				return nil, huma.Error403Forbidden("Invalid PIN.")
 			case errors.Is(err, auth.ErrPINLocked):
 				return nil, huma.Error429TooManyRequests("Too many failed attempts. Try again later or log in with your password.")
+			case errors.Is(err, auth.ErrLoginBusy):
+				return nil, errPINBusy()
 			default:
 				return nil, huma.Error500InternalServerError("Could not switch cashier.")
 			}
 		}
 
-		if err := auth.PutSession(ctx, sessions, next); err != nil {
+		// The terminal stays the same whoever uses it.
+		if err := auth.PutSession(ctx, sessions, next, auth.SessionDeviceID(ctx, sessions)); err != nil {
 			return nil, huma.Error500InternalServerError("Could not update session.")
 		}
 		next.EnabledModules = current.EnabledModules
+		next.Device = current.Device
 		return principalOutput(next), nil
 	})
 
@@ -156,6 +164,12 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		}
 		return nil, nil
 	})
+}
+
+// errPINBusy answers a PIN check that found no free slot. No attempt was
+// counted, so it can be retried right away.
+func errPINBusy() error {
+	return retryLater(huma.Error503ServiceUnavailable("The server is busy. Try again."), time.Second)
 }
 
 func pinUsersOutput(users []auth.PINUser, err error) (*PINUsersOutput, error) {

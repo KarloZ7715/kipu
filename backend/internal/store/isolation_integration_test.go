@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"sort"
 	"testing"
 
@@ -447,6 +449,38 @@ var tenantTables = []tenantTable{
 			return err
 		},
 	},
+	{
+		name:     "trusted_devices",
+		countAll: "SELECT count(*) FROM trusted_devices",
+		countOf:  "SELECT count(*) FROM trusted_devices WHERE tenant_id = $1",
+		updateOf: "UPDATE trusted_devices SET last_used_at = now() WHERE tenant_id = $1",
+		deleteOf: "", // kipu_app cannot delete devices.
+		moveAll:  "UPDATE trusted_devices SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			_, err := q.CreateTrustedDevice(ctx, deviceParams(victim, "Injected", sha256.Sum256([]byte(uuid.NewString()))))
+			return err
+		},
+	},
+}
+
+func deviceParams(owner seededUser, name string, hash [32]byte) store.CreateTrustedDeviceParams {
+	return store.CreateTrustedDeviceParams{
+		TenantID: owner.tenantID, Name: name, TokenHash: hash[:], CreatedBy: owner.userID, LifetimeSeconds: 3600,
+	}
+}
+
+// seedDevice adds one trusted device to owner's tenant.
+func seedDevice(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser) seededUser {
+	t.Helper()
+
+	setTenant(ctx, t, tx, owner.tenantID)
+	owner.deviceHash = sha256.Sum256([]byte(uuid.NewString()))
+	id, err := store.New(tx).CreateTrustedDevice(ctx, deviceParams(owner, "Front counter", owner.deviceHash))
+	if err != nil {
+		t.Fatalf("create trusted device: %v", err)
+	}
+	owner.deviceID = id
+	return owner
 }
 
 // seedTwoTenants seeds a victim and an attacker and leaves the transaction
@@ -458,6 +492,7 @@ func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, vic
 		owner := seedStock(ctx, t, tx, seedInventoryOwner(ctx, t, tx, prefix))
 		// A sale needs an open cash session.
 		owner = seedCash(ctx, t, tx, seedPurchaseReversal(ctx, t, tx, seedPurchase(ctx, t, tx, owner)))
+		owner = seedDevice(ctx, t, tx, owner)
 		return seedStockCount(ctx, t, tx, seedCustomer(ctx, t, tx, seedSaleReturn(ctx, t, tx, seedSale(ctx, t, tx, owner))))
 	}
 	victim = seed("victim")
@@ -729,5 +764,86 @@ ORDER BY c.relname`
 	sort.Strings(stale)
 	for _, name := range stale {
 		t.Errorf("%s: in tenantTables but not a table in public; remove the stale entry", name)
+	}
+}
+
+// TestDeviceLookupNeedsTheTokenHash checks that without a tenant the
+// application role sees no device, and only trusted_device_lookup resolves one,
+// from a hash the caller already has.
+func TestDeviceLookupNeedsTheTokenHash(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		attacker, victim := seedTwoTenants(ctx, t, tx)
+		setTenant(ctx, t, tx, uuid.Nil)
+
+		if got := countRows(ctx, t, tx, "SELECT count(*) FROM trusted_devices"); got != 0 {
+			t.Errorf("devices visible without a tenant = %d, want 0", got)
+		}
+		q := store.New(tx)
+		for _, owner := range []seededUser{victim, attacker} {
+			got, err := q.LookupTrustedDevice(ctx, owner.deviceHash[:])
+			if err != nil {
+				t.Fatalf("LookupTrustedDevice() error = %v", err)
+			}
+			if got.TenantID != owner.tenantID || got.DeviceID != owner.deviceID {
+				t.Errorf("LookupTrustedDevice() = %+v, want tenant %s device %s", got, owner.tenantID, owner.deviceID)
+			}
+		}
+		unknown := sha256.Sum256([]byte("unknown"))
+		if _, err := q.LookupTrustedDevice(ctx, unknown[:]); !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("LookupTrustedDevice(unknown) error = %v, want pgx.ErrNoRows", err)
+		}
+	})
+}
+
+// TestRevokedDeviceIsFinal checks that the application role can neither trust a
+// revoked device again nor change anything else in it.
+func TestRevokedDeviceIsFinal(t *testing.T) {
+	pool := appPool(t)
+
+	for name, sql := range map[string]string{
+		"un-revoke":     "UPDATE trusted_devices SET revoked_at = NULL, revoked_by = NULL WHERE id = $1",
+		"extend":        "UPDATE trusted_devices SET expires_at = now() + interval '1 year' WHERE id = $1",
+		"mark as used":  "UPDATE trusted_devices SET last_used_at = now() WHERE id = $1",
+		"revoke afresh": "UPDATE trusted_devices SET revoked_at = now() WHERE id = $1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				owner := seedDevice(ctx, t, tx, seedInventoryOwner(ctx, t, tx, "revoked"))
+				revoked, err := store.New(tx).RevokeTrustedDevice(ctx, store.RevokeTrustedDeviceParams{
+					RevokedBy: owner.userID, TenantID: owner.tenantID, ID: owner.deviceID,
+				})
+				if err != nil || revoked != 1 {
+					t.Fatalf("RevokeTrustedDevice() = %d, %v", revoked, err)
+				}
+
+				_, err = tx.Exec(ctx, sql, owner.deviceID)
+				requirePgErrorOn(t, err, pgCheckViolation, "trusted_devices_revoked_is_final")
+			})
+		})
+	}
+}
+
+// TestDeviceIdentityCannotChange checks the column privileges of kipu_app: it
+// can only slide the expiry of a device and revoke it.
+func TestDeviceIdentityCannotChange(t *testing.T) {
+	pool := appPool(t)
+
+	for name, sql := range map[string]string{
+		"token":      "UPDATE trusted_devices SET token_hash = sha256('stolen') WHERE id = $1",
+		"name":       "UPDATE trusted_devices SET name = 'Renamed' WHERE id = $1",
+		"register":   "UPDATE trusted_devices SET cash_register_id = NULL WHERE id = $1",
+		"created by": "UPDATE trusted_devices SET created_by = created_by WHERE id = $1",
+		"delete":     "DELETE FROM trusted_devices WHERE id = $1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				owner := seedDevice(ctx, t, tx, seedInventoryOwner(ctx, t, tx, "columns"))
+
+				_, err := tx.Exec(ctx, sql, owner.deviceID)
+				requirePgError(t, err, pgInsufficientAccess)
+			})
+		})
 	}
 }
