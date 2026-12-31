@@ -22,6 +22,23 @@ type PrincipalBody struct {
 	FullName       string    `json:"full_name" doc:"User display name."`
 	Role           string    `json:"role" enum:"owner,admin,cashier,warehouse" doc:"Fixed user role."`
 	EnabledModules []string  `json:"enabled_modules" nullable:"false" doc:"Optional modules enabled for the business, such as lots."`
+	// Device is null unless the session is bound to a trusted device.
+	Device *PrincipalDeviceBody `json:"device" doc:"Trusted device the session is bound to, or null."`
+}
+
+// PrincipalDeviceBody is the trusted device of a session.
+type PrincipalDeviceBody struct {
+	_              struct{}   `nullable:"true"`
+	ID             uuid.UUID  `json:"id" doc:"Device ID."`
+	Name           string     `json:"name" doc:"Device name."`
+	CashRegisterID *uuid.UUID `json:"cash_register_id" nullable:"true" doc:"Register of the device, or null when it has none or it is inactive."`
+}
+
+// SignInOutput is a PrincipalOutput that can also set the device cookie, next
+// to the session cookie that the session manager writes.
+type SignInOutput struct {
+	SetCookie []http.Cookie `header:"Set-Cookie"`
+	Body      PrincipalBody
 }
 
 // PrincipalOutput wraps PrincipalBody for Huma JSON responses.
@@ -31,7 +48,8 @@ type PrincipalOutput struct {
 
 // LoginInput is the request payload for POST /auth/login.
 type LoginInput struct {
-	Body struct {
+	DeviceToken string `cookie:"kipu_device" doc:"Token of this browser, when it is a trusted device."`
+	Body        struct {
 		Email    string `json:"email" format:"email" maxLength:"254" doc:"User email address."`
 		Password string `json:"password" minLength:"1" maxLength:"256" doc:"User password."`
 	}
@@ -47,15 +65,21 @@ type PasswordSetupInput struct {
 }
 
 func principalOutput(p auth.Principal) *PrincipalOutput {
-	return &PrincipalOutput{
-		Body: PrincipalBody{
-			TenantID:       p.TenantID,
-			UserID:         p.UserID,
-			FullName:       p.FullName,
-			Role:           p.Role,
-			EnabledModules: p.EnabledModules,
-		},
+	return &PrincipalOutput{Body: principalBody(p)}
+}
+
+func principalBody(p auth.Principal) PrincipalBody {
+	body := PrincipalBody{
+		TenantID:       p.TenantID,
+		UserID:         p.UserID,
+		FullName:       p.FullName,
+		Role:           p.Role,
+		EnabledModules: p.EnabledModules,
 	}
+	if d := p.Device; d != nil {
+		body.Device = &PrincipalDeviceBody{ID: d.ID, Name: d.Name, CashRegisterID: d.CashRegisterID}
+	}
+	return body
 }
 
 // sessionSecurity declares that a Huma operation requires any authenticated
@@ -109,7 +133,7 @@ func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func
 			return
 		}
 
-		principal, err := auth.Load(ctx.Context(), db, tenantID, userID)
+		principal, err := auth.Load(ctx.Context(), db, tenantID, userID, auth.SessionDeviceID(ctx.Context(), sessions))
 		if err != nil {
 			switch {
 			case errors.Is(err, auth.ErrTenantSuspended):
@@ -151,13 +175,15 @@ func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager, gate *
 		Method:      http.MethodPost,
 		Path:        "/auth/login",
 		Summary:     "Log in with email and password",
-		Description: "Authenticates a user, establishes an HTTP-only session cookie, and returns the active principal.",
-		Tags:        []string{"Auth"},
+		Description: "Authenticates a user, establishes an HTTP-only session cookie, and returns the active principal. " +
+			"On a trusted device of the user's business the session is bound to it and its cookie is renewed; " +
+			"a device cookie that will never work again is removed, and one of another business is left alone.",
+		Tags: []string{"Auth"},
 		Errors: []int{
 			http.StatusUnauthorized, http.StatusForbidden,
 			http.StatusTooManyRequests, http.StatusServiceUnavailable,
 		},
-	}, func(ctx context.Context, input *LoginInput) (*PrincipalOutput, error) {
+	}, func(ctx context.Context, input *LoginInput) (*SignInOutput, error) {
 		done, wait := limiter.admit(clientIPFromContext(ctx), input.Body.Email)
 		if done == nil {
 			return nil, retryLater(huma.Error429TooManyRequests("Too many login attempts. Try again later."), wait)
@@ -179,11 +205,29 @@ func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager, gate *
 		}
 		result = loginAccepted
 
-		if err := auth.PutSession(ctx, sessions, principal); err != nil {
+		device, cookie, err := auth.ResumeDevice(ctx, db, principal.TenantID, input.DeviceToken)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("Authentication failed.")
+		}
+		principal.Device = device
+		deviceID := uuid.Nil
+		if device != nil {
+			deviceID = device.ID
+		}
+
+		if err := auth.PutSession(ctx, sessions, principal, deviceID); err != nil {
 			return nil, huma.Error500InternalServerError("Could not create session.")
 		}
 
-		return principalOutput(principal), nil
+		out := &SignInOutput{Body: principalBody(principal)}
+		switch cookie {
+		case auth.RenewDeviceCookie:
+			out.SetCookie = []http.Cookie{deviceCookie(sessions, input.DeviceToken)}
+		case auth.ClearDeviceCookie:
+			out.SetCookie = []http.Cookie{clearedDeviceCookie(sessions)}
+		case auth.KeepDeviceCookie:
+		}
+		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{

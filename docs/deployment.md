@@ -125,6 +125,8 @@ The restored database continues on a new timeline, and the service takes no back
 
 Then compare the latest sales with a printed receipt, log in, and point the domain at the new server.
 
+A restore also undoes the trusted-device revocations made after the restore point, so revoke those devices again. Revoke a shop computer before selling or retiring it, rather than counting on a later revocation.
+
 To go back in time on the same server, run `docker compose stop` first; the restore then replaces the database files. If PostgreSQL did not stop cleanly, pgBackRest refuses because of `postmaster.pid`: start it and stop it again.
 
 If PostgreSQL stops with `recovery ended before configured recovery target was reached`, the target is later than the last archived change: restore to the latest change instead.

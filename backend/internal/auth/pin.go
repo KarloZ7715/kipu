@@ -21,6 +21,11 @@ const (
 	PINLockout = 15 * time.Minute
 )
 
+// pinGate bounds how many PIN checks run at once in the process. Each one holds
+// a database connection while Argon2id runs, so without it a burst of PIN
+// attempts could take the whole pool and keep owners from logging in.
+var pinGate = NewPasswordGate(2, 500*time.Millisecond, nil)
+
 var (
 	// ErrInvalidPIN is returned for a wrong PIN, and also for a user who is
 	// unknown, inactive, without a PIN, or in a role that the operation does not
@@ -43,6 +48,23 @@ var (
 	cashierPIN    = regexp.MustCompile(`^[0-9]{4,6}$`)
 	supervisorPIN = regexp.MustCompile(`^[0-9]{6}$`)
 )
+
+// pinLockedError is ErrPINLocked with how long the lock still lasts.
+type pinLockedError struct{ left time.Duration }
+
+func (e pinLockedError) Error() string { return ErrPINLocked.Error() }
+
+func (e pinLockedError) Unwrap() error { return ErrPINLocked }
+
+// PINRetryAfter returns how long the PIN of an ErrPINLocked stays locked, or
+// zero.
+func PINRetryAfter(err error) time.Duration {
+	var locked pinLockedError
+	if errors.As(err, &locked) {
+		return locked.left
+	}
+	return 0
+}
 
 // PINUser is an active user with a PIN.
 type PINUser struct {
@@ -195,7 +217,8 @@ func (a Approval) Confirm(ctx context.Context, tx pgx.Tx) (uuid.UUID, error) {
 // checkPIN verifies the PIN of userID, who must have one of roles, and returns
 // their Principal. Wrong PINs are counted per user in a transaction of its own;
 // after PINMaxAttempts in a row the PIN is locked for PINLockout, and a correct
-// PIN resets the count.
+// PIN resets the count. It returns ErrLoginBusy, without counting an attempt,
+// when pinGate has no free slot.
 func checkPIN(ctx context.Context, db database.Beginner, tenantID, userID uuid.UUID, pin string, roles ...string) (Principal, error) {
 	if !cashierPIN.MatchString(pin) {
 		return Principal{}, ErrInvalidPIN
@@ -205,66 +228,69 @@ func checkPIN(ctx context.Context, db database.Beginner, tenantID, userID uuid.U
 		p      Principal
 		failed bool
 	)
-	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		q := store.New(tx)
-		row, err := q.GetPINCandidateForUpdate(ctx, store.GetPINCandidateForUpdateParams{TenantID: tenantID, ID: userID})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+	// The slot comes first, so that waiting callers hold no connection.
+	err := pinGate.Do(ctx, func() error {
+		return database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
+			q := store.New(tx)
+			row, err := q.GetPINCandidateForUpdate(ctx, store.GetPINCandidateForUpdateParams{TenantID: tenantID, ID: userID})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					_, _ = VerifyPassword(pin, dummyHash)
+					return ErrInvalidPIN
+				}
+				return fmt.Errorf("auth: get PIN candidate: %w", err)
+			}
+
+			if row.PinHash == nil || !row.IsActive || !HasRole(row.Role, roles...) {
 				_, _ = VerifyPassword(pin, dummyHash)
 				return ErrInvalidPIN
 			}
-			return fmt.Errorf("auth: get PIN candidate: %w", err)
-		}
 
-		if row.PinHash == nil || !row.IsActive || !HasRole(row.Role, roles...) {
-			_, _ = VerifyPassword(pin, dummyHash)
-			return ErrInvalidPIN
-		}
-
-		now := time.Now()
-		if row.PinLockedUntil != nil && now.Before(*row.PinLockedUntil) {
-			return ErrPINLocked
-		}
-
-		match, err := VerifyPassword(pin, *row.PinHash)
-		if err != nil {
-			return fmt.Errorf("auth: verify PIN: %w", err)
-		}
-
-		if !match {
-			attempts := row.PinFailedAttempts
-			if row.PinLockedUntil != nil {
-				// The previous lockout has expired; start counting again.
-				attempts = 0
+			now := time.Now()
+			if row.PinLockedUntil != nil && now.Before(*row.PinLockedUntil) {
+				return pinLockedError{left: row.PinLockedUntil.Sub(now)}
 			}
-			attempts++
 
-			var lockedUntil *time.Time
-			if attempts >= PINMaxAttempts {
-				until := now.Add(PINLockout)
-				lockedUntil = &until
+			match, err := VerifyPassword(pin, *row.PinHash)
+			if err != nil {
+				return fmt.Errorf("auth: verify PIN: %w", err)
 			}
-			if err := q.SetPINAttempts(ctx, store.SetPINAttemptsParams{
-				FailedAttempts: attempts, LockedUntil: lockedUntil, TenantID: tenantID, ID: userID,
-			}); err != nil {
-				return fmt.Errorf("auth: record failed PIN: %w", err)
+
+			if !match {
+				attempts := row.PinFailedAttempts
+				if row.PinLockedUntil != nil {
+					// The previous lockout has expired; start counting again.
+					attempts = 0
+				}
+				attempts++
+
+				var lockedUntil *time.Time
+				if attempts >= PINMaxAttempts {
+					until := now.Add(PINLockout)
+					lockedUntil = &until
+				}
+				if err := q.SetPINAttempts(ctx, store.SetPINAttemptsParams{
+					FailedAttempts: attempts, LockedUntil: lockedUntil, TenantID: tenantID, ID: userID,
+				}); err != nil {
+					return fmt.Errorf("auth: record failed PIN: %w", err)
+				}
+				// Commit the attempt count; the caller still gets ErrInvalidPIN.
+				failed = true
+				return nil
 			}
-			// Commit the attempt count; the caller still gets ErrInvalidPIN.
-			failed = true
+
+			if row.PinFailedAttempts != 0 || row.PinLockedUntil != nil {
+				if err := q.SetPINAttempts(ctx, store.SetPINAttemptsParams{TenantID: tenantID, ID: userID}); err != nil {
+					return fmt.Errorf("auth: reset PIN attempts: %w", err)
+				}
+			}
+
+			p = Principal{
+				TenantID: tenantID, UserID: row.UserID, FullName: row.FullName, Role: row.Role,
+				SessionVersion: row.SessionVersion,
+			}
 			return nil
-		}
-
-		if row.PinFailedAttempts != 0 || row.PinLockedUntil != nil {
-			if err := q.SetPINAttempts(ctx, store.SetPINAttemptsParams{TenantID: tenantID, ID: userID}); err != nil {
-				return fmt.Errorf("auth: reset PIN attempts: %w", err)
-			}
-		}
-
-		p = Principal{
-			TenantID: tenantID, UserID: row.UserID, FullName: row.FullName, Role: row.Role,
-			SessionVersion: row.SessionVersion,
-		}
-		return nil
+		})
 	})
 	if err != nil {
 		return Principal{}, err

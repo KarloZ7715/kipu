@@ -24,6 +24,7 @@ const (
 	sessionKeyTenantID = "tenant_id"
 	sessionKeyUserID   = "user_id"
 	sessionKeyVersion  = "version"
+	sessionKeyDeviceID = "device_id"
 
 	tenantStatusActive = "active"
 )
@@ -54,6 +55,9 @@ type Principal struct {
 	EnabledModules []string
 	// SessionVersion is the users.session_version a session must have.
 	SessionVersion int32
+	// Device is the trusted device the session is bound to, or nil. Only
+	// Login's caller, DevicePINLogin, and Load set it.
+	Device *DeviceSummary
 }
 
 type principalContextKey struct{}
@@ -83,15 +87,37 @@ func NewSessionManager(sessionStore scs.Store, cookieSecure bool) *scs.SessionMa
 }
 
 // PutSession rotates the session token to prevent fixation and stores only the
-// tenant and user IDs and the session version. Live role and tenant status are always loaded from Postgres.
-func PutSession(ctx context.Context, sm *scs.SessionManager, p Principal) error {
+// tenant and user IDs, the session version, and the trusted device it is bound
+// to, uuid.Nil for none. Live role, tenant, and device state are always loaded
+// from Postgres.
+func PutSession(ctx context.Context, sm *scs.SessionManager, p Principal, deviceID uuid.UUID) error {
 	if err := sm.RenewToken(ctx); err != nil {
 		return fmt.Errorf("auth: renew session token: %w", err)
 	}
 	sm.Put(ctx, sessionKeyTenantID, p.TenantID.String())
 	sm.Put(ctx, sessionKeyUserID, p.UserID.String())
 	sm.Put(ctx, sessionKeyVersion, int(p.SessionVersion))
+	if deviceID == uuid.Nil {
+		UnbindDevice(ctx, sm)
+	} else {
+		sm.Put(ctx, sessionKeyDeviceID, deviceID.String())
+	}
 	return nil
+}
+
+// SessionDeviceID returns the trusted device the active session is bound to, or
+// uuid.Nil.
+func SessionDeviceID(ctx context.Context, sm *scs.SessionManager) uuid.UUID {
+	id, err := uuid.Parse(sm.GetString(ctx, sessionKeyDeviceID))
+	if err != nil {
+		return uuid.Nil
+	}
+	return id
+}
+
+// UnbindDevice keeps the active session but forgets its trusted device.
+func UnbindDevice(ctx context.Context, sm *scs.SessionManager) {
+	sm.Remove(ctx, sessionKeyDeviceID)
 }
 
 // SessionEnded reports whether p's sessions were closed after the active one was
@@ -179,7 +205,10 @@ func loginCandidate(ctx context.Context, db DB, email string) (row store.GetPrin
 
 // Load fetches live user and tenant state for an existing session inside
 // database.WithTenant, rejecting suspended tenants and inactive users immediately.
-func Load(ctx context.Context, db DB, tenantID, userID uuid.UUID) (Principal, error) {
+// deviceID is the trusted device the session is bound to, or uuid.Nil: once it
+// is revoked, the session is rejected. Its expiry is not checked, so that it
+// never interrupts a shift.
+func Load(ctx context.Context, db DB, tenantID, userID, deviceID uuid.UUID) (Principal, error) {
 	if tenantID == uuid.Nil || userID == uuid.Nil {
 		return Principal{}, ErrInvalidCredentials
 	}
@@ -212,6 +241,19 @@ func Load(ctx context.Context, db DB, tenantID, userID uuid.UUID) (Principal, er
 			EnabledModules: row.EnabledModules,
 			SessionVersion: row.SessionVersion,
 		}
+		if deviceID == uuid.Nil {
+			return nil
+		}
+
+		device, ok, err := getDevice(ctx, tx, tenantID, deviceID)
+		if err != nil {
+			return err
+		}
+		if !ok || device.Revoked {
+			return ErrInvalidCredentials
+		}
+		summary := deviceSummary(device)
+		p.Device = &summary
 		return nil
 	})
 	if err != nil {

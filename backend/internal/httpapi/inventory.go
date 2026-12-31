@@ -370,6 +370,8 @@ func mapInventoryError(err error, in string) error {
 		return huma.Error403Forbidden("invalid PIN")
 	case errors.Is(err, auth.ErrPINLocked):
 		return huma.Error429TooManyRequests("too many failed PIN attempts, try again later")
+	case errors.Is(err, auth.ErrLoginBusy):
+		return errPINBusy()
 	default:
 		return huma.Error500InternalServerError("internal server error")
 	}

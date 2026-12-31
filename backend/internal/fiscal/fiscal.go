@@ -28,6 +28,16 @@ func DateOf(instant time.Time) pgtype.Date {
 	return pgtype.Date{Time: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), Valid: true}
 }
 
+// BusinessName returns the legal name of tenantID today. tx must come from
+// database.WithTenant.
+func BusinessName(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) (string, error) {
+	profile, err := ProfileOn(ctx, tx, tenantID, DateOf(time.Now()))
+	if err != nil {
+		return "", err
+	}
+	return profile.LegalName, nil
+}
+
 // ProfileOn returns the fiscal profile of tenantID in force on date, which is
 // the only way purchases, sales, and fiscal documents should resolve it. Dates
 // before the first profile get the first one. tx must come from

@@ -326,7 +326,7 @@ func asPrincipal(ctx context.Context, db database.Beginner, fn func(tx pgx.Tx, p
 		if _, err := store.New(tx).LockTenant(ctx, principal.TenantID); err != nil {
 			return fmt.Errorf("users: lock tenant: %w", err)
 		}
-		current, err := auth.Load(ctx, tx, principal.TenantID, principal.UserID)
+		current, err := auth.Load(ctx, tx, principal.TenantID, principal.UserID, uuid.Nil)
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			return ErrNotAllowed
 		}

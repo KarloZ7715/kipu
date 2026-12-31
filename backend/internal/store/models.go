@@ -430,6 +430,20 @@ type TenantFiscalProfile struct {
 	CorrectionReason    *string
 }
 
+type TrustedDevice struct {
+	TenantID       uuid.UUID
+	ID             uuid.UUID
+	Name           string
+	CashRegisterID *uuid.UUID
+	TokenHash      []byte
+	CreatedBy      uuid.UUID
+	CreatedAt      time.Time
+	LastUsedAt     *time.Time
+	ExpiresAt      time.Time
+	RevokedAt      *time.Time
+	RevokedBy      *uuid.UUID
+}
+
 type User struct {
 	TenantID               uuid.UUID
 	ID                     uuid.UUID

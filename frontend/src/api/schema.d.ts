@@ -4,6 +4,46 @@
  */
 
 export interface paths {
+    "/auth/device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check whether this browser is a trusted device
+         * @description Reads the device cookie, without a session and without changing anything. A trusted device also gets the business name and the cashiers who can log in on it.
+         */
+        get: operations["get-device-status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/device-pin-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Log in as a cashier on a trusted device
+         * @description Logs a cashier in with their PIN on a trusted device, without an email or password, and renews the device for 90 days. After 5 wrong PINs in a row the cashier's PIN is locked for 15 minutes, here and in POST /auth/pin-switch.
+         */
+        post: operations["device-pin-login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -15,7 +55,7 @@ export interface paths {
         put?: never;
         /**
          * Log in with email and password
-         * @description Authenticates a user, establishes an HTTP-only session cookie, and returns the active principal.
+         * @description Authenticates a user, establishes an HTTP-only session cookie, and returns the active principal. On a trusted device of the user's business the session is bound to it and its cookie is renewed; a device cookie that will never work again is removed, and one of another business is left alone.
          */
         post: operations["login"];
         delete?: never;
@@ -459,6 +499,47 @@ export interface paths {
          * @description Deletes a category and sets category_id to null on any products that belonged to it.
          */
         delete: operations["delete-category"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List trusted devices */
+        get: operations["list-devices"];
+        put?: never;
+        /**
+         * Authorize this browser as a trusted device
+         * @description Sets the device cookie and binds the current session to the device. An expired device of this browser is replaced, and one of another business is left as it is. A browser that is already authorized, or a name in use, returns 409.
+         */
+        post: operations["authorize-device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a trusted device
+         * @description Stops trusting the device for good and ends the sessions bound to it. Revoking the device of the current session keeps that session, unbinds it, and removes the device cookie. Revoking it again changes nothing.
+         */
+        post: operations["revoke-device"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1398,6 +1479,30 @@ export interface components {
              */
             type: "adjustment_in" | "adjustment_out" | "writeoff";
         };
+        AuthorizeDeviceInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AuthorizeDeviceInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Active register this computer works as, if it has a fixed one. */
+            cash_register_id?: string | null;
+            /** @description Name to tell the computer apart, 1 to 60 characters once trimmed. */
+            name: string;
+        };
+        AuthorizedDeviceBody: {
+            /** @description Legal name of the business. */
+            business_name: string;
+            /** @description Register of the device, or null when it has none or it is inactive. */
+            cash_register_id: string | null;
+            /** @description Active cashiers with a PIN, ordered by name. */
+            cashiers: components["schemas"]["PINUserBody"][];
+            /** @description Device ID. */
+            id: string;
+            /** @description Device name. */
+            name: string;
+        } | null;
         BatchDisposalBody: {
             /**
              * Format: uri
@@ -2013,6 +2118,96 @@ export interface components {
             id: string;
             /** @description Where the cash comes from. */
             reason: string;
+        };
+        DeviceBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/DeviceBody.json
+             */
+            readonly $schema?: string;
+            /** @description Register of the device, or null without one. */
+            cash_register: components["schemas"]["DeviceRegisterBody"];
+            /**
+             * Format: date-time
+             * @description When it was authorized.
+             */
+            created_at: string;
+            /** @description Who authorized it. */
+            created_by_name: string;
+            /**
+             * Format: date-time
+             * @description When it stops being trusted unless someone logs in on it.
+             */
+            expires_at: string;
+            /** @description Device ID. */
+            id: string;
+            /** @description Whether it is the device of this session. */
+            is_current: boolean;
+            /**
+             * Format: date-time
+             * @description Last login on it since it was authorized, or null.
+             */
+            last_used_at: string | null;
+            /** @description Device name. */
+            name: string;
+            /**
+             * Format: date-time
+             * @description When it was revoked, or null.
+             */
+            revoked_at: string | null;
+            /** @description Who revoked it, or null. */
+            revoked_by_name: string | null;
+            /**
+             * @description Whether cashiers can log in on it.
+             * @enum {string}
+             */
+            status: "active" | "expired" | "revoked";
+        };
+        DeviceListOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/DeviceListOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Devices of the business, newest first. */
+            devices: components["schemas"]["DeviceBody"][];
+        };
+        DevicePINLoginInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/DevicePINLoginInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description The cashier's 4 to 6 digit PIN. */
+            pin: string;
+            /** @description Cashier to log in as, from GET /auth/device. */
+            user_id: string;
+        };
+        DeviceRegisterBody: {
+            /** @description Short code, unique in the business. */
+            code: string;
+            /** @description Cash register ID. */
+            id: string;
+            /** @description Display name. */
+            name: string;
+        } | null;
+        DeviceStatusOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/DeviceStatusOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description The trusted device when the status is authorized, else null. */
+            device: components["schemas"]["AuthorizedDeviceBody"];
+            /**
+             * @description What the device cookie of this browser is worth.
+             * @enum {string}
+             */
+            status: "none" | "authorized" | "expired" | "revoked";
         };
         DigitalPaymentBody: {
             /**
@@ -3113,6 +3308,8 @@ export interface components {
              * @example https://example.com/schemas/PrincipalBody.json
              */
             readonly $schema?: string;
+            /** @description Trusted device the session is bound to, or null. */
+            device: components["schemas"]["PrincipalDeviceBody"];
             /** @description Optional modules enabled for the business, such as lots. */
             enabled_modules: string[];
             /** @description User display name. */
@@ -3127,6 +3324,14 @@ export interface components {
             /** @description Authenticated user ID. */
             user_id: string;
         };
+        PrincipalDeviceBody: {
+            /** @description Register of the device, or null when it has none or it is inactive. */
+            cash_register_id: string | null;
+            /** @description Device ID. */
+            id: string;
+            /** @description Device name. */
+            name: string;
+        } | null;
         ProductBatchBody: {
             /** @description Average cost per base unit in pesos (6-decimal string), omitted for roles that cannot view costs. */
             avg_cost?: string;
@@ -4862,12 +5067,147 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "get-device-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                /** @description Token of this browser, when it is a trusted device. */
+                kipu_device?: string;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceStatusOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "device-pin-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                /** @description Token of this trusted device. */
+                kipu_device?: string;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevicePINLoginInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrincipalBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     login: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
+            cookie?: {
+                /** @description Token of this browser, when it is a trusted device. */
+                kipu_device?: string;
+            };
         };
         requestBody: {
             content: {
@@ -4878,6 +5218,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5172,6 +5513,15 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5915,6 +6265,139 @@ export interface operations {
             };
             /** @description Error */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceListOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "authorize-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                /** @description Token this browser already has, if any. */
+                kipu_device?: string;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorizeDeviceInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "revoke-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

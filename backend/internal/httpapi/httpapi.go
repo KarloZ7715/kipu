@@ -86,6 +86,7 @@ func newAPI(db auth.DB, sessions *scs.SessionManager, opts ...Option) (huma.API,
 	registerHealth(api)
 	registerAuth(api, db, sessions, o.passwordGate, newLoginLimiter(o.loginLimits, o.now))
 	registerPIN(api, db, sessions)
+	registerDevices(api, db, sessions, newLoginLimiter(deviceLoginLimits, o.now))
 	registerCatalog(api, db)
 	registerCatalogImport(api, db)
 	registerPOS(api, db)

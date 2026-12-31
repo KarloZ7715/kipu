@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestPasswordGateReleasesSlots(t *testing.T) {
@@ -85,5 +87,21 @@ func TestPasswordGateHash(t *testing.T) {
 	err = CompletePasswordSetup(t.Context(), nil, gate, "ana@example.com", "token", "too-short")
 	if !errors.Is(err, ErrPasswordLength) {
 		t.Errorf("CompletePasswordSetup() with a short password = %v, want ErrPasswordLength", err)
+	}
+}
+
+// A nil database shows that a PIN check waits for its slot before it takes a
+// connection.
+func TestPINChecksWaitForASlotBeforeTheDatabase(t *testing.T) {
+	for range cap(pinGate.slots) {
+		pinGate.slots <- struct{}{}
+		defer func() { <-pinGate.slots }()
+	}
+
+	if _, err := SwitchByPIN(t.Context(), nil, uuid.New(), uuid.New(), "4821"); !errors.Is(err, ErrLoginBusy) {
+		t.Errorf("SwitchByPIN() with every slot taken = %v, want ErrLoginBusy", err)
+	}
+	if _, err := ApproveByPIN(t.Context(), nil, uuid.New(), uuid.New(), "482159"); !errors.Is(err, ErrLoginBusy) {
+		t.Errorf("ApproveByPIN() with every slot taken = %v, want ErrLoginBusy", err)
 	}
 }

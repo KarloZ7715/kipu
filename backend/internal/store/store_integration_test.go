@@ -97,6 +97,9 @@ type seededUser struct {
 	// registerID and sessionID are set after seedCash.
 	registerID uuid.UUID
 	sessionID  uuid.UUID
+	// deviceID and deviceHash are set after seedDevice.
+	deviceID   uuid.UUID
+	deviceHash [32]byte
 }
 
 // seedUser creates a tenant, a location, and an owner with the given email,
