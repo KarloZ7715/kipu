@@ -95,6 +95,7 @@ func newAPI(db auth.DB, sessions *scs.SessionManager, opts ...Option) (huma.API,
 	registerCash(api, db)
 	registerSales(api, db)
 	registerDiscounts(api, db)
+	registerReports(api, db)
 	registerUsers(api, db)
 
 	handler := withClientIP(o.trustedProxies, sessions.LoadAndSave(cleanupMultipart(mux)))
