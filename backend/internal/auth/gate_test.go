@@ -37,3 +37,53 @@ func TestPasswordGateReleasesSlots(t *testing.T) {
 		}
 	})
 }
+
+func TestPasswordGateDo(t *testing.T) {
+	gate := NewPasswordGate(1, time.Millisecond, nil)
+	failed := errors.New("failed")
+
+	err := gate.Do(t.Context(), func() error {
+		inner := gate.Do(t.Context(), func() error {
+			t.Error("fn ran without a free slot")
+			return nil
+		})
+		if !errors.Is(inner, ErrLoginBusy) {
+			t.Errorf("Do() on a saturated gate = %v, want ErrLoginBusy", inner)
+		}
+		return failed
+	})
+	if !errors.Is(err, failed) {
+		t.Fatalf("Do() error = %v, want the error of fn", err)
+	}
+	if got := len(gate.slots); got != 0 {
+		t.Fatalf("%d slots are taken after an error, want 0", got)
+	}
+}
+
+func TestPasswordGateHash(t *testing.T) {
+	const password = "a-long-new-password"
+	gate := NewPasswordGate(1, time.Millisecond, nil)
+
+	hash, err := gate.Hash(t.Context(), password)
+	if err != nil {
+		t.Fatalf("Hash() error = %v", err)
+	}
+	if ok, err := VerifyPassword(password, hash); !ok || err != nil {
+		t.Fatalf("VerifyPassword() = %v, %v for the hash of Hash()", ok, err)
+	}
+
+	gate.slots <- struct{}{}
+	if _, err := gate.Hash(t.Context(), password); !errors.Is(err, ErrLoginBusy) {
+		t.Fatalf("Hash() on a saturated gate = %v, want ErrLoginBusy", err)
+	}
+
+	// A nil database shows that neither call gets as far as the lookup.
+	err = CompletePasswordSetup(t.Context(), nil, gate, "ana@example.com", "token", password)
+	if !errors.Is(err, ErrLoginBusy) {
+		t.Errorf("CompletePasswordSetup() on a saturated gate = %v, want ErrLoginBusy", err)
+	}
+	err = CompletePasswordSetup(t.Context(), nil, gate, "ana@example.com", "token", "too-short")
+	if !errors.Is(err, ErrPasswordLength) {
+		t.Errorf("CompletePasswordSetup() with a short password = %v, want ErrPasswordLength", err)
+	}
+}
