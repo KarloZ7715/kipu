@@ -21,6 +21,7 @@ import {
   monthSoFar,
   monthStart,
   periodTitle,
+  returnsCount,
   type SalesBucket,
   salesBuckets,
   salesCount,
@@ -50,7 +51,7 @@ const salesQuery = (from: string, to: string) => ({
 })
 
 function Summary() {
-  const { today, period, update } = usePeriod()
+  const { today, period, dates, update } = usePeriod()
   const month = useQuery(salesQuery(monthStart(today), today))
   const sales = useQuery({
     ...salesQuery(period?.from ?? '', period?.to ?? ''),
@@ -90,7 +91,7 @@ function Summary() {
           {period ? periodTitle(period) : 'Ventas del periodo'}
         </h2>
         <ReportActions
-          period={period}
+          dates={dates}
           onPeriod={(from, to) => update({ date_from: from, date_to: to })}
           fileUrl={period && data && !empty ? reportFileUrl('sales', period) : null}
         />
@@ -285,7 +286,7 @@ const COLUMNS: { label: string; value: (f: SalesFigures) => string }[] = [
     label: 'Devoluciones',
     value: (f) => f.return_count.toLocaleString('es-CO'),
   },
-  { label: 'Vendido', value: (f) => wholeCop(f.total_cents) },
+  { label: 'Total', value: (f) => wholeCop(f.total_cents) },
   { label: 'Impuestos', value: (f) => wholeCop(f.total_cents - f.net_cents) },
   { label: 'Costo', value: (f) => wholeCop(f.cost_cents) },
   { label: 'Utilidad bruta', value: (f) => wholeCop(f.profit_cents) },
@@ -362,15 +363,49 @@ function Details({
           <li key={bucket.key} className="flex flex-col gap-1 px-4 py-3">
             <p className="flex flex-wrap justify-between gap-x-3 text-sm font-semibold tabular-nums">
               <span>{bucket.label}</span>
-              <span>{wholeCop(bucket.total_cents)}</span>
+              <span>
+                <span className="sr-only">Total </span>
+                {wholeCop(bucket.total_cents)}
+              </span>
             </p>
             <p className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground tabular-nums">
-              <span>{salesCount(bucket.sale_count)}</span>
-              <span>Utilidad {wholeCop(bucket.profit_cents)}</span>
+              <span>
+                {salesCount(bucket.sale_count)}
+                {bucket.return_count > 0 &&
+                  ` · ${returnsCount(bucket.return_count)}`}
+              </span>
+              <span
+                className={cn(bucket.profit_cents < 0 && 'text-destructive')}
+              >
+                Utilidad {wholeCop(bucket.profit_cents)}
+              </span>
             </p>
           </li>
         ))}
       </ul>
+      <section className="border-t border-border bg-background/60 px-4 py-3 lg:hidden">
+        <h3 className="text-sm font-bold">Total del periodo</h3>
+        <dl className="mt-2 flex flex-col gap-1 text-sm">
+          {COLUMNS.filter(
+            ({ label }) =>
+              label !== 'Devoluciones' || totals.return_count > 0,
+          ).map(({ label, value }) => (
+            <div key={label} className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd
+                className={cn(
+                  'font-semibold tabular-nums',
+                  label === 'Utilidad bruta' &&
+                    totals.profit_cents < 0 &&
+                    'text-destructive',
+                )}
+              >
+                {value(totals)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
     </div>
   )
 }

@@ -27,19 +27,48 @@ const SORTS: { value: ProductSort; param: string; label: string }[] = [
 const loses = (row: ProductSales) => row.profit_cents < 0
 const marginOf = (row: ProductSales) =>
   margin(row.profit_cents, row.net_cents) ?? '—'
+const SOLD: Column<ProductSales> = {
+  label: 'Vendido',
+  value: (row) => stockLabel(row.quantity, row.base_unit),
+}
+const NET: Column<ProductSales> = {
+  label: 'Sin impuestos',
+  value: (row) => wholeCop(row.net_cents),
+}
+const COST: Column<ProductSales> = {
+  label: 'Costo',
+  value: (row) => wholeCop(row.cost_cents),
+}
 const PROFIT: Column<ProductSales> = {
   label: 'Utilidad bruta',
   value: (row) => wholeCop(row.profit_cents),
   bad: loses,
   strong: true,
 }
-const COLUMNS: Column<ProductSales>[] = [
-  { label: 'Vendido', value: (row) => stockLabel(row.quantity, row.base_unit) },
-  { label: 'Sin impuestos', value: (row) => wholeCop(row.net_cents) },
-  { label: 'Costo', value: (row) => wholeCop(row.cost_cents) },
-  PROFIT,
-  { label: 'Margen', value: marginOf, bad: loses },
-  { label: 'Quedan', value: (row) => stockLabel(row.on_hand, row.base_unit) },
+const MARGIN: Column<ProductSales> = {
+  label: 'Margen',
+  value: marginOf,
+  bad: loses,
+}
+const ON_HAND: Column<ProductSales> = {
+  label: 'Quedan',
+  value: (row) => stockLabel(row.on_hand, row.base_unit),
+}
+const COLUMNS = [SOLD, NET, COST, PROFIT, MARGIN, ON_HAND]
+
+type Metric = Column<ProductSales> & {
+  shortLabel: string
+  /** The order this figure answers to, when the list can be sorted by it. */
+  sort?: ProductSort
+}
+// On narrow screens the figure of the order stands beside the name.
+const METRICS: Metric[] = [
+  { ...SOLD, shortLabel: 'Vendidos', sort: 'quantity' },
+  { ...NET, shortLabel: 'Ingresos', sort: 'net' },
+  { ...PROFIT, shortLabel: 'Utilidad', sort: 'profit' },
+  { ...COST, shortLabel: 'Costo' },
+  { ...MARGIN, shortLabel: 'Margen' },
+  { ...ON_HAND, shortLabel: 'Quedan' },
 ]
 
 export function ProductsReportPage() {
@@ -51,7 +80,7 @@ export function ProductsReportPage() {
 }
 
 function Products() {
-  const { params, period, page, update } = usePeriod()
+  const { params, period, dates, page, update } = usePeriod()
   const sort = SORTS.find((s) => s.param === params.get('orden')) ?? SORTS[0]
   const query = useQuery({
     queryKey: ['reports', 'products', period, sort.value, page],
@@ -63,6 +92,7 @@ function Products() {
     retry: false,
   })
   useReportError(query.error)
+  const main = METRICS.find((metric) => metric.sort === sort.value)!
 
   return (
     <ReportPage
@@ -70,7 +100,7 @@ function Products() {
       description="Lo que vendió cada producto, menos lo que devolvieron."
       actions={
         <ReportActions
-          period={period}
+          dates={dates}
           onPeriod={(from, to) =>
             update({ date_from: from, date_to: to, page: null })
           }
@@ -121,14 +151,18 @@ function Products() {
             caption="Productos vendidos en el periodo"
             rows={rows}
             columns={COLUMNS}
-            main={PROFIT}
+            main={main}
             details={(row) => (
-              <>
-                <span>Vendido {stockLabel(row.quantity, row.base_unit)}</span>
-                <span className={cn(loses(row) && 'text-destructive')}>
-                  Margen {marginOf(row)}
-                </span>
-              </>
+              <span className="grid w-full grid-cols-2 gap-x-3">
+                {METRICS.filter((metric) => metric !== main).map((metric) => (
+                  <span
+                    key={metric.label}
+                    className={cn(metric.bad?.(row) && 'text-destructive')}
+                  >
+                    {metric.shortLabel} {metric.value(row)}
+                  </span>
+                ))}
+              </span>
             )}
           />
         )}

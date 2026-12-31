@@ -39,7 +39,7 @@ export function UnsoldReportPage() {
 }
 
 function Unsold() {
-  const { period, page, update } = usePeriod()
+  const { period, dates, page, update } = usePeriod()
   const query = useQuery({
     queryKey: ['reports', 'unsold', period, page],
     queryFn: () => getUnsoldProducts(period!, paging(page)),
@@ -57,7 +57,7 @@ function Unsold() {
       description="Productos con existencias que nadie compró en este periodo."
       actions={
         <ReportActions
-          period={period}
+          dates={dates}
           onPeriod={(from, to) =>
             update({ date_from: from, date_to: to, page: null })
           }

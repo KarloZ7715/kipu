@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest'
+import { getDateFilterLabel } from '@/lib/kardex'
 import {
   axisTicks,
   compactCop,
+  filterDates,
   labelIndexes,
   margin,
   periodTitle,
   readPeriod,
+  returnsCount,
   type SalesDay,
   salesBuckets,
   stockLabel,
   wholeCop,
+  withPeriod,
 } from '@/lib/reports'
 
 const TODAY = '2026-12-30'
@@ -37,6 +41,58 @@ describe('readPeriod', () => {
   it('ignores a date that does not exist', () => {
     expect(period('date_from=2026-02-30')).toEqual({ from: '2026-12-01', to: TODAY })
   })
+})
+
+describe('filterDates', () => {
+  const dates = (query: string) => filterDates(new URLSearchParams(query), TODAY)
+
+  it('shows the period when it is valid', () => {
+    expect(dates('date_from=2026-11-15')).toEqual({ from: '2026-11-15', to: TODAY })
+  })
+
+  it('keeps the dates of an invalid range as they were written', () => {
+    expect(dates('date_from=2026-12-02&date_to=2026-12-01')).toEqual({
+      from: '2026-12-02',
+      to: '2026-12-01',
+    })
+    expect(dates('date_from=2027-01-05')).toEqual({ from: '2027-01-05', to: '' })
+  })
+})
+
+describe('the date filter label without "all dates"', () => {
+  const label = (from: string, to: string) =>
+    getDateFilterLabel(from, to, TODAY, false)
+
+  it('never says all dates', () => {
+    expect(label('', '')).toBe('Elegir fechas')
+    expect(getDateFilterLabel('', '', TODAY)).toBe('Todas las fechas')
+  })
+
+  it('names a partial or backwards range', () => {
+    expect(label('2027-01-05', '')).toMatch(/^Desde el 5 ene/)
+    expect(label('', '2026-12-01')).toMatch(/^Hasta el 1 dic/)
+    expect(label('2026-12-02', '2026-12-01')).toMatch(/^2 dic.* al 1 dic/)
+  })
+
+  it('shows the years of a range across them', () => {
+    expect(label('2025-01-01', '2026-12-01')).toBe('1 ene 2025 al 1 dic 2026')
+  })
+})
+
+it('keeps only the period between reports', () => {
+  const search = '?date_from=2026-11-01&date_to=2026-11-30&page=3&orden=ingresos'
+  expect(withPeriod('/reportes/sin-ventas', search)).toBe(
+    '/reportes/sin-ventas?date_from=2026-11-01&date_to=2026-11-30',
+  )
+  expect(withPeriod('/reportes', '?date_to=2026-11-30')).toBe(
+    '/reportes?date_to=2026-11-30',
+  )
+  expect(withPeriod('/reportes/productos', '?page=2')).toBe('/reportes/productos')
+})
+
+it('counts returns', () => {
+  expect(returnsCount(1)).toBe('1 devolución')
+  expect(returnsCount(1_200)).toBe('1.200 devoluciones')
 })
 
 it('names a period', () => {
@@ -117,6 +173,11 @@ it('shows whole pesos', () => {
   expect(wholeCop(2_513_865)).toBe('$ 25.139')
   expect(wholeCop(-2_513_865)).toBe('-$ 25.139')
   expect(wholeCop(-20)).toBe('$ 0')
+  // Half a peso rounds away from zero on both sides.
+  expect(wholeCop(2_513_850)).toBe('$ 25.139')
+  expect(wholeCop(-2_513_850)).toBe('-$ 25.139')
+  expect(wholeCop(-50)).toBe('-$ 1')
+  expect(wholeCop(-49)).toBe('$ 0')
 })
 
 it('spreads the labels of an axis', () => {

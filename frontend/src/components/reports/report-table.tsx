@@ -31,8 +31,11 @@ export function ReportTable<T extends ProductRow>({
   rows: T[]
   columns: Column<T>[]
   badge?: (row: T) => ReactNode
-  /** The column that stands beside the name on narrow screens. */
-  main: Column<T>
+  /**
+   * The column that stands beside the name on narrow screens. A short label
+   * shows under the figure; without one only screen readers get the label.
+   */
+  main: Column<T> & { shortLabel?: string }
   details: (row: T) => ReactNode
 }) {
   const name = (row: T) => (
@@ -97,14 +100,24 @@ export function ReportTable<T extends ProductRow>({
           <li key={row.product_id} className="flex flex-col gap-1 px-4 py-3">
             <div className="flex items-start justify-between gap-3 text-sm">
               {name(row)}
-              <span
-                className={cn(
-                  'shrink-0 font-semibold tabular-nums',
-                  tone(main, row),
+              <p className="shrink-0 text-right">
+                {!main.shortLabel && (
+                  <span className="sr-only">{main.label}: </span>
                 )}
-              >
-                {main.value(row)}
-              </span>
+                <span
+                  className={cn(
+                    'block font-semibold tabular-nums',
+                    tone(main, row),
+                  )}
+                >
+                  {main.value(row)}
+                </span>
+                {main.shortLabel && (
+                  <span className="block text-[11px] text-muted-foreground">
+                    {main.shortLabel}
+                  </span>
+                )}
+              </p>
             </div>
             <p className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground tabular-nums">
               {details(row)}

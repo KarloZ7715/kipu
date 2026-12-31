@@ -68,12 +68,12 @@ export function ReportGate({
 }
 
 export function ReportActions({
-  period,
+  dates,
   onPeriod,
   fileUrl,
 }: {
-  /** Undefined when the report is of today only; null when it is not valid. */
-  period?: Period | null
+  /** Undefined when the report is of today only. */
+  dates?: Period
   onPeriod?: (from: string, to: string) => void
   /** Null when there is nothing to download. */
   fileUrl: string | null
@@ -88,8 +88,8 @@ export function ReportActions({
     <div className="flex gap-2 max-sm:w-full max-sm:[&>*]:flex-1">
       {onPeriod && (
         <DateFilter
-          from={period?.from ?? ''}
-          to={period?.to ?? ''}
+          from={dates?.from ?? ''}
+          to={dates?.to ?? ''}
           allDates={false}
           onChange={onPeriod}
         />

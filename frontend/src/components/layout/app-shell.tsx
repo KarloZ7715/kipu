@@ -42,6 +42,7 @@ import { alertsBadge } from '@/lib/lots'
 import { hasPendingCarts, wipeCarts } from '@/lib/pos-cart-store'
 import { wipeSnapshots } from '@/lib/pos-catalog-db'
 import { clearAllDrafts } from '@/lib/purchase-draft'
+import { withPeriod } from '@/lib/reports'
 import type { Role } from '@/lib/roles'
 import type { Principal } from '@/providers/auth-provider'
 import { getStockAlerts } from '@/providers/inventory-provider'
@@ -168,7 +169,7 @@ function Underline() {
 }
 
 export function AppShell() {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const { data: user } = useGetIdentity<Principal>()
   const { mutate: logout, isPending: isLoggingOut } = useLogout({
     mutationOptions: { networkMode: 'always' },
@@ -222,6 +223,9 @@ export function AppShell() {
           (item) => pathname.startsWith(item.prefix) && allows(item.roles),
         )
   const items = section?.items.filter((item) => allows(item.roles)) ?? []
+  // Moving between reports keeps the period being looked at.
+  const linkTo = (to: string) =>
+    section?.prefix === '/reportes' ? withPeriod(to, search) : to
 
   // Read once per visit and after stock writes; never polled.
   const alerts = useQuery({
@@ -251,11 +255,11 @@ export function AppShell() {
     : pathname.startsWith('/caja')
     ? 'Cuenta el efectivo antes de cerrar: el conteo queda fijo y no se puede corregir.'
     : pathname.startsWith('/reportes/productos')
-    ? 'Si el margen sale en rojo, lo vendiste por debajo de lo que te costó.'
+    ? 'Si el margen sale en rojo, hubo ventas por debajo del costo o devoluciones en el periodo.'
     : pathname.startsWith('/reportes/sin-ventas')
     ? 'Primero los que tienen más plata quieta. Una promoción puede ayudarte a sacarlos.'
     : pathname.startsWith('/reportes/inventario')
-    ? 'El inventario en negativo son ventas sin entrada registrada. Revisa si falta una compra.'
+    ? 'Las existencias en negativo son ventas sin una entrada registrada. Revisa si falta una compra.'
     : pathname.startsWith('/reportes')
     ? 'Una devolución cuenta el día en que se hizo, así los días pasados no cambian.'
     : pathname.startsWith('/inventario')
@@ -381,7 +385,12 @@ export function AppShell() {
                 className="flex w-44 flex-col gap-1"
               >
                 {items.map(({ icon: Icon, label, to, end }) => (
-                  <NavLink key={to} to={to} end={end} className="nav-item">
+                  <NavLink
+                    key={to}
+                    to={linkTo(to)}
+                    end={end}
+                    className="nav-item"
+                  >
                     {({ isActive }) => (
                       <>
                         <NavCord />
@@ -420,7 +429,7 @@ export function AppShell() {
               {items.map(({ to, label, end }) => (
                 <NavLink
                   key={to}
-                  to={to}
+                  to={linkTo(to)}
                   end={end}
                   className={({ isActive }) =>
                     isActive

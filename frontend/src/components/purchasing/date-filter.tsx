@@ -48,7 +48,9 @@ export function DateFilter({
         className="kx-pick-btn"
         data-on={from || to ? '' : undefined}
       >
-        <span>{current?.label ?? getDateFilterLabel(from, to, today)}</span>
+        <span>
+          {current?.label ?? getDateFilterLabel(from, to, today, allDates)}
+        </span>
         <ChevronDownIcon
           className="size-3.5 text-muted-foreground"
           aria-hidden="true"

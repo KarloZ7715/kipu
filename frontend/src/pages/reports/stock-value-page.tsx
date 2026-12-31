@@ -21,13 +21,10 @@ import {
   type StockValue,
 } from '@/providers/reports-provider'
 
-// A product may have stock in one place and be below zero in another.
-const valueOf = (row: ProductStock) => row.value_cents + row.negative_cents
 const isNegative = (row: ProductStock) => row.on_hand.startsWith('-')
 const VALUE: Column<ProductStock> = {
   label: 'Valor al costo',
-  value: (row) => wholeCop(valueOf(row)),
-  bad: (row) => valueOf(row) < 0,
+  value: (row) => wholeCop(row.value_cents),
   strong: true,
 }
 const COLUMNS: Column<ProductStock>[] = [
@@ -105,8 +102,16 @@ function Stock() {
                     {wholeCop(row.expired_cents)} vencidos
                   </Badge>
                 )}
-                {isNegative(row) && (
-                  <Badge variant="destructive">Negativo</Badge>
+                {/* A product may have stock in one place and be below zero
+                    in another. That cost is not part of its value. */}
+                {row.negative_cents < 0 ? (
+                  <Badge variant="destructive" className="tabular-nums">
+                    En negativo {wholeCop(row.negative_cents)}
+                  </Badge>
+                ) : (
+                  isNegative(row) && (
+                    <Badge variant="destructive">Negativo</Badge>
+                  )
                 )}
               </>
             )}

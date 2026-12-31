@@ -2,7 +2,7 @@ import { useOnError } from '@refinedev/core'
 import { useEffect } from 'react'
 import { useSearchParams } from 'react-router'
 import { todayInColombia } from '@/lib/dates'
-import { readPeriod } from '@/lib/reports'
+import { filterDates, readPeriod } from '@/lib/reports'
 
 /** The period of the page, kept in its URL. */
 export function usePeriod() {
@@ -21,7 +21,14 @@ export function usePeriod() {
       { replace: true },
     )
   const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1)
-  return { params, today, period: readPeriod(params, today), page, update }
+  return {
+    params,
+    today,
+    period: readPeriod(params, today),
+    dates: filterDates(params, today),
+    page,
+    update,
+  }
 }
 
 /** Reports a failed query to the app, which ends an expired session. */

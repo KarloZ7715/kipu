@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useElementWidth } from '@/hooks/use-element-width'
 import {
   axisTicks,
@@ -29,6 +29,16 @@ function barPath(x: number, width: number, zero: number, end: number): string {
 export function SalesChart({ buckets }: { buckets: SalesBucket[] }) {
   const [ref, width] = useElementWidth<HTMLDivElement>()
   const [active, setActive] = useState<number | null>(null)
+  // A finger has no hover: its taps open and close the tooltip.
+  const tapped = useRef(false)
+  useEffect(() => {
+    if (active === null) return
+    const dismiss = (e: PointerEvent) => {
+      if (!(e.target as Element).closest('[data-sales-chart]')) setActive(null)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [active])
   const ticks = axisTicks(buckets.map((b) => b.total_cents))
   const low = ticks[0]
   const high = ticks.at(-1)!
@@ -47,8 +57,12 @@ export function SalesChart({ buckets }: { buckets: SalesBucket[] }) {
     <div
       ref={ref}
       aria-hidden="true"
+      data-sales-chart=""
       className="relative touch-pan-y"
-      onPointerLeave={() => setActive(null)}
+      onPointerLeave={(e) => {
+        // A lifted finger also leaves, and must not take the tooltip along.
+        if (e.pointerType === 'mouse') setActive(null)
+      }}
     >
       {width > 0 && (
         <svg
@@ -112,8 +126,18 @@ export function SalesChart({ buckets }: { buckets: SalesBucket[] }) {
                   width={slot}
                   height={HEIGHT}
                   fill="transparent"
-                  onPointerEnter={() => setActive(i)}
-                  onPointerDown={() => setActive(i)}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === 'mouse') setActive(i)
+                  }}
+                  onPointerDown={(e) => {
+                    tapped.current = e.pointerType !== 'mouse'
+                  }}
+                  // A click, unlike a press, does not come from scrolling.
+                  onClick={() =>
+                    setActive((current) =>
+                      tapped.current && current === i ? null : i,
+                    )
+                  }
                 />
               </g>
             )

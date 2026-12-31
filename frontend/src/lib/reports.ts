@@ -30,6 +30,31 @@ export function readPeriod(params: URLSearchParams, today: string): Period | nul
   return days >= 1 && days <= MAX_DAYS ? { from: start, to: end } : null
 }
 
+/**
+ * What the date filter shows: the period, or the dates of the URL as they are
+ * when they are not a valid one, so they can be corrected.
+ */
+export function filterDates(params: URLSearchParams, today: string): Period {
+  return (
+    readPeriod(params, today) ?? {
+      from: parseValidCalendarDate(params.get('date_from')),
+      to: parseValidCalendarDate(params.get('date_to')),
+    }
+  )
+}
+
+/** A link to another report that keeps the dates of the current URL. */
+export function withPeriod(path: string, search: string): string {
+  const current = new URLSearchParams(search)
+  const kept = new URLSearchParams()
+  for (const key of ['date_from', 'date_to']) {
+    const value = current.get(key)
+    if (value) kept.set(key, value)
+  }
+  const query = kept.toString()
+  return query ? `${path}?${query}` : path
+}
+
 const format = (options: Intl.DateTimeFormatOptions) => {
   const formatter = new Intl.DateTimeFormat('es-CO', {
     timeZone: 'UTC',
@@ -127,9 +152,12 @@ export function axisTicks(amounts: number[], wanted = 3): number[] {
   return ticks
 }
 
-/** An amount in whole pesos. The files keep the cents. */
+/**
+ * An amount in whole pesos, with halves rounded away from zero. The files keep
+ * the cents.
+ */
 export const wholeCop = (cents: number) =>
-  formatCop(Math.round(cents / 100) * 100 || 0)
+  formatCop(Math.sign(cents) * Math.round(Math.abs(cents) / 100) * 100 || 0)
 
 /** Cents as "$ 900 mil" or "$ 1,2 M", for an axis. */
 export function compactCop(cents: number): string {
@@ -162,6 +190,9 @@ export const monthStart = (day: string) => `${day.slice(0, 7)}-01`
 
 export const salesCount = (count: number) =>
   `${count.toLocaleString('es-CO')} ${count === 1 ? 'venta' : 'ventas'}`
+
+export const returnsCount = (count: number) =>
+  `${count.toLocaleString('es-CO')} ${count === 1 ? 'devolución' : 'devoluciones'}`
 
 export const PAGE_SIZE = 50
 
