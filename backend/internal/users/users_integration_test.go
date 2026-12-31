@@ -77,7 +77,7 @@ func TestSimultaneousUserChanges(t *testing.T) {
 	}
 	setPassword := func(t *testing.T, email string, setup auth.PasswordSetup) {
 		t.Helper()
-		if err := auth.CompletePasswordSetup(ctx, pool, email, setup.Token, "a-long-new-password"); err != nil {
+		if err := auth.CompletePasswordSetup(ctx, pool, auth.NewPasswordGate(0, 0, nil), email, setup.Token, "a-long-new-password"); err != nil {
 			t.Fatalf("CompletePasswordSetup() error = %v", err)
 		}
 	}

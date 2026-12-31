@@ -35,7 +35,8 @@ func WithLoginLimits(limits LoginLimits) Option {
 	return func(o *options) { o.loginLimits = limits }
 }
 
-// WithPasswordGate changes how many logins verify passwords at once.
+// WithPasswordGate changes how many requests hash passwords at once on login
+// and password setup.
 func WithPasswordGate(gate *auth.PasswordGate) Option {
 	return func(o *options) { o.passwordGate = gate }
 }

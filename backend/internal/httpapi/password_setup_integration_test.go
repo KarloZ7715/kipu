@@ -46,6 +46,25 @@ func execAs(ctx context.Context, t *testing.T, tx pgx.Tx, tenantID uuid.UUID, sq
 	}
 }
 
+// TestPasswordSetupWaitsForAPasswordSlot needs no database: a setup that cannot
+// hash is turned away before the access is looked up.
+func TestPasswordSetupWaitsForAPasswordSlot(t *testing.T) {
+	gate := auth.NewPasswordGate(1, time.Millisecond, nil)
+	h := httpapi.New(nil, auth.NewSessionManager(scs.New().Store, true), httpapi.WithPasswordGate(gate))
+	body := map[string]string{"email": "ana@example.com", "token": "token", "password": "a-long-new-password"}
+
+	if err := gate.Do(t.Context(), func() error {
+		rec := doJSON(t, h, http.MethodPost, "/auth/password-setup", body, nil, nil)
+		wantStatus(t, rec, http.StatusServiceUnavailable)
+		if got := rec.Header().Get("Retry-After"); got != "1" {
+			t.Errorf("Retry-After = %q, want 1", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+}
+
 func TestPasswordSetup(t *testing.T) {
 	const password = "a-long-new-password"
 

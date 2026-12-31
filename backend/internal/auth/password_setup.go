@@ -137,13 +137,14 @@ func RenewUserPasswordSetup(ctx context.Context, tx pgx.Tx, tenantID, userID uui
 	return setup, nil
 }
 
-// CompletePasswordSetup spends the access of email and sets its password.
-func CompletePasswordSetup(ctx context.Context, db DB, email, token, password string) error {
+// CompletePasswordSetup spends the access of email and sets its password. It
+// returns ErrLoginBusy when gate has no free slot to hash it.
+func CompletePasswordSetup(ctx context.Context, db DB, gate *PasswordGate, email, token, password string) error {
 	if n := utf8.RuneCountInString(password); n < MinPasswordLength || n > MaxPasswordLength {
 		return ErrPasswordLength
 	}
 	// Hashed before the lookup, so an unknown email takes as long as a known one.
-	hash, err := HashPassword(password)
+	hash, err := gate.Hash(ctx, password)
 	if err != nil {
 		return err
 	}
