@@ -5,6 +5,8 @@
 - Before opening a PR, run the checks in `.github/workflows/ci.yml` for each area you touched (`backend/`, `frontend/`, `docker/`).
 - `go test -race` requires cgo; on Windows without a C toolchain, run `go test ./...` locally and let Linux CI cover `-race`.
 - CI pins `golangci-lint` v2 (see `.github/workflows/ci.yml`); a different local version may report different issues.
+- Sale pricing exists twice, in `backend/internal/pos/pricing.go` and `frontend/src/lib/pos-math.ts`: change both together, and add the case to `backend/internal/pos/testdata/pricing_cases.json`, which runs against the two.
+- After changing the sale, cash register, or return screens, run `pnpm --dir frontend test:e2e` (see `CONTRIBUTING.md`). Keep its retries at 0: a sale that fails once is a bug.
 - After changing Huma operations, start the API, run `pnpm --dir frontend api:types`, and commit `frontend/src/api/schema.d.ts`; CI does not catch a stale schema.
 
 ## Database

@@ -1,5 +1,6 @@
 // Exact port of backend/internal/pos/pricing.go. The server recomputes every
-// sale and rejects another total, so change both together.
+// sale and rejects another total, so change both together. The cases in
+// backend/internal/pos/testdata/pricing_cases.json run against the two.
 import { mulDivHalfUp, type TaxType } from '@/lib/money'
 
 export { mulDivHalfUp }

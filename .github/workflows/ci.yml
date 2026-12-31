@@ -13,6 +13,10 @@ concurrency:
   # Superseded PR runs are canceled; every main run completes.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  GOOSE_VERSION: v3.30.2
+  GOOSE_SHA256: 82d5818c1f33a28396822ce6bbaa18d05ee1c4591ed4b2257a2395743f2d12b5
+
 jobs:
   backend:
     name: Backend
@@ -88,8 +92,6 @@ jobs:
     name: Database
     runs-on: ubuntu-latest
     env:
-      GOOSE_VERSION: v3.30.2
-      GOOSE_SHA256: 82d5818c1f33a28396822ce6bbaa18d05ee1c4591ed4b2257a2395743f2d12b5
       MIGRATOR_DATABASE_URL: postgres://kipu_migrator:kipu_migrator@localhost:5432/kipu?sslmode=disable
       KIPU_TEST_DATABASE_URL: postgres://kipu_app:kipu_app@localhost:5432/kipu?sslmode=disable
     steps:
@@ -128,6 +130,70 @@ jobs:
       - name: Integration tests
         working-directory: backend
         run: go test -race ./...
+
+      - name: Show Postgres logs
+        if: failure()
+        run: docker compose logs postgres
+
+  e2e:
+    name: End to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MIGRATOR_DATABASE_URL: postgres://kipu_migrator:kipu_migrator@localhost:5432/kipu?sslmode=disable
+      KIPU_TEST_DATABASE_URL: postgres://kipu_app:kipu_app@localhost:5432/kipu?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install goose
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/goose" \
+            "https://github.com/pressly/goose/releases/download/${GOOSE_VERSION}/goose_linux_x86_64"
+          echo "${GOOSE_SHA256}  $RUNNER_TEMP/bin/goose" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bin/goose"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Start Postgres
+        run: docker compose up -d --wait
+
+      - name: Apply migrations
+        working-directory: backend
+        run: goose -dir migrations postgres "$MIGRATOR_DATABASE_URL" up
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Sell, return, and close a shift in a browser
+        working-directory: frontend
+        run: pnpm test:e2e
+
+      - name: Keep the traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-traces
+          path: frontend/node_modules/.cache/kipu-e2e/results
+          include-hidden-files: true
+          retention-days: 7
 
       - name: Show Postgres logs
         if: failure()

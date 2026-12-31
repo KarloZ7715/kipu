@@ -1,0 +1,801 @@
+{
+  "sales": [
+    {
+      "name": "IVA 19% included in the price",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "1190000", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": true, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "1000000",
+        "tax_total_cents": "190000",
+        "total_cents": "1190000",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "1190000", "sale_discount_cents": "0", "tax_base_cents": "1000000", "tax_amount_cents": "190000", "line_total_cents": "1190000" }
+        ]
+      }
+    },
+    {
+      "name": "IVA 19% added to the price",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "3000", "unit_price_cents": "1000000", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "3000000",
+        "tax_total_cents": "570000",
+        "total_cents": "3570000",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "3000000", "sale_discount_cents": "0", "tax_base_cents": "3000000", "tax_amount_cents": "570000", "line_total_cents": "3570000" }
+        ]
+      }
+    },
+    {
+      "name": "included IVA that does not divide exactly",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": true, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "8403",
+        "tax_total_cents": "1597",
+        "total_cents": "10000",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "10000", "sale_discount_cents": "0", "tax_base_cents": "8403", "tax_amount_cents": "1597", "line_total_cents": "10000" }
+        ]
+      }
+    },
+    {
+      "name": "IVA 5%, excluido, and exento",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "2000", "unit_price_cents": "105000", "tax_type": "iva_5", "tax_rate_bps": "500", "price_includes_tax": true, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "50000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": true, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "80000", "tax_type": "exento", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "330000",
+        "tax_total_cents": "10000",
+        "total_cents": "340000",
+        "lines": [
+          { "tax_rate_bps": "500", "gross_cents": "210000", "sale_discount_cents": "0", "tax_base_cents": "200000", "tax_amount_cents": "10000", "line_total_cents": "210000" },
+          { "tax_rate_bps": "0", "gross_cents": "50000", "sale_discount_cents": "0", "tax_base_cents": "50000", "tax_amount_cents": "0", "line_total_cents": "50000" },
+          { "tax_rate_bps": "0", "gross_cents": "80000", "sale_discount_cents": "0", "tax_base_cents": "80000", "tax_amount_cents": "0", "line_total_cents": "80000" }
+        ]
+      }
+    },
+    {
+      "name": "0.375 kg",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "375", "unit_price_cents": "1001", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "375",
+        "tax_total_cents": "71",
+        "total_cents": "446",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "375", "sale_discount_cents": "0", "tax_base_cents": "375", "tax_amount_cents": "71", "line_total_cents": "446" }
+        ]
+      }
+    },
+    {
+      "name": "half a cent rounds up",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "500", "unit_price_cents": "101", "tax_type": "iva_5", "tax_rate_bps": "500", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "51",
+        "tax_total_cents": "3",
+        "total_cents": "54",
+        "lines": [
+          { "tax_rate_bps": "500", "gross_cents": "51", "sale_discount_cents": "0", "tax_base_cents": "51", "tax_amount_cents": "3", "line_total_cents": "54" }
+        ]
+      }
+    },
+    {
+      "name": "no_responsable charges INC but not IVA",
+      "regime": "no_responsable",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "1190000", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": true, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "iva_5", "tax_rate_bps": "500", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "108000", "tax_type": "inc", "tax_rate_bps": "800", "price_includes_tax": true, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "1390000",
+        "tax_total_cents": "8000",
+        "total_cents": "1398000",
+        "lines": [
+          { "tax_rate_bps": "0", "gross_cents": "1190000", "sale_discount_cents": "0", "tax_base_cents": "1190000", "tax_amount_cents": "0", "line_total_cents": "1190000" },
+          { "tax_rate_bps": "0", "gross_cents": "100000", "sale_discount_cents": "0", "tax_base_cents": "100000", "tax_amount_cents": "0", "line_total_cents": "100000" },
+          { "tax_rate_bps": "800", "gross_cents": "108000", "sale_discount_cents": "0", "tax_base_cents": "100000", "tax_amount_cents": "8000", "line_total_cents": "108000" }
+        ]
+      }
+    },
+    {
+      "name": "INC at 100%",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "inc", "tax_rate_bps": "10000", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "10000",
+        "tax_total_cents": "10000",
+        "total_cents": "20000",
+        "lines": [
+          { "tax_rate_bps": "10000", "gross_cents": "10000", "sale_discount_cents": "0", "tax_base_cents": "10000", "tax_amount_cents": "10000", "line_total_cents": "20000" }
+        ]
+      }
+    },
+    {
+      "name": "INC with decimals in the rate",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "99990", "tax_type": "inc", "tax_rate_bps": "825", "price_includes_tax": true, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "92370",
+        "tax_total_cents": "7620",
+        "total_cents": "99990",
+        "lines": [
+          { "tax_rate_bps": "825", "gross_cents": "99990", "sale_discount_cents": "0", "tax_base_cents": "92370", "tax_amount_cents": "7620", "line_total_cents": "99990" }
+        ]
+      }
+    },
+    {
+      "name": "wholesale line",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "100000000", "unit_price_cents": "50000000", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "5000000000000",
+        "tax_total_cents": "950000000000",
+        "total_cents": "5950000000000",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "5000000000000", "sale_discount_cents": "0", "tax_base_cents": "5000000000000", "tax_amount_cents": "950000000000", "line_total_cents": "5950000000000" }
+        ]
+      }
+    },
+    {
+      "name": "free product",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "0", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": true, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "0",
+        "tax_total_cents": "0",
+        "total_cents": "0",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "0", "sale_discount_cents": "0", "tax_base_cents": "0", "tax_amount_cents": "0", "line_total_cents": "0" }
+        ]
+      }
+    },
+    {
+      "name": "one cent",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "1", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": true, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "1",
+        "tax_total_cents": "0",
+        "total_cents": "1",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "1", "sale_discount_cents": "0", "tax_base_cents": "1", "tax_amount_cents": "0", "line_total_cents": "1" }
+        ]
+      }
+    },
+    {
+      "name": "largest amount",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "9223372036854775807", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "9223372036854775807",
+        "tax_total_cents": "0",
+        "total_cents": "9223372036854775807",
+        "lines": [
+          { "tax_rate_bps": "0", "gross_cents": "9223372036854775807", "sale_discount_cents": "0", "tax_base_cents": "9223372036854775807", "tax_amount_cents": "0", "line_total_cents": "9223372036854775807" }
+        ]
+      }
+    },
+    {
+      "name": "line discount with included IVA",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "119000", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": true, "discount_cents": "19000" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "84034",
+        "tax_total_cents": "15966",
+        "total_cents": "100000",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "119000", "sale_discount_cents": "0", "tax_base_cents": "84034", "tax_amount_cents": "15966", "line_total_cents": "100000" }
+        ]
+      }
+    },
+    {
+      "name": "line discount with added IVA",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "2000", "unit_price_cents": "33333", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": false, "discount_cents": "6667" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "59999",
+        "tax_total_cents": "11400",
+        "total_cents": "71399",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "66666", "sale_discount_cents": "0", "tax_base_cents": "59999", "tax_amount_cents": "11400", "line_total_cents": "71399" }
+        ]
+      }
+    },
+    {
+      "name": "line discounted in full",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "50000", "tax_type": "iva_5", "tax_rate_bps": "500", "price_includes_tax": true, "discount_cents": "50000" },
+        { "qty_milli": "1000", "unit_price_cents": "100", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want": {
+        "subtotal_cents": "100",
+        "tax_total_cents": "0",
+        "total_cents": "100",
+        "lines": [
+          { "tax_rate_bps": "500", "gross_cents": "50000", "sale_discount_cents": "0", "tax_base_cents": "0", "tax_amount_cents": "0", "line_total_cents": "0" },
+          { "tax_rate_bps": "0", "gross_cents": "100", "sale_discount_cents": "0", "tax_base_cents": "100", "tax_amount_cents": "0", "line_total_cents": "100" }
+        ]
+      }
+    },
+    {
+      "name": "sale discount split among tax types",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "119000", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": true, "discount_cents": "19000" },
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "exento", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "30000",
+      "want": {
+        "subtotal_cents": "255630",
+        "tax_total_cents": "14370",
+        "total_cents": "270000",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "119000", "sale_discount_cents": "10000", "tax_base_cents": "75630", "tax_amount_cents": "14370", "line_total_cents": "90000" },
+          { "tax_rate_bps": "0", "gross_cents": "100000", "sale_discount_cents": "10000", "tax_base_cents": "90000", "tax_amount_cents": "0", "line_total_cents": "90000" },
+          { "tax_rate_bps": "0", "gross_cents": "100000", "sale_discount_cents": "10000", "tax_base_cents": "90000", "tax_amount_cents": "0", "line_total_cents": "90000" }
+        ]
+      }
+    },
+    {
+      "name": "sale discount with a tie goes to the first lines",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "100", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "100", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "100",
+      "want": {
+        "subtotal_cents": "200",
+        "tax_total_cents": "0",
+        "total_cents": "200",
+        "lines": [
+          { "tax_rate_bps": "0", "gross_cents": "100", "sale_discount_cents": "34", "tax_base_cents": "66", "tax_amount_cents": "0", "line_total_cents": "66" },
+          { "tax_rate_bps": "0", "gross_cents": "100", "sale_discount_cents": "33", "tax_base_cents": "67", "tax_amount_cents": "0", "line_total_cents": "67" },
+          { "tax_rate_bps": "0", "gross_cents": "100", "sale_discount_cents": "33", "tax_base_cents": "67", "tax_amount_cents": "0", "line_total_cents": "67" }
+        ]
+      }
+    },
+    {
+      "name": "sale discount on weighed products",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "333", "unit_price_cents": "1289900", "tax_type": "iva_5", "tax_rate_bps": "500", "price_includes_tax": true, "discount_cents": "0" },
+        { "qty_milli": "1250", "unit_price_cents": "450000", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "7000", "unit_price_cents": "18050", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "12345",
+      "want": {
+        "subtotal_cents": "1085814",
+        "tax_total_cents": "125923",
+        "total_cents": "1211737",
+        "lines": [
+          { "tax_rate_bps": "500", "gross_cents": "429537", "sale_discount_cents": "4741", "tax_base_cents": "404568", "tax_amount_cents": "20228", "line_total_cents": "424796" },
+          { "tax_rate_bps": "1900", "gross_cents": "562500", "sale_discount_cents": "6209", "tax_base_cents": "556291", "tax_amount_cents": "105695", "line_total_cents": "661986" },
+          { "tax_rate_bps": "0", "gross_cents": "126350", "sale_discount_cents": "1395", "tax_base_cents": "124955", "tax_amount_cents": "0", "line_total_cents": "124955" }
+        ]
+      }
+    },
+    {
+      "name": "sale discount of the whole sale",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "119000", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": true, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "3", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "119003",
+      "want": {
+        "subtotal_cents": "0",
+        "tax_total_cents": "0",
+        "total_cents": "0",
+        "lines": [
+          { "tax_rate_bps": "1900", "gross_cents": "119000", "sale_discount_cents": "119000", "tax_base_cents": "0", "tax_amount_cents": "0", "line_total_cents": "0" },
+          { "tax_rate_bps": "0", "gross_cents": "3", "sale_discount_cents": "3", "tax_base_cents": "0", "tax_amount_cents": "0", "line_total_cents": "0" }
+        ]
+      }
+    },
+    {
+      "name": "sale discount of a no_responsable business",
+      "regime": "no_responsable",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "2033260", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": true, "discount_cents": "3260" },
+        { "qty_milli": "3000", "unit_price_cents": "1373740", "tax_type": "inc", "tax_rate_bps": "800", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "99999",
+      "want": {
+        "subtotal_cents": "6051221",
+        "tax_total_cents": "324338",
+        "total_cents": "6375559",
+        "lines": [
+          { "tax_rate_bps": "0", "gross_cents": "2033260", "sale_discount_cents": "33001", "tax_base_cents": "1996999", "tax_amount_cents": "0", "line_total_cents": "1996999" },
+          { "tax_rate_bps": "800", "gross_cents": "4121220", "sale_discount_cents": "66998", "tax_base_cents": "4054222", "tax_amount_cents": "324338", "line_total_cents": "4378560" }
+        ]
+      }
+    },
+    {
+      "name": "unknown regime",
+      "regime": "other",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "invalid_tax_regime"
+    },
+    {
+      "name": "no lines",
+      "regime": "responsable_iva",
+      "lines": [],
+      "sale_discount_cents": "0",
+      "want_error": "empty_sale"
+    },
+    {
+      "name": "zero quantity",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "0", "unit_price_cents": "10000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "invalid_quantity"
+    },
+    {
+      "name": "negative price",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "-1", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "invalid_amount"
+    },
+    {
+      "name": "negative line discount",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "-1" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "invalid_amount"
+    },
+    {
+      "name": "negative sale discount",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "-1",
+      "want_error": "invalid_amount"
+    },
+    {
+      "name": "unknown tax",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "unknown", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "invalid_tax_type"
+    },
+    {
+      "name": "excluido with a rate",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "excluido", "tax_rate_bps": "500", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "invalid_tax_rate"
+    },
+    {
+      "name": "iva_19 with another rate",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "iva_19", "tax_rate_bps": "500", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "invalid_tax_rate"
+    },
+    {
+      "name": "INC without a rate",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "inc", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "invalid_tax_rate"
+    },
+    {
+      "name": "INC over 100%",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "inc", "tax_rate_bps": "10001", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "invalid_tax_rate"
+    },
+    {
+      "name": "line discount over the line",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "10001" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "discount_too_large"
+    },
+    {
+      "name": "sale discount over the sale",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "10000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "1" }
+      ],
+      "sale_discount_cents": "10000",
+      "want_error": "discount_too_large"
+    },
+    {
+      "name": "quantity times price overflows",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "99999999999999", "unit_price_cents": "50000000000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "amount_overflow"
+    },
+    {
+      "name": "base plus tax overflows",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "9223372036854775807", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "amount_overflow"
+    },
+    {
+      "name": "adding the lines overflows",
+      "regime": "responsable_iva",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "4611686018427387903", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "4611686018427387903", "tax_type": "iva_19", "tax_rate_bps": "1900", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "want_error": "amount_overflow"
+    }
+  ],
+  "sale_percentages": [
+    {
+      "name": "after the discounts of the lines",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "20000" },
+        { "qty_milli": "2000", "unit_price_cents": "10000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "percent_bps": "1000",
+      "want_cents": "10000"
+    },
+    {
+      "name": "half a cent rounds up",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "5", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "percent_bps": "1000",
+      "want_cents": "1"
+    },
+    {
+      "name": "under half a cent rounds down",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "4", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "percent_bps": "1000",
+      "want_cents": "0"
+    },
+    {
+      "name": "decimals",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "percent_bps": "1250",
+      "want_cents": "12500"
+    },
+    {
+      "name": "everything",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "333", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "percent_bps": "10000",
+      "want_cents": "333"
+    },
+    {
+      "name": "largest amount",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "9223372036854775807", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "percent_bps": "10000",
+      "want_cents": "9223372036854775807"
+    },
+    {
+      "name": "overflow",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "9223372036854775807", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "1", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "percent_bps": "1",
+      "want_error": "amount_overflow"
+    },
+    {
+      "name": "line discount over the line",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "1", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "2" }
+      ],
+      "percent_bps": "1",
+      "want_error": "discount_too_large"
+    }
+  ],
+  "discount_limits": [
+    {
+      "name": "no discount without a limit",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "0",
+      "want": true
+    },
+    {
+      "name": "one cent without a limit",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "1" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "0",
+      "want": false
+    },
+    {
+      "name": "one cent off the sale without a limit",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "1",
+      "limit_bps": "0",
+      "want": false
+    },
+    {
+      "name": "line at the limit",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "10000" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "1000",
+      "want": true
+    },
+    {
+      "name": "line one cent over",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "10001" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "1000",
+      "want": false
+    },
+    {
+      "name": "line percentage rounded up from half a cent",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "5", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "1" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "1000",
+      "want": true
+    },
+    {
+      "name": "line over that rounding",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "5", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "2" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "1000",
+      "want": false
+    },
+    {
+      "name": "free line of one cent",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "1", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "1" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "1000",
+      "want": false
+    },
+    {
+      "name": "free cent in a discounted sale",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "1", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "1" },
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "10000",
+      "limit_bps": "1000",
+      "want": false
+    },
+    {
+      "name": "share under the tolerance of one and a half cents",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "5", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "1",
+      "limit_bps": "1000",
+      "want": true
+    },
+    {
+      "name": "share at the tolerance",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "5", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "2",
+      "limit_bps": "1000",
+      "want": false
+    },
+    {
+      "name": "sale at the limit, rounded twice",
+      "lines": [
+        { "qty_milli": "33", "unit_price_cents": "1645000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1401", "unit_price_cents": "225000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "3000", "unit_price_cents": "450000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "85976",
+      "limit_bps": "500",
+      "want": true
+    },
+    {
+      "name": "sale at the limit",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "50000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "15000",
+      "limit_bps": "1000",
+      "want": true
+    },
+    {
+      "name": "sale over the limit",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "50000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "15010",
+      "limit_bps": "1000",
+      "want": false
+    },
+    {
+      "name": "both discounts together over the limit",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "10000" }
+      ],
+      "sale_discount_cents": "100",
+      "limit_bps": "1000",
+      "want": false
+    },
+    {
+      "name": "free product in a large sale",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "1000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "1000" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "1000",
+      "want": false
+    },
+    {
+      "name": "shares rounded up",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "5", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "5", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" },
+        { "qty_milli": "1000", "unit_price_cents": "5", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "2",
+      "limit_bps": "1000",
+      "want": true
+    },
+    {
+      "name": "quantity counts",
+      "lines": [
+        { "qty_milli": "3000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "30000" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "1000",
+      "want": true
+    },
+    {
+      "name": "free line with a full limit",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "100000" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "10000",
+      "want": true
+    },
+    {
+      "name": "amounts that overflow int64",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "9223372036854775807", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "4611686018427387903" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "1000",
+      "want": false
+    },
+    {
+      "name": "product that costs nothing",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "0", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "0",
+      "limit_bps": "0",
+      "want": true
+    },
+    {
+      "name": "list price counts, not the discounted one",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "5000" }
+      ],
+      "sale_discount_cents": "5000",
+      "limit_bps": "1000",
+      "want": true
+    }
+  ],
+  "cash_rounding": [
+    { "amount_cents": "0", "want_delta_cents": "0" },
+    { "amount_cents": "-500", "want_delta_cents": "0" },
+    { "amount_cents": "1", "want_delta_cents": "4999" },
+    { "amount_cents": "2000", "want_delta_cents": "3000" },
+    { "amount_cents": "2499", "want_delta_cents": "2501" },
+    { "amount_cents": "2500", "want_delta_cents": "2500" },
+    { "amount_cents": "5000", "want_delta_cents": "0" },
+    { "amount_cents": "7499", "want_delta_cents": "-2499" },
+    { "amount_cents": "7500", "want_delta_cents": "2500" },
+    { "amount_cents": "1232000", "want_delta_cents": "-2000" },
+    { "amount_cents": "1232499", "want_delta_cents": "-2499" },
+    { "amount_cents": "1232500", "want_delta_cents": "2500" },
+    { "amount_cents": "1234000", "want_delta_cents": "1000" },
+    { "amount_cents": "1235000", "want_delta_cents": "0" }
+  ]
+}

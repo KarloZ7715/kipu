@@ -45,7 +45,15 @@ CI runs lint, typecheck, and tests for the backend and frontend, and verifies th
 
 ```sh
 cd backend && golangci-lint run && go test ./...
-cd frontend && pnpm lint && pnpm typecheck && pnpm build
+cd frontend && pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+The end-to-end tests sell, return, and close a shift in a browser, against the real API. They need Go, the local database running with its migrations applied, and a browser the first time. Each test opens a business of its own and leaves it in the database:
+
+```sh
+cd frontend
+pnpm exec playwright install chromium
+pnpm test:e2e
 ```
 
 ## Code of Conduct
