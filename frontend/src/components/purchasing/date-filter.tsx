@@ -17,14 +17,23 @@ import { cn } from '@/lib/utils'
 export function DateFilter({
   from,
   to,
+  allDates = true,
   onChange,
 }: {
   from: string
   to: string
+  /** Offers no limit at all. */
+  allDates?: boolean
   onChange: (from: string, to: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const today = todayInColombia()
+  const presets = getDatePresets(today).filter((p) => allDates || p.from)
+  // Some days two presets are the same dates. Without "all dates" the default
+  // is this month, so it wins.
+  const matching = presets.filter((p) => p.from === from && p.to === to)
+  const current =
+    (!allDates && matching.find((p) => p.label === 'Este mes')) || matching[0]
 
   const pickDay = (field: 'from' | 'to', raw: string) => {
     const day = raw ? parseValidCalendarDate(raw) : ''
@@ -39,7 +48,9 @@ export function DateFilter({
         className="kx-pick-btn"
         data-on={from || to ? '' : undefined}
       >
-        <span>{getDateFilterLabel(from, to, today)}</span>
+        <span>
+          {current?.label ?? getDateFilterLabel(from, to, today, allDates)}
+        </span>
         <ChevronDownIcon
           className="size-3.5 text-muted-foreground"
           aria-hidden="true"
@@ -47,8 +58,8 @@ export function DateFilter({
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[316px] rounded-xl p-1.5">
         <div className="grid grid-cols-2 gap-0.5">
-          {getDatePresets(today).map((preset) => {
-            const active = preset.from === from && preset.to === to
+          {presets.map((preset) => {
+            const active = preset === current
             return (
               <button
                 key={preset.label}

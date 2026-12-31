@@ -24,6 +24,10 @@ import { SellPage } from '@/pages/pos/sell-page'
 import { NewPurchasePage } from '@/pages/purchasing/new-purchase-page'
 import { PurchasesPage } from '@/pages/purchasing/purchases-page'
 import { SuppliersPage } from '@/pages/purchasing/suppliers-page'
+import { ProductsReportPage } from '@/pages/reports/products-page'
+import { StockValueReportPage } from '@/pages/reports/stock-value-page'
+import { ReportsSummaryPage } from '@/pages/reports/summary-page'
+import { UnsoldReportPage } from '@/pages/reports/unsold-page'
 import { SalesPage } from '@/pages/sales/sales-page'
 import { authProvider } from '@/providers/auth-provider'
 import { dataProvider } from '@/providers/data-provider'
@@ -136,6 +140,16 @@ export default function App() {
               />
               <Route path="negocio/usuarios" element={<UsersPage />} />
               <Route path="negocio/descuentos" element={<DiscountsPage />} />
+              <Route path="reportes" element={<ReportsSummaryPage />} />
+              <Route
+                path="reportes/productos"
+                element={<ProductsReportPage />}
+              />
+              <Route path="reportes/sin-ventas" element={<UnsoldReportPage />} />
+              <Route
+                path="reportes/inventario"
+                element={<StockValueReportPage />}
+              />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

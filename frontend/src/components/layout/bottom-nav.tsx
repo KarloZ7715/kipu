@@ -30,6 +30,7 @@ const MORE_LINKS = [
   { to: '/catalogo/productos', label: 'Catálogo' },
   { to: '/compras', label: 'Compras' },
   { to: '/negocio', label: 'Negocio' },
+  { to: '/reportes', label: 'Reportes' },
 ]
 
 const ROW =

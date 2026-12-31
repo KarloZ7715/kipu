@@ -11,12 +11,16 @@ import {
   KipuLogo,
   NavCord,
   PurchasesBoxIcon,
+  ProductReportIcon,
   ReceiptIcon,
+  ReportsIcon,
   ShelfIcon,
   ShiftsIcon,
+  StockValueIcon,
   SuppliersBookIcon,
   TapeStrip,
   TillIcon,
+  UnsoldIcon,
   UsersIcon,
 } from '@/components/brand/kipu-svgs'
 import { AdminLoginDialog } from '@/components/auth/admin-login-dialog'
@@ -38,6 +42,7 @@ import { alertsBadge } from '@/lib/lots'
 import { hasPendingCarts, wipeCarts } from '@/lib/pos-cart-store'
 import { wipeSnapshots } from '@/lib/pos-catalog-db'
 import { clearAllDrafts } from '@/lib/purchase-draft'
+import { withPeriod } from '@/lib/reports'
 import type { Role } from '@/lib/roles'
 import type { Principal } from '@/providers/auth-provider'
 import { getStockAlerts } from '@/providers/inventory-provider'
@@ -119,6 +124,26 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    prefix: '/reportes',
+    title: 'Reportes',
+    navLabel: 'Secciones de reportes',
+    roles: MANAGER_ROLES,
+    items: [
+      { to: '/reportes', label: 'Resumen', icon: ReportsIcon, end: true },
+      {
+        to: '/reportes/productos',
+        label: 'Productos',
+        icon: ProductReportIcon,
+      },
+      { to: '/reportes/sin-ventas', label: 'Sin ventas', icon: UnsoldIcon },
+      {
+        to: '/reportes/inventario',
+        label: 'Inventario',
+        icon: StockValueIcon,
+      },
+    ],
+  },
+  {
     roles: STOCK_ROLES,
     prefix: '/compras',
     title: 'Compras',
@@ -144,7 +169,7 @@ function Underline() {
 }
 
 export function AppShell() {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const { data: user } = useGetIdentity<Principal>()
   const { mutate: logout, isPending: isLoggingOut } = useLogout({
     mutationOptions: { networkMode: 'always' },
@@ -198,6 +223,9 @@ export function AppShell() {
           (item) => pathname.startsWith(item.prefix) && allows(item.roles),
         )
   const items = section?.items.filter((item) => allows(item.roles)) ?? []
+  // Moving between reports keeps the period being looked at.
+  const linkTo = (to: string) =>
+    section?.prefix === '/reportes' ? withPeriod(to, search) : to
 
   // Read once per visit and after stock writes; never polled.
   const alerts = useQuery({
@@ -226,6 +254,14 @@ export function AppShell() {
     ? 'Si la impresora falla, la venta ya quedó guardada: ábrela aquí y reimprime el tiquete.'
     : pathname.startsWith('/caja')
     ? 'Cuenta el efectivo antes de cerrar: el conteo queda fijo y no se puede corregir.'
+    : pathname.startsWith('/reportes/productos')
+    ? 'Si el margen sale en rojo, hubo ventas por debajo del costo o devoluciones en el periodo.'
+    : pathname.startsWith('/reportes/sin-ventas')
+    ? 'Primero los que tienen más plata quieta. Una promoción puede ayudarte a sacarlos.'
+    : pathname.startsWith('/reportes/inventario')
+    ? 'Las existencias en negativo son ventas sin una entrada registrada. Revisa si falta una compra.'
+    : pathname.startsWith('/reportes')
+    ? 'Una devolución cuenta el día en que se hizo, así los días pasados no cambian.'
     : pathname.startsWith('/inventario')
     ? 'Escanea productos en Conteo para cuadrar existencias sin esperar al cierre.'
     : pathname.startsWith('/negocio')
@@ -311,10 +347,16 @@ export function AppShell() {
               </>
             )}
             {allows(MANAGER_ROLES) && (
-              <NavLink to="/negocio" className="top-link">
-                Negocio
-                <Underline />
-              </NavLink>
+              <>
+                <NavLink to="/negocio" className="top-link">
+                  Negocio
+                  <Underline />
+                </NavLink>
+                <NavLink to="/reportes" className="top-link">
+                  Reportes
+                  <Underline />
+                </NavLink>
+              </>
             )}
           </nav>
         </div>
@@ -343,7 +385,12 @@ export function AppShell() {
                 className="flex w-44 flex-col gap-1"
               >
                 {items.map(({ icon: Icon, label, to, end }) => (
-                  <NavLink key={to} to={to} end={end} className="nav-item">
+                  <NavLink
+                    key={to}
+                    to={linkTo(to)}
+                    end={end}
+                    className="nav-item"
+                  >
                     {({ isActive }) => (
                       <>
                         <NavCord />
@@ -378,16 +425,16 @@ export function AppShell() {
         >
           {/* Mobile section sub-nav */}
           {section && (
-            <div className="flex items-center gap-2 border-b border-border bg-sidebar px-4 py-1 md:hidden">
+            <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-sidebar px-3 py-1 md:hidden">
               {items.map(({ to, label, end }) => (
                 <NavLink
                   key={to}
-                  to={to}
+                  to={linkTo(to)}
                   end={end}
                   className={({ isActive }) =>
                     isActive
-                      ? 'inline-flex min-h-11 items-center gap-1.5 rounded-md bg-monte-tint px-3 text-xs font-bold text-monte'
-                      : 'inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-medium text-muted-foreground'
+                      ? 'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-monte-tint px-2.5 text-xs font-bold whitespace-nowrap text-monte'
+                      : 'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground'
                   }
                 >
                   {label}

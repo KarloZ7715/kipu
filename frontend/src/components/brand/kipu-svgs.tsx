@@ -438,6 +438,94 @@ export function ShiftsIcon({ active = false }: { active?: boolean }) {
   )
 }
 
+export function ReportsIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M2.8 17 C7.6 16.7 12.4 17.3 17.2 16.9" />
+        <path d="M5 14 L5.1 10.4 M10 14 L10 6.8 M15 14 L14.9 8.8" />
+      </g>
+      <path d="M4.6 6.6 C6.6 5.4 8.2 4 10 2.8 C11.6 3.6 13.2 4.4 15 5" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+export function ProductReportIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M3.4 6.8 C5.6 5.7 7.8 4.5 10 3.2 C12.2 4.5 14.4 5.7 16.6 6.8 C16.7 9 16.5 11.2 16.6 13.4 C14.4 14.6 12.2 15.8 10 17 C7.8 15.8 5.6 14.6 3.4 13.4 C3.3 11.2 3.5 9 3.4 6.8 Z" />
+        <path d="M3.4 6.8 C5.6 8 7.8 9.2 10 10.3 C12.2 9.2 14.4 8 16.6 6.8 M10 10.3 L10 17" />
+      </g>
+      <path d="M6.7 5.2 C8.9 6.3 11.1 7.5 13.3 8.6" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+export function UnsoldIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M10 3.2 C14 3.1 16.9 6 16.8 10 C16.9 14 14 16.9 10 16.8 C6 16.9 3.1 14 3.2 10 C3.1 6 6 3.1 10 3.2 Z" />
+      </g>
+      <path d="M8 7.6 L8.1 12.4 M12 7.6 L11.9 12.4" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
+export function StockValueIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g stroke={active ? '#1F5C43' : 'currentColor'} strokeWidth="1.5">
+        <path d="M4 4.2 C4.2 8.2 3.9 12.2 4 16.4 M16 4.2 C15.8 8.2 16.1 12.2 16 16.4" />
+        <path d="M2.8 5.2 C7.6 4.9 12.4 5.5 17.2 5.1 M2.8 11.2 C7.6 10.9 12.4 11.5 17.2 11.1" />
+        <path d="M7 11 L7 8.2 L10 8.2 L10 11" />
+      </g>
+      <path d="M6.6 14.5 C8.9 14.2 11.1 14.8 13.4 14.4" stroke="#F2B632" strokeWidth="2" />
+    </svg>
+  )
+}
+
 export function TapeStrip({ className }: { className?: string }) {
   return (
     <svg

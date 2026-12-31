@@ -1,4 +1,4 @@
-import { addDays } from '@/lib/dates'
+import { addDays, formatShortDate } from '@/lib/dates'
 import type { BaseUnit } from '@/lib/money'
 import type {
   KardexMovement,
@@ -435,11 +435,20 @@ export function getDateFilterLabel(
   from: string,
   to: string,
   todayYmd: string,
+  /** False when the filter has no "all dates" choice. */
+  allDates = true,
 ): string {
   const presets = getDatePresets(todayYmd)
-  const match = presets.find((p) => p.from === from && p.to === to)
+  const match = presets.find(
+    (p) => p.from === from && p.to === to && (allDates || p.from),
+  )
   if (match) return match.label
+  if (!from && !to) return 'Elegir fechas'
   if (from && to) {
+    // A range with a limit can be too long, which only its years show.
+    if (!allDates && from.slice(0, 4) !== to.slice(0, 4)) {
+      return `${formatShortDate(from)} al ${formatShortDate(to)}`
+    }
     return from === to
       ? formatShortDay(from)
       : `${formatShortDay(from)} al ${formatShortDay(to)}`

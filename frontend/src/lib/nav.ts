@@ -47,7 +47,7 @@ const PREFIXES: Record<NavId, string[]> = {
   inventory: ['/inventario'],
   purchases: ['/compras'],
   catalog: ['/catalogo'],
-  more: ['/catalogo', '/compras', '/negocio'],
+  more: ['/catalogo', '/compras', '/negocio', '/reportes'],
 }
 
 export function isNavActive(id: NavId, pathname: string): boolean {
