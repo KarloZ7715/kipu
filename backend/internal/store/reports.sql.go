@@ -271,9 +271,10 @@ type ReportSalesByDayRow struct {
 // Reports must run inside WithTenant, and only owners and admins may read them:
 // they add up sales and show costs. Dates are days in Colombia, both included.
 //
-// A sale counts on the day it was made and a return on the day it was made, so
-// the figures of a past day never change. Goods returned damaged were lost, so
-// only restocked goods take their cost out of what was sold.
+// A sale counts on the day it occurred, even if it was recorded later, and a
+// return on the day it was made, so a return never changes the figures of a past
+// day. Goods returned damaged were lost, so only restocked goods take their cost
+// out of what was sold.
 //
 // Days are computed inline: business_date() cannot be inlined, which is slow
 // over many rows. The bounds are repeated in each part, not shared in a CTE,
@@ -318,7 +319,7 @@ JOIN LATERAL (
     SELECT sum(sb.quantity)::numeric(20, 3)::text AS on_hand,
            round(COALESCE(sum(sb.quantity * sb.avg_cost) FILTER (WHERE sb.quantity > 0), 0) * 100)::bigint AS value_cents,
            round(COALESCE(sum(sb.quantity * sb.avg_cost) FILTER (
-               WHERE sb.quantity > 0 AND b.expires_on < business_date(now())
+               WHERE sb.quantity > 0 AND b.expires_on < (SELECT business_date(now()))
            ), 0) * 100)::bigint AS expired_cents,
            round(COALESCE(sum(sb.quantity * sb.avg_cost) FILTER (WHERE sb.quantity < 0), 0) * 100)::bigint AS negative_cents,
            count(*) AS balances
@@ -381,10 +382,14 @@ WITH sold AS (
       AND s.occurred_at >= $2::date::timestamp AT TIME ZONE 'America/Bogota'
       AND s.occurred_at < ($3::date + 1)::timestamp AT TIME ZONE 'America/Bogota'
 ), stock AS (
-    SELECT sb.product_id, sum(sb.quantity) AS on_hand, round(sum(sb.quantity * sb.avg_cost) * 100) AS value_cents
+    -- on_hand counts balances below zero, as the other reports do; the money is
+    -- only in those above it.
+    SELECT sb.product_id, sum(sb.quantity) AS on_hand,
+           round(COALESCE(sum(sb.quantity * sb.avg_cost) FILTER (WHERE sb.quantity > 0), 0) * 100) AS value_cents
     FROM stock_balances AS sb
-    WHERE sb.tenant_id = $1 AND sb.quantity > 0
+    WHERE sb.tenant_id = $1
     GROUP BY sb.product_id
+    HAVING sum(sb.quantity) > 0
 ), page AS (
     SELECT p.id, p.name, p.base_unit, p.is_active, stock.on_hand, stock.value_cents,
            count(*) OVER () AS row_count
@@ -401,13 +406,15 @@ SELECT page.id AS product_id, page.name AS product_name, page.base_unit, page.is
        page.row_count
 FROM page
 LEFT JOIN LATERAL (
-    SELECT m.source_id
-    FROM inventory_movements AS m
-    WHERE m.tenant_id = $1 AND m.product_id = page.id AND m.source_type = 'sale'
-    ORDER BY m.seq DESC
+    -- By occurred_at, not by recording order: a sale can be recorded late.
+    SELECT s.id
+    FROM sale_items AS si
+    JOIN sales AS s ON s.tenant_id = si.tenant_id AND s.id = si.sale_id
+    WHERE si.tenant_id = $1 AND si.product_id = page.id
+    ORDER BY s.occurred_at DESC, s.id DESC
     LIMIT 1
-) AS movement ON true
-LEFT JOIN sales AS last_sale ON last_sale.tenant_id = $1 AND last_sale.id = movement.source_id
+) AS latest ON true
+LEFT JOIN sales AS last_sale ON last_sale.tenant_id = $1 AND last_sale.id = latest.id
 ORDER BY page.value_cents DESC, page.name, page.id
 `
 
@@ -432,6 +439,7 @@ type ReportUnsoldProductsRow struct {
 
 // ReportUnsoldProducts returns the products with stock that nobody bought in
 // the period, inactive ones included, the most money held in them first.
+// Joined again because sqlc would type the time of the subquery as never null.
 func (q *Queries) ReportUnsoldProducts(ctx context.Context, arg ReportUnsoldProductsParams) ([]ReportUnsoldProductsRow, error) {
 	rows, err := q.db.Query(ctx, reportUnsoldProducts,
 		arg.TenantID,

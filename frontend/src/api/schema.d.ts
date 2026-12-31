@@ -1042,7 +1042,7 @@ export interface paths {
         };
         /**
          * Report sales by day
-         * @description Sales, returns, cost, gross profit, and payments of a period. A return counts on the day it was made, so past days never change.
+         * @description Sales, returns, cost, gross profit, and payments of a period. A sale counts on the day it occurred, even if recorded later, and a return on the day it was made, so a return never changes past days.
          */
         get: operations["report-sales"];
         put?: never;

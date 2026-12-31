@@ -3,12 +3,14 @@ package httpapi
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
+	"github.com/KarloZ7715/kipu/backend/internal/inventory"
 )
 
 // reportSale sells one line at a moment, paid with a single method.
@@ -57,11 +59,13 @@ func TestReports(t *testing.T) {
 	soapID, soap := product("Soap", "inc", "8", 10_800, 100_000, 60_000_000)
 	saltID, salt := product("=Salt", "excluido", "0", 2_000, 10_000, 25_000_000)
 	idleID, _ := product("Idle", "excluido", "0", 20_000, 4_000, 100_000_000)
-	oldID, old := product("Old", "excluido", "0", 5_000, 4_000, 10_000_000)
+	oldID, old := product("Old", "excluido", "0", 5_000, 5_000, 10_000_000)
 	ghostID, ghost := product("Ghost", "excluido", "0", 5_000, 1_000, 10_000_000)
 
 	d0, d1, d2, d20 := env.businessDay(t, 0), env.businessDay(t, -1), env.businessDay(t, -2), env.businessDay(t, -20)
 	oldSale := env.reportSale(t, owner, session, d20+"T10:00:00-05:00", "nequi", 20_000, old("1"), ghost("3"))
+	// Recorded after oldSale but made before it, as a sale synced late is.
+	env.reportSale(t, owner, session, env.businessDay(t, -25)+"T10:00:00-05:00", "nequi", 5_000, old("1"))
 	// The last second of a day and the first of the next one, in Colombia.
 	env.reportSale(t, owner, session, d2+"T23:59:59-05:00", "cash", 5_000, salt("1"))
 	yesterday := env.reportSale(t, owner, session, d1+"T00:00:00-05:00", "nequi", 54_000, soap("5"))
@@ -75,6 +79,15 @@ func TestReports(t *testing.T) {
 		},
 		"refunds": []map[string]any{{"method": "nequi", "amount_cents": 21_600}},
 	}, owner, http.StatusCreated, nil)
+
+	// A day apart from the period, for products that sell out, so they add nothing
+	// to the stock: gum sells the most units, ink the most money, and jam leaves
+	// the most profit.
+	gumID, gum := product("Gum", "excluido", "0", 1_000, 6_000, 9_000_000)
+	inkID, ink := product("Ink", "excluido", "0", 10_000, 2_000, 90_000_000)
+	jamID, jam := product("Jam", "excluido", "0", 3_000, 4_000, 5_000_000)
+	d10 := env.businessDay(t, -10)
+	env.reportSale(t, owner, session, d10+"T10:00:00-05:00", "nequi", 38_000, gum("6"), ink("2"), jam("4"))
 
 	period := "?date_from=" + d2 + "&date_to=" + d0
 
@@ -148,6 +161,24 @@ func TestReports(t *testing.T) {
 		env.cash(t, http.MethodGet, "/reports/products"+period+"&offset=50", nil, owner, http.StatusOK, &got)
 		if len(got.Items) != 0 || got.Total != 2 {
 			t.Errorf("past the last page = %+v, want no items of 2", got)
+		}
+	})
+
+	t.Run("product order", func(t *testing.T) {
+		for sort, want := range map[string][]uuid.UUID{
+			"quantity": {gumID, jamID, inkID},
+			"net":      {inkID, jamID, gumID},
+			"profit":   {jamID, inkID, gumID},
+		} {
+			var got struct{ Items []ProductSalesBody }
+			env.cash(t, http.MethodGet, "/reports/products?date_from="+d10+"&date_to="+d10+"&sort="+sort, nil, owner, http.StatusOK, &got)
+			ids := make([]uuid.UUID, len(got.Items))
+			for i, item := range got.Items {
+				ids[i] = item.ProductID
+			}
+			if !slices.Equal(ids, want) {
+				t.Errorf("products by %s = %+v, want %v", sort, got.Items, want)
+			}
 		}
 	})
 
@@ -256,5 +287,23 @@ func TestStockValueOfExpiredLots(t *testing.T) {
 	want := StockFiguresBody{ValueCents: 350_000, ExpiredCents: 50_000}
 	if len(got.Items) != 1 || got.Items[0].ProductID != lots.product || got.Totals != want {
 		t.Errorf("stock = %+v, want %+v", got, want)
+	}
+}
+
+// Stock below zero in one place takes from what is on hand, as in the other
+// reports, but not from the money held in the stock that is there.
+func TestUnsoldProductWithStockBelowZero(t *testing.T) {
+	env, cookies, _ := setupCatalogTest(t)
+	owner := cookies[auth.RoleOwner]
+	main, back := env.addLocation(t, "Main"), env.addLocation(t, "Back")
+	product := env.createProduct(t, owner, map[string]any{"allow_negative_stock": true}).ID
+	env.adjust(t, product, main, 10_000, 100*inventory.CostScale)
+	env.adjust(t, product, back, -3_000, 0)
+
+	today := env.businessDay(t, 0)
+	var got struct{ Items []UnsoldProductBody }
+	env.cash(t, http.MethodGet, "/reports/unsold-products?date_from="+today+"&date_to="+today, nil, owner, http.StatusOK, &got)
+	if len(got.Items) != 1 || got.Items[0].OnHand != "7.000" || got.Items[0].ValueCents != 100_000 {
+		t.Errorf("unsold = %+v, want 7 on hand worth 100,000", got.Items)
 	}
 }

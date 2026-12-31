@@ -157,7 +157,7 @@ func registerReports(api huma.API, db database.Beginner) {
 	const csvDescription = "A CSV for spreadsheets in Spanish: fields end with \";\", decimals with \",\", and it starts with a byte order mark."
 
 	huma.Register(api, operation("report-sales", "/reports/sales", "Report sales by day",
-		"Sales, returns, cost, gross profit, and payments of a period. A return counts on the day it was made, so past days never change."),
+		"Sales, returns, cost, gross profit, and payments of a period. A sale counts on the day it occurred, even if recorded later, and a return on the day it was made, so a return never changes past days."),
 		func(ctx context.Context, input *ReportPeriodInput) (*SalesReportOutput, error) {
 			p, err := mustPrincipal(ctx)
 			if err != nil {
