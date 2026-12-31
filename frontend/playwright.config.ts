@@ -24,6 +24,7 @@ export default defineConfig({
       command: 'node e2e/api-server.ts',
       url: `http://127.0.0.1:${API_PORT}/health`,
       timeout: 180_000,
+      stdout: 'pipe',
       stderr: 'pipe',
     },
     {

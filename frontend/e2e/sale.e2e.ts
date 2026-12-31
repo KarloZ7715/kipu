@@ -66,14 +66,15 @@ test('a cashier opens the shift, sells with a discount and two methods, and clos
   await page.getByRole('button', { name: 'Cerrar turno' }).click()
   await page.getByLabel('Efectivo contado').fill('110.350')
   await page.getByRole('button', { name: 'Continuar' }).click()
+  const closed = page.getByRole('heading', { name: 'Turno cerrado' })
   // Another click right away counts as a double click, and is ignored.
   await expect(async () => {
-    await page
-      .getByRole('button', { name: 'Sí, cerrar turno' })
-      .click({ timeout: 1_000 })
-    await expect(
-      page.getByRole('heading', { name: 'Turno cerrado' }),
-    ).toBeVisible({ timeout: 1_000 })
+    if (!(await closed.isVisible())) {
+      await page
+        .getByRole('button', { name: 'Sí, cerrar turno' })
+        .click({ timeout: 1_000 })
+    }
+    await expect(closed).toBeVisible({ timeout: 1_000 })
   }).toPass()
   await expect(page.getByRole('dialog')).toContainText('Nequi')
 
@@ -93,7 +94,9 @@ test('a cashier opens the shift, sells with a discount and two methods, and clos
     tax_total_cents: 85_500,
     cash_rounding_cents: -500,
     cashier_name: CASHIER,
+    authorized_by: expect.any(String),
   })
+  expect(sale.payments).toHaveLength(2)
   expect(
     sale.payments.map((p) => [p.method, p.amount_cents, p.tendered_cents]),
   ).toEqual(

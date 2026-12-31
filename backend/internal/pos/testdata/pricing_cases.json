@@ -594,6 +594,15 @@
       "want": false
     },
     {
+      "name": "one cent off the sale without a limit",
+      "lines": [
+        { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "0" }
+      ],
+      "sale_discount_cents": "1",
+      "limit_bps": "0",
+      "want": false
+    },
+    {
       "name": "line at the limit",
       "lines": [
         { "qty_milli": "1000", "unit_price_cents": "100000", "tax_type": "excluido", "tax_rate_bps": "0", "price_includes_tax": false, "discount_cents": "10000" }
