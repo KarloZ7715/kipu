@@ -41,6 +41,13 @@ UPDATE trusted_devices
 SET revoked_at = now(), revoked_by = sqlc.arg(revoked_by)::uuid
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id) AND revoked_at IS NULL;
 
+-- name: RevokeExpiredDevicesNamed :exec
+-- An expired device keeps its name until it is revoked.
+UPDATE trusted_devices
+SET revoked_at = now(), revoked_by = sqlc.arg(revoked_by)::uuid
+WHERE tenant_id = sqlc.arg(tenant_id) AND lower(name) = lower(sqlc.arg(name)::text)
+  AND revoked_at IS NULL AND expires_at <= now();
+
 -- name: ListTrustedDevices :many
 SELECT d.id, d.name,
        r.id AS register_id, r.code AS register_code, r.name AS register_name,

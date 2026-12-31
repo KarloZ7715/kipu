@@ -37,7 +37,8 @@ const (
 
 var (
 	// ErrDeviceInvalid is returned for a token that does not identify a trusted
-	// device: unknown, expired, or revoked.
+	// device: unknown, expired, or revoked. Load returns it for a session whose
+	// device was revoked.
 	ErrDeviceInvalid = errors.New("auth: device is not trusted")
 	// ErrDeviceNotFound is returned when the tenant has no such device.
 	ErrDeviceNotFound = errors.New("auth: device not found")
@@ -335,8 +336,9 @@ func ResumeDevice(ctx context.Context, db DB, tenantID uuid.UUID, token string) 
 
 // AuthorizeDevice makes the browser of p a trusted device and returns it with
 // its token, which is only available here. currentToken is the device cookie the
-// browser already has, if any. A device of another business that it identifies
-// stays as it is. It returns ErrInvalidDeviceName, ErrInvalidRegister,
+// browser already has, if any. An expired device of the business that this token
+// identifies, or that has the name, is revoked and so replaced. A device of
+// another business stays as it is. It returns ErrInvalidDeviceName, ErrInvalidRegister,
 // ErrDeviceAlreadyAuthorized, or ErrDeviceNameTaken.
 func AuthorizeDevice(ctx context.Context, db DB, p Principal, name string, cashRegisterID *uuid.UUID, currentToken string) (Device, string, error) {
 	name = strings.TrimSpace(name)
@@ -377,13 +379,21 @@ func AuthorizeDevice(ctx context.Context, db DB, p Principal, name string, cashR
 			case !row.Expired:
 				return ErrDeviceAlreadyAuthorized
 			default:
-				// Revoking it frees its name for the new one.
+				// This browser's expired device is replaced, whatever its name.
 				if _, err := q.RevokeTrustedDevice(ctx, store.RevokeTrustedDeviceParams{
 					RevokedBy: p.UserID, TenantID: p.TenantID, ID: row.ID,
 				}); err != nil {
 					return fmt.Errorf("auth: revoke expired device: %w", err)
 				}
 			}
+		}
+
+		// A browser that lost its expired cookie, for example on a password
+		// login, can only be recognized by the name it asks for again.
+		if err := q.RevokeExpiredDevicesNamed(ctx, store.RevokeExpiredDevicesNamedParams{
+			RevokedBy: p.UserID, TenantID: p.TenantID, Name: name,
+		}); err != nil {
+			return fmt.Errorf("auth: revoke expired namesake: %w", err)
 		}
 
 		id, err := q.CreateTrustedDevice(ctx, store.CreateTrustedDeviceParams{

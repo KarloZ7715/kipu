@@ -183,6 +183,25 @@ func (q *Queries) LookupTrustedDevice(ctx context.Context, tokenHash []byte) (Lo
 	return i, err
 }
 
+const revokeExpiredDevicesNamed = `-- name: RevokeExpiredDevicesNamed :exec
+UPDATE trusted_devices
+SET revoked_at = now(), revoked_by = $1::uuid
+WHERE tenant_id = $2 AND lower(name) = lower($3::text)
+  AND revoked_at IS NULL AND expires_at <= now()
+`
+
+type RevokeExpiredDevicesNamedParams struct {
+	RevokedBy uuid.UUID
+	TenantID  uuid.UUID
+	Name      string
+}
+
+// An expired device keeps its name until it is revoked.
+func (q *Queries) RevokeExpiredDevicesNamed(ctx context.Context, arg RevokeExpiredDevicesNamedParams) error {
+	_, err := q.db.Exec(ctx, revokeExpiredDevicesNamed, arg.RevokedBy, arg.TenantID, arg.Name)
+	return err
+}
+
 const revokeTrustedDevice = `-- name: RevokeTrustedDevice :execrows
 UPDATE trusted_devices
 SET revoked_at = now(), revoked_by = $1::uuid

@@ -100,9 +100,14 @@ func PutSession(ctx context.Context, sm *scs.SessionManager, p Principal, device
 	if deviceID == uuid.Nil {
 		UnbindDevice(ctx, sm)
 	} else {
-		sm.Put(ctx, sessionKeyDeviceID, deviceID.String())
+		BindDevice(ctx, sm, deviceID)
 	}
 	return nil
+}
+
+// BindDevice binds the active session to a trusted device.
+func BindDevice(ctx context.Context, sm *scs.SessionManager, deviceID uuid.UUID) {
+	sm.Put(ctx, sessionKeyDeviceID, deviceID.String())
 }
 
 // SessionDeviceID returns the trusted device the active session is bound to, or
@@ -113,6 +118,18 @@ func SessionDeviceID(ctx context.Context, sm *scs.SessionManager) uuid.UUID {
 		return uuid.Nil
 	}
 	return id
+}
+
+// StoredDeviceID returns the trusted device that the active session is bound to
+// in the store now, which another request may have changed since this one read
+// it. It returns uuid.Nil when the session is gone or cannot be read.
+func StoredDeviceID(ctx context.Context, sm *scs.SessionManager) uuid.UUID {
+	// An empty context, so that the store is read again.
+	stored, err := sm.Load(context.Background(), sm.Token(ctx))
+	if err != nil {
+		return uuid.Nil
+	}
+	return SessionDeviceID(stored, sm)
 }
 
 // UnbindDevice keeps the active session but forgets its trusted device.
@@ -206,7 +223,7 @@ func loginCandidate(ctx context.Context, db DB, email string) (row store.GetPrin
 // Load fetches live user and tenant state for an existing session inside
 // database.WithTenant, rejecting suspended tenants and inactive users immediately.
 // deviceID is the trusted device the session is bound to, or uuid.Nil: once it
-// is revoked, the session is rejected. Its expiry is not checked, so that it
+// is revoked, the session is rejected with ErrDeviceInvalid. Its expiry is not checked, so that it
 // never interrupts a shift.
 func Load(ctx context.Context, db DB, tenantID, userID, deviceID uuid.UUID) (Principal, error) {
 	if tenantID == uuid.Nil || userID == uuid.Nil {
@@ -250,7 +267,7 @@ func Load(ctx context.Context, db DB, tenantID, userID, deviceID uuid.UUID) (Pri
 			return err
 		}
 		if !ok || device.Revoked {
-			return ErrInvalidCredentials
+			return ErrDeviceInvalid
 		}
 		summary := deviceSummary(device)
 		p.Device = &summary

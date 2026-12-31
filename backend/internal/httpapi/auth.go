@@ -133,7 +133,8 @@ func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func
 			return
 		}
 
-		principal, err := auth.Load(ctx.Context(), db, tenantID, userID, auth.SessionDeviceID(ctx.Context(), sessions))
+		deviceID := auth.SessionDeviceID(ctx.Context(), sessions)
+		principal, err := auth.Load(ctx.Context(), db, tenantID, userID, deviceID)
 		if err != nil {
 			switch {
 			case errors.Is(err, auth.ErrTenantSuspended):
@@ -141,6 +142,13 @@ func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func
 				_ = huma.WriteErr(api, ctx, http.StatusForbidden, "This account is suspended.")
 			case errors.Is(err, auth.ErrInvalidCredentials):
 				_ = sessions.Destroy(ctx.Context())
+				_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required.")
+			case errors.Is(err, auth.ErrDeviceInvalid):
+				// Revoking the device of one's own session saves it unbound
+				// first, so a request that read it before must not destroy it.
+				if auth.StoredDeviceID(ctx.Context(), sessions) == deviceID {
+					_ = sessions.Destroy(ctx.Context())
+				}
 				_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required.")
 			default:
 				_ = huma.WriteErr(api, ctx, http.StatusInternalServerError, "Internal server error.")

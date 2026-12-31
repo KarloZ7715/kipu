@@ -298,8 +298,9 @@ func registerDeviceManagement(api huma.API, db auth.DB, sessions *scs.SessionMan
 		Path:          "/devices",
 		DefaultStatus: http.StatusCreated,
 		Summary:       "Authorize this browser as a trusted device",
-		Description: "Sets the device cookie and binds the current session to the device. An expired device of this browser is replaced, " +
-			"and one of another business is left as it is. A browser that is already authorized, or a name in use, returns 409.",
+		Description: "Sets the device cookie and binds the current session to the device. An expired device of this browser " +
+			"or with the same name is replaced, and one of another business is left as it is. " +
+			"A browser that is already authorized, or a name in use, returns 409.",
 		Tags:     tags,
 		Security: managers,
 		Errors:   []int{http.StatusConflict, http.StatusUnprocessableEntity},
@@ -350,7 +351,20 @@ func registerDeviceManagement(api huma.API, db auth.DB, sessions *scs.SessionMan
 		if err != nil {
 			return nil, err
 		}
+		// The session is saved unbound before the device is revoked: a request
+		// that reads it afterwards would otherwise find it revoked and end it.
+		current := auth.SessionDeviceID(ctx, sessions) == input.ID
+		if current {
+			auth.UnbindDevice(ctx, sessions)
+			if _, _, err := sessions.Commit(ctx); err != nil {
+				return nil, huma.Error500InternalServerError("Could not update session.")
+			}
+		}
+
 		err = auth.RevokeDevice(ctx, db, p, input.ID)
+		if err != nil && current {
+			auth.BindDevice(ctx, sessions, input.ID)
+		}
 		switch {
 		case errors.Is(err, auth.ErrDeviceNotFound):
 			return nil, huma.Error404NotFound("device not found")
@@ -359,8 +373,7 @@ func registerDeviceManagement(api huma.API, db auth.DB, sessions *scs.SessionMan
 		}
 
 		out := &revokeDeviceOutput{}
-		if auth.SessionDeviceID(ctx, sessions) == input.ID {
-			auth.UnbindDevice(ctx, sessions)
+		if current {
 			out.SetCookie = []http.Cookie{clearedDeviceCookie(sessions)}
 		}
 		return out, nil

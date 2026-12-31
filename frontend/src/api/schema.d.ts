@@ -516,7 +516,7 @@ export interface paths {
         put?: never;
         /**
          * Authorize this browser as a trusted device
-         * @description Sets the device cookie and binds the current session to the device. An expired device of this browser is replaced, and one of another business is left as it is. A browser that is already authorized, or a name in use, returns 409.
+         * @description Sets the device cookie and binds the current session to the device. An expired device of this browser or with the same name is replaced, and one of another business is left as it is. A browser that is already authorized, or a name in use, returns 409.
          */
         post: operations["authorize-device"];
         delete?: never;

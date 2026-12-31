@@ -390,6 +390,113 @@ func TestUntrustedDeviceCookies(t *testing.T) {
 	})
 }
 
+// A password login removes the cookie of an expired device, so authorizing the
+// browser again has only the name to tell that it is the same computer.
+func TestExpiredDeviceNameCanBeAuthorizedAgain(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		s := seedShop(ctx, t, tx)
+		expiredID, expired := insertDevice(ctx, t, tx, s, "Front counter", -time.Minute)
+		h := newDeviceAPI(tx)
+
+		rec := doJSON(t, h, http.MethodPost, "/auth/login",
+			map[string]string{"email": s.email, "password": s.password}, []*http.Cookie{expired}, nil)
+		wantCode(t, rec, http.StatusOK)
+		requireCleared(t, rec)
+		owner := findCookie(t, rec, auth.SessionCookieName)
+
+		device, session, _ := authorize(t, h, owner, map[string]any{"name": "front COUNTER"})
+
+		rec = doJSON(t, h, http.MethodGet, "/devices", nil, []*http.Cookie{session}, nil)
+		wantCode(t, rec, http.StatusOK)
+		statuses := map[uuid.UUID]string{}
+		for _, d := range decodeInto[deviceListBody](t, rec).Devices {
+			statuses[d.ID] = d.Status
+		}
+		if statuses[expiredID] != "revoked" || statuses[device.ID] != "active" || len(statuses) != 2 {
+			t.Errorf("statuses = %v, want the expired device %s revoked and %s active", statuses, expiredID, device.ID)
+		}
+	})
+}
+
+// hookStore runs hooks around the reads and writes of a session store.
+type hookStore struct {
+	scs.Store
+	find   func(token string) ([]byte, bool)
+	commit func(data []byte)
+}
+
+func (s *hookStore) Find(token string) ([]byte, bool, error) {
+	if s.find != nil {
+		if data, ok := s.find(token); ok {
+			return data, true, nil
+		}
+	}
+	return s.Store.Find(token)
+}
+
+func (s *hookStore) Commit(token string, data []byte, expiry time.Time) error {
+	if s.commit != nil {
+		s.commit(data)
+	}
+	return s.Store.Commit(token, data, expiry)
+}
+
+func TestRevokingTheCurrentDeviceNeverEndsTheSession(t *testing.T) {
+	pool := appPool(t)
+
+	inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		s := seedShop(ctx, t, tx)
+		sessions := &hookStore{Store: scs.New().Store}
+		h := httpapi.New(tx, auth.NewSessionManager(sessions, true))
+		device, bound, _ := authorize(t, h, login(t, h, s.email, s.password), map[string]any{"name": "Counter"})
+		stale, found, err := sessions.Find(bound.Value)
+		if err != nil || !found {
+			t.Fatalf("read the bound session: %t, %v", found, err)
+		}
+
+		// The session must already be saved without the device when the device
+		// is revoked, or a request arriving in between would end it.
+		var revokedOnSave []bool
+		sessions.commit = func([]byte) {
+			var revoked bool
+			execErr := database.WithTenant(ctx, tx, s.tenantID, func(sub pgx.Tx) error {
+				return sub.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM trusted_devices WHERE id = $1", device.ID).Scan(&revoked)
+			})
+			if execErr != nil {
+				t.Errorf("read the device: %v", execErr)
+			}
+			revokedOnSave = append(revokedOnSave, revoked)
+		}
+		rec := doJSON(t, h, http.MethodPost, "/devices/"+device.ID.String()+"/revoke", nil, []*http.Cookie{bound}, nil)
+		wantCode(t, rec, http.StatusNoContent)
+		requireCleared(t, rec)
+		sessions.commit = nil
+		if len(revokedOnSave) == 0 || revokedOnSave[0] {
+			t.Errorf("device revoked at each session save = %v, want the first save before revoking", revokedOnSave)
+		}
+		if kept := findCookie(t, rec, auth.SessionCookieName); kept == nil || kept.Value != bound.Value {
+			t.Errorf("session cookie after revoking = %v, want the same session", kept)
+		}
+
+		// A request that read the session before that save still sees the
+		// device in it. It is refused, but the session survives it.
+		sessions.find = func(string) ([]byte, bool) {
+			sessions.find = nil
+			return stale, true
+		}
+		rec = doJSON(t, h, http.MethodGet, "/auth/me", nil, []*http.Cookie{bound}, nil)
+		wantCode(t, rec, http.StatusUnauthorized)
+		if c := findCookie(t, rec, auth.SessionCookieName); c != nil {
+			t.Errorf("late request set the session cookie %v, want it left alone", c)
+		}
+		if got := me(t, h, bound); got.UserID != s.userID || got.Device != nil {
+			t.Errorf("session after the late request = %+v, want it kept without a device", got)
+		}
+	})
+}
+
 func TestDevicePINLoginRejectsIneligibleUsersIdentically(t *testing.T) {
 	pool := appPool(t)
 
@@ -530,8 +637,12 @@ func TestRevokingADeviceEndsItsSessions(t *testing.T) {
 		wantCode(t, rec, http.StatusNoContent)
 		requireUntouched(t, rec)
 		for name, session := range map[string]*http.Cookie{"cashier": cashier, "manager on the device": onDevice} {
-			if rec := doJSON(t, h, http.MethodGet, "/auth/me", nil, []*http.Cookie{session}, nil); rec.Code != http.StatusUnauthorized {
+			rec := doJSON(t, h, http.MethodGet, "/auth/me", nil, []*http.Cookie{session}, nil)
+			if rec.Code != http.StatusUnauthorized {
 				t.Errorf("%s session after revoking = %d, want 401", name, rec.Code)
+			}
+			if c := findCookie(t, rec, auth.SessionCookieName); c == nil || c.Value != "" {
+				t.Errorf("%s session cookie after revoking = %v, want the session destroyed", name, c)
 			}
 		}
 		if got := me(t, h, elsewhere); got.Device != nil {
