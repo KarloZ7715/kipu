@@ -7,8 +7,8 @@ import type { LogoutParams } from '@/providers/auth-provider'
 const FAILED = 'No pudimos cerrar la sesión. Intenta de nuevo.'
 
 /**
- * Signs out. By default it locks the register and keeps its held sales; `wipe`
- * removes them too.
+ * Signs out. By default it locks the register and keeps its held sales and
+ * purchase drafts; `wipe` removes them too.
  */
 export function useEndSession() {
   const { mutate: logout, isPending } = useLogout<LogoutParams>({
@@ -23,7 +23,7 @@ export function useEndSession() {
       {
         onSuccess: (result) => {
           if (result.success) {
-            clearAllDrafts()
+            if (wipe) clearAllDrafts()
             queryClient.clear()
             return
           }

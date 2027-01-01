@@ -182,9 +182,12 @@ export function HeldSalesStrip({
             F8
           </kbd>
         </Button>
-        <HelpNotePopover title="¿Qué es en espera?">
-          Guarda la venta en este equipo. No aparta existencias.
-        </HelpNotePopover>
+        {/* Room for the tap target of the "?", which would widen the page. */}
+        <span className="mr-0.5 flex">
+          <HelpNotePopover title="¿Qué es en espera?">
+            Guarda la venta en este equipo. No aparta existencias.
+          </HelpNotePopover>
+        </span>
       </div>
       <AlertDialog
         open={discarding !== null}

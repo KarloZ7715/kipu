@@ -244,3 +244,14 @@ test('a full cart survives a reload', async ({ page, business }) => {
   const { items } = await business.sales()
   expect(items.map((s) => s.total_cents)).toEqual([3_800_000])
 })
+
+test('the point of sale never scrolls sideways', async ({ page, business }) => {
+  await business.openShift(0)
+  await openPos(page)
+  for (const width of [360, 1366]) {
+    await page.setViewportSize({ width, height: 768 })
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBe(width)
+  }
+})

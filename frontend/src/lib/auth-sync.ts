@@ -11,7 +11,8 @@ const STORAGE_KEY = 'kipu:auth-sync'
 
 /**
  * `lock` ends the session and keeps what the device holds: locking the register,
- * or a session that expired. `logout` also means the held sales were wiped.
+ * or a session that expired. `logout` also means the held sales and purchase
+ * drafts were wiped.
  */
 export type AuthEventType = 'switch' | 'lock' | 'logout'
 
@@ -96,8 +97,8 @@ export function subscribeAuthEvents(
  */
 export function forgetSession(type: 'lock' | 'logout'): void {
   forgetPrincipal()
-  clearAllDrafts()
   if (type === 'logout') {
+    clearAllDrafts()
     wipeTabCarts()
     forgetSnapshots()
   }

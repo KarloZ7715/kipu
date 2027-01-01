@@ -1,5 +1,5 @@
 import { useLogin } from '@refinedev/core'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, Eye, EyeOff } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { DevicePinCard } from '@/components/auth/device-pin-card'
@@ -23,7 +23,7 @@ const DEVICE_NOTES = {
   revoked:
     'Este equipo ya no está autorizado como caja. Entra para autorizarlo de nuevo.',
   expired:
-    'La autorización de este equipo venció por falta de uso. Entra para renovarla.',
+    'La autorización de este equipo venció por falta de uso. Entra para autorizarlo de nuevo.',
 }
 
 /**
@@ -160,6 +160,7 @@ function PasswordCard({
     email: string
     password: string
   }>()
+  const queryClient = useQueryClient()
 
   const syncFieldValidity = (el: HTMLInputElement) => {
     const name = el.name as keyof FieldErrors
@@ -191,6 +192,11 @@ function PasswordCard({
     }
 
     sessionStorage.removeItem(UNCONFIRMED_MOVEMENT_KEY)
+    // A 401 cached from the last session would end this one as it opens.
+    queryClient.removeQueries({
+      predicate: ({ queryKey }) =>
+        queryKey[0] !== 'auth' && queryKey[0] !== 'auth-device',
+    })
     login(
       { email: email.trim(), password },
       {

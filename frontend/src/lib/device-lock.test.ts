@@ -53,10 +53,10 @@ describe('a session ended in another tab', () => {
     pushDeferred('t1', [{} as CatalogItem])
   })
 
-  it('keeps everything of the point of sale on a lock', () => {
+  it('keeps held sales and purchase drafts on a lock', () => {
     forgetSession('lock')
     expect(readCachedPrincipal()).toBeNull()
-    expect(sessionStorage.getItem('kipu:purchase-draft:t1:u1')).toBeNull()
+    expect(sessionStorage.getItem('kipu:purchase-draft:t1:u1')).toBe('{}')
     expect(sessionStorage.getItem('kipu:pos:active:t1')).toBe('c1')
     expect(takeDeferred('t1')).toHaveLength(1)
     expect(localStorage.getItem('kipu:pos:cart:t1:c1')).toBe('{}')
@@ -64,6 +64,7 @@ describe('a session ended in another tab', () => {
 
   it('forgets what only this tab holds on a logout', () => {
     forgetSession('logout')
+    expect(sessionStorage.getItem('kipu:purchase-draft:t1:u1')).toBeNull()
     expect(sessionStorage.getItem('kipu:pos:active:t1')).toBeNull()
     expect(takeDeferred('t1')).toEqual([])
     // The stored carts may already be of a later user: the tab that signed out

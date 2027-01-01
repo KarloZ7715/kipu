@@ -1,5 +1,5 @@
 import { DeleteIcon } from 'lucide-react'
-import { type FormEvent, useId, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -39,6 +39,7 @@ export function PinUnlockForm({
 }) {
   const id = useId()
   const inputRef = useRef<HTMLInputElement>(null)
+  const usersRef = useRef<HTMLFieldSetElement>(null)
   // The on-screen keyboard would cover the keypad.
   const isTouch = useMediaQuery('(pointer: coarse)')
   const [userId, setUserId] = useState(
@@ -57,6 +58,14 @@ export function PinUnlockForm({
     setError(null)
   }
 
+  // With many cashiers, the one chosen beforehand can start below the fold.
+  useEffect(() => {
+    usersRef.current
+      ?.querySelector('input:checked')
+      ?.closest('label')
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [])
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
     if (pending || !complete || !userId) return
@@ -73,7 +82,10 @@ export function PinUnlockForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3">
-      <fieldset className="flex max-h-40 flex-wrap gap-2 overflow-y-auto p-0.5">
+      <fieldset
+        ref={usersRef}
+        className="flex max-h-40 flex-wrap gap-2 overflow-y-auto p-0.5"
+      >
         <legend className="mb-1.5 text-sm font-medium">Cajero</legend>
         {users.map((user) => (
           <label
@@ -82,7 +94,7 @@ export function PinUnlockForm({
             onClick={(e) => {
               if (e.detail > 0) inputRef.current?.focus()
             }}
-            className="group flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-medium break-all has-checked:border-monte has-checked:bg-monte-tint has-checked:font-bold has-checked:text-monte has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
+            className="group relative flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-medium wrap-anywhere has-checked:border-monte has-checked:bg-monte-tint has-checked:font-bold has-checked:text-monte has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
           >
             <input
               type="radio"

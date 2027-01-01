@@ -11,7 +11,7 @@ export { expect }
 type Schemas = components['schemas']
 type Fields<T> = Omit<T, '$schema'>
 
-const PASSWORD = 'clave-de-prueba-1'
+export const PASSWORD = 'clave-de-prueba-1'
 export const OWNER = 'Ana Gómez'
 export const OWNER_PIN = '482915'
 export const CASHIER = 'Luis Pérez'
@@ -117,12 +117,12 @@ export class Business {
     } satisfies Fields<Schemas['SetPINInputBody']>)
   }
 
-  async addCashier() {
+  async addCashier(name = CASHIER) {
     const { user } = await this.send<Schemas['UserSavedOutputBody']>(
       'POST',
       '/users',
       {
-        full_name: CASHIER,
+        full_name: name,
         role: 'cashier',
         pin: CASHIER_PIN,
       } satisfies Fields<Schemas['UserCreateInputBody']>,

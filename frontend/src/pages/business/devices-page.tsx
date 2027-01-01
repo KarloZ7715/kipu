@@ -71,7 +71,7 @@ function DeviceRow({
             </Badge>
           )}
         </p>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground tabular-nums">
           {device.cash_register?.code ?? 'Sin caja asociada'} ·{' '}
           {device.last_used_at
             ? `Último uso: ${formatDateTime(device.last_used_at)}`
@@ -98,7 +98,7 @@ function DeviceRow({
 function RevokedDevices({ devices }: { devices: Device[] }) {
   return (
     <Collapsible>
-      <CollapsibleTrigger className="group flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
+      <CollapsibleTrigger className="group flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-muted-foreground tabular-nums hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
         <ChevronDownIcon
           aria-hidden="true"
           className="size-4 -rotate-90 transition-transform group-data-panel-open:rotate-0"
@@ -114,7 +114,7 @@ function RevokedDevices({ devices }: { devices: Device[] }) {
             >
               <p className="text-sm font-semibold break-words">{device.name}</p>
               {device.revoked_at && (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground tabular-nums">
                   Revocado: {formatDateTime(device.revoked_at)}
                   {device.revoked_by_name && ` · ${device.revoked_by_name}`}
                 </p>
@@ -278,7 +278,7 @@ export function DevicesPage() {
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-extrabold tracking-tight">Equipos</h1>
-            <HelpNotePopover title="¿Hasta cuándo sirve?" size="tall">
+            <HelpNotePopover title="¿Hasta cuándo sirve?" size="medium">
               El equipo sigue autorizado mientras se use al menos cada 90 días.
               Si se pierde, revócalo aquí.
             </HelpNotePopover>

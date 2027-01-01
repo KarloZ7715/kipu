@@ -8,13 +8,14 @@ import {
   useState,
 } from 'react'
 
-type NoteSize = 'default' | 'tall'
+type NoteSize = 'default' | 'medium' | 'tall'
 
 const NOTE_DIMENSIONS: Record<
   NoteSize,
   { width: number; height: number; paperBottom: number }
 > = {
   default: { width: 290, height: 92, paperBottom: 72 },
+  medium: { width: 320, height: 112, paperBottom: 92 },
   tall: { width: 320, height: 144, paperBottom: 124 },
 }
 

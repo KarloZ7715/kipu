@@ -5,6 +5,7 @@ import {
   CASHIER_PIN,
   expect,
   OWNER,
+  PASSWORD,
   test,
 } from './business.ts'
 import { quantityOf, scan } from './pos.ts'
@@ -120,6 +121,59 @@ test('a cashier enters with a PIN on an authorized device until it is revoked', 
     Object.keys(localStorage).filter((key) => key.startsWith('kipu:pos:cart:')),
   )
   expect(held.length).toBeGreaterThan(0)
+
+  // What the revoked session failed to load does not end the next one.
+  await page.getByLabel('Correo electrónico').fill(business.email)
+  await page.getByLabel('Contraseña', { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: 'Iniciar sesión' }).click()
+  await expect(page).toHaveURL(/\/vender$/)
+  await page.getByRole('link', { name: 'Caja', exact: true }).click()
+  await expect(page).toHaveURL(/\/caja/)
+  await page.waitForLoadState('networkidle')
+  await expect(page).toHaveURL(/\/caja/)
+  await expect(userMenu(page, OWNER)).toBeVisible()
+})
+
+test('the cashier chosen on the lock screen stays in view among many', async ({
+  page,
+  business,
+}) => {
+  const last = 'Zoraida Castañeda Villavicencio'
+  for (const name of [
+    'Andrés Mejía',
+    'Carlos Ruiz',
+    'Juliana Ríos',
+    CASHIER,
+    'María Fernanda Rodríguez de la Espriella',
+    last,
+  ]) {
+    await business.addCashier(name)
+  }
+  await business.send('POST', '/devices', { name: DEVICE })
+  await business.send('POST', '/auth/logout')
+  await page.setViewportSize({ width: 360, height: 740 })
+
+  const chip = (name: string) => page.locator('label', { hasText: name })
+  const enter = page.getByRole('button', { name: 'Entrar', exact: true })
+  await page.goto('/login')
+  await chip(last).click()
+  await page.getByLabel('PIN', { exact: true }).fill(CASHIER_PIN)
+  await enter.click()
+  await expect(page).toHaveURL(/\/vender$/)
+
+  await userMenu(page, last).click()
+  await page.getByRole('button', { name: 'Bloquear caja' }).click()
+  await expect(page.getByRole('radio', { name: last })).toBeChecked()
+  await expect(chip(last)).toBeInViewport({ ratio: 1 })
+
+  // The arrow keys keep the choice in view too.
+  await page.getByRole('radio', { name: last }).focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('radio', { name: 'Andrés Mejía' })).toBeChecked()
+  await expect(chip('Andrés Mejía')).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('ArrowUp')
+  await expect(page.getByRole('radio', { name: last })).toBeChecked()
+  await expect(chip(last)).toBeInViewport({ ratio: 1 })
 })
 
 test('an owner authorizes this computer from the menu and takes it back', async ({
