@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EMPTY_BUYER, readBuyer } from '@/lib/pos-buyer'
 import { addItem, buildSale, priceCart } from '@/lib/pos-cart'
 import {
   addCart,
@@ -261,28 +260,7 @@ describe('planPayment', () => {
   })
 })
 
-describe('buyer', () => {
-  it('is left out while the form is blank', () => {
-    expect(readBuyer(EMPTY_BUYER)).toEqual({ buyer: undefined, errors: {} })
-  })
-
-  it('needs a number and a name, and a readable email', () => {
-    const { buyer, errors } = readBuyer({ ...EMPTY_BUYER, email: 'ana' })
-    expect(buyer).toBeUndefined()
-    expect(Object.keys(errors).sort()).toEqual(['email', 'idNumber', 'name'])
-  })
-
-  it('uses the names of the API', () => {
-    const draft = { ...EMPTY_BUYER, idNumber: ' 123 ', name: ' Ana ' }
-    expect(readBuyer(draft).buyer).toEqual({
-      id_type: 'cc',
-      id_number: '123',
-      name: 'Ana',
-    })
-  })
-})
-
-describe('charging with a PIN and a buyer', () => {
+describe('charging with a PIN', () => {
   beforeEach(() => {
     const store: Record<string, string> = {}
     const storage = Object.create({
@@ -302,12 +280,11 @@ describe('charging with a PIN and a buyer', () => {
     vi.unstubAllGlobals()
   })
 
-  const buyer = { id_type: 'cc' as const, id_number: '1', name: 'Ana' }
   const approval = { user_id: 'boss', pin: '493817' }
   const stored = () => {
     const cart = s2()
     addCart('t', cart)
-    const body = buildSale(cart, 's', pesos(34_070), [], buyer)
+    const body = buildSale(cart, 's', pesos(34_070), [])
     return { id: cart.clientSaleId, body }
   }
 
@@ -335,17 +312,17 @@ describe('charging with a PIN and a buyer', () => {
 
     await chargeCart('t', id, null, offline)
     expect(sent[1]).toEqual(body)
-    // A held cart cannot take the buyer of an unconfirmed charge with it.
+    // A cart with an unconfirmed charge cannot be held.
     expect(holdCart('t', id)).toBe(false)
   })
 
-  it('drops the buyer with the attempt once the sale is rejected', async () => {
+  it('drops the attempt once the sale is rejected', async () => {
     const { id, body } = stored()
     await chargeCart('t', id, body, async () => {
       throw { statusCode: 403, detail: 'invalid PIN' }
     })
+    expect(readCart('t', id)?.attempt).toBeNull()
     expect(holdCart('t', id)).toBe(true)
-    expect(JSON.stringify(readCart('t', id))).not.toContain('Ana')
   })
 
   it('unlocks a retry that asks for a supervisor, and no other 403', async () => {

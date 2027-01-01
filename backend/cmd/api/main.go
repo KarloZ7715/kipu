@@ -60,8 +60,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	sessions := auth.NewSessionManager(sessionStore, cfg.CookieSecure)
 
 	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.New(pool, sessions, httpapi.WithTrustedProxies(cfg.TrustedProxies)),
+		Addr: cfg.HTTPAddr,
+		Handler: httpapi.New(pool, sessions,
+			httpapi.WithTrustedProxies(cfg.TrustedProxies),
+			httpapi.WithPrivacyPolicyRequired(cfg.PrivacyPolicyRequired),
+		),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

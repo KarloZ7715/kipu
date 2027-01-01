@@ -801,7 +801,7 @@ func TestCreateSaleMixedPaymentsCashRoundingAndCredit(t *testing.T) {
 			DocumentNumber: &docNum,
 			Name:           &name,
 			DataBasis:      "legal_obligation",
-			DataPurpose:    "facturacion",
+			DataPurpose:    "invoicing",
 			CreatedBy:      f.ownerID,
 		})
 		if err != nil {

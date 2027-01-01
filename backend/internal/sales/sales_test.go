@@ -2,6 +2,7 @@ package sales
 
 import (
 	"bytes"
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -138,5 +139,26 @@ func TestOccurredAtWindowRunsAfterNormalize(t *testing.T) {
 				t.Fatalf("validateOccurredAt(%s) = nil, want ValidationError", tc.name)
 			}
 		})
+	}
+}
+
+// A retry is recognized by this hash, so the one of a sale without a customer
+// must not change between releases.
+func TestRequestHashOfAnAnonymousSaleIsStable(t *testing.T) {
+	tendered := int64(5000)
+	hash, err := computeRequestHash(normalizedSaleInput{
+		sessionID:        uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+		clientOccurredAt: "2026-01-02T03:04:05Z",
+		items: []normalizedItem{{
+			presentationID: uuid.MustParse("22222222-2222-2222-2222-222222222222"), qtyMilli: 2000,
+		}},
+		payments: []normalizedPayment{{method: pos.PaymentCash, amountCents: 5000, tenderedCents: &tendered}},
+	})
+	if err != nil {
+		t.Fatalf("computeRequestHash() error = %v", err)
+	}
+	const want = "e41925cac37b8c930837616af1210f1e296cdd79fc3593d728b35766cf576c2a"
+	if got := hex.EncodeToString(hash); got != want {
+		t.Errorf("hash = %s, want %s", got, want)
 	}
 }

@@ -469,7 +469,7 @@ func TestRefundsMatchWhatIsDue(t *testing.T) {
 	var customer uuid.UUID
 	f.inTenant(t, func(tx pgx.Tx, _ *store.Queries) error {
 		return tx.QueryRow(f.ctx, `INSERT INTO customers (tenant_id, document_type, document_number, name, data_basis, data_purpose, created_by)
-			VALUES ($1, 'cc', '1067890123', 'Buyer', 'legal_obligation', 'Invoicing', $2) RETURNING id`, f.tenantID, f.ownerID).Scan(&customer)
+			VALUES ($1, 'cc', '1067890123', 'Buyer', 'legal_obligation', 'invoicing', $2) RETURNING id`, f.tenantID, f.ownerID).Scan(&customer)
 	})
 	three := int64(300_000)
 	sale := f.mustSell(t, sales.CreateSaleInput{

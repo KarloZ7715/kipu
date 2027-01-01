@@ -16,6 +16,11 @@ SELECT id FROM tenants
 WHERE id = $1
 FOR NO KEY UPDATE;
 
+-- name: SetPrivacyContact :exec
+UPDATE tenants
+SET privacy_contact = sqlc.arg(privacy_contact)::text
+WHERE id = sqlc.arg(id);
+
 -- name: SetCashierDiscountPercent :exec
 UPDATE tenants
 SET cashier_discount_percent = sqlc.arg(percent)

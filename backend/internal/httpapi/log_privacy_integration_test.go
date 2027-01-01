@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/KarloZ7715/kipu/backend/internal/auth"
+	"github.com/KarloZ7715/kipu/backend/internal/customers"
 	"github.com/KarloZ7715/kipu/backend/internal/fiscal"
 	"github.com/KarloZ7715/kipu/backend/internal/httpapi"
 	"github.com/KarloZ7715/kipu/backend/internal/signup"
@@ -147,22 +148,56 @@ func TestRequestsDoNotLogPersonalData(t *testing.T) {
 			object{"opening_cash_cents": 0}, http.StatusCreated, nil)
 		call(http.MethodGet, "/cash-registers", nil, http.StatusOK, &registers)
 
-		sale := func(clientSaleID uuid.UUID, paid int, idType string) object {
+		person := func(docType, version string) object {
+			return object{
+				"document_type": docType, "document_number": markerDoc, "name": markerName, "email": markerEmail,
+				"data_basis": "consent", "data_purpose": "invoicing", "policy_version": version,
+			}
+		}
+		version := customers.CurrentCustomerNoticeVersion
+		call(http.MethodPost, "/customers", person("cc", version), http.StatusConflict, nil)
+		call(http.MethodPut, "/tenant/privacy-contact", object{"privacy_contact": markerEmail}, http.StatusOK, nil)
+		call(http.MethodGet, "/customers/privacy-notice", nil, http.StatusOK, nil)
+		var customer struct {
+			ID uuid.UUID `json:"id"`
+		}
+		call(http.MethodPost, "/customers", person("cc", version), http.StatusCreated, &customer)
+		call(http.MethodPost, "/customers", person("cc", version), http.StatusConflict, nil)
+		call(http.MethodPost, "/customers", person("cc", "2000-01-v1"), http.StatusConflict, nil)
+		call(http.MethodPost, "/customers", person(markerName, version), http.StatusUnprocessableEntity, nil)
+		customerPath := "/customers/" + customer.ID.String()
+		call(http.MethodPost, "/customers/lookup",
+			object{"document_type": "cc", "document_number": markerDoc}, http.StatusOK, nil)
+		call(http.MethodPost, "/customers/lookup",
+			object{"document_type": "ce", "document_number": markerDoc}, http.StatusNotFound, nil)
+		call(http.MethodPost, "/customers/lookup",
+			object{"document_type": "cc", "document_number": markerName + "!"}, http.StatusUnprocessableEntity, nil)
+		for _, marker := range []string{markerName, markerDoc} {
+			call(http.MethodPost, "/customers/search", object{"q": marker}, http.StatusOK, nil)
+		}
+		call(http.MethodPatch, customerPath, object{"name": markerName + " " + markerName}, http.StatusOK, nil)
+		call(http.MethodPatch, customerPath, object{"email": markerName}, http.StatusUnprocessableEntity, nil)
+		call(http.MethodGet, customerPath, nil, http.StatusOK, nil)
+
+		sale := func(clientSaleID uuid.UUID, paid int) object {
 			return object{
 				"client_sale_id": clientSaleID,
 				"session_id":     registers.Items[0].OpenSession.ID,
-				"buyer":          object{"id_type": idType, "id_number": markerDoc, "name": markerName, "email": markerEmail},
+				"customer_id":    customer.ID,
 				"items":          []object{{"presentation_id": product.Presentations[0].ID, "quantity": "1"}},
 				"payments":       []object{{"method": "nequi", "amount_cents": paid, "reference_code": markerDoc}},
 			}
 		}
 		saleID := uuid.New()
-		call(http.MethodPost, "/sales", sale(saleID, 200_000, "cc"), http.StatusCreated, nil)
+		var created struct {
+			ID uuid.UUID `json:"id"`
+		}
+		call(http.MethodPost, "/sales", sale(saleID, 200_000), http.StatusCreated, &created)
 		// The same ID with another payload, then payments that do not add up.
-		call(http.MethodPost, "/sales", sale(saleID, 100_000, "cc"), http.StatusConflict, nil)
-		call(http.MethodPost, "/sales", sale(uuid.New(), 100_000, "cc"), http.StatusUnprocessableEntity, nil)
-
-		call(http.MethodPost, "/sales", sale(uuid.New(), 200_000, markerName), http.StatusUnprocessableEntity, nil)
+		call(http.MethodPost, "/sales", sale(saleID, 100_000), http.StatusConflict, nil)
+		call(http.MethodPost, "/sales", sale(uuid.New(), 100_000), http.StatusUnprocessableEntity, nil)
+		call(http.MethodGet, "/sales/"+created.ID.String(), nil, http.StatusOK, nil)
+		call(http.MethodPost, customerPath+"/export", nil, http.StatusOK, nil)
 		call(http.MethodPost, "/suppliers",
 			object{"name": strings.Repeat(markerName, 20)}, http.StatusUnprocessableEntity, nil)
 		call(http.MethodGet, "/suppliers?limit="+markerDoc, nil, http.StatusUnprocessableEntity, nil)
@@ -171,7 +206,15 @@ func TestRequestsDoNotLogPersonalData(t *testing.T) {
 		db.fault, db.allow = "error", 1
 		call(http.MethodGet, "/suppliers?q="+markerName, nil, http.StatusInternalServerError, nil)
 		db.allow = 1
-		call(http.MethodPost, "/sales", sale(uuid.New(), 200_000, "cc"), http.StatusInternalServerError, nil)
+		call(http.MethodPost, "/sales", sale(uuid.New(), 200_000), http.StatusInternalServerError, nil)
+		db.allow = 1
+		call(http.MethodPost, "/customers", person("ce", version), http.StatusInternalServerError, nil)
+		db.allow = 1
+		call(http.MethodPost, customerPath+"/export", nil, http.StatusInternalServerError, nil)
+		db.fault = ""
+		call(http.MethodPost, customerPath+"/suppress",
+			object{"reason": "requested", "confirm": true}, http.StatusNoContent, nil)
+		call(http.MethodGet, customerPath, nil, http.StatusNotFound, nil)
 		db.fault, db.allow = "panic", 1
 		if status, _ := send(t, client, http.MethodGet, srv.URL+"/suppliers?q="+markerName, ""); status != 0 {
 			t.Fatalf("status of a panicking request = %d, want a closed connection", status)

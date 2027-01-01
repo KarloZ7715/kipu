@@ -42,6 +42,7 @@ describe('a session ended in another tab', () => {
     full_name: 'Marta',
     role: 'cashier' as const,
     enabled_modules: [],
+    policy_acceptance_required: false,
     device: null,
   }
 

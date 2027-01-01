@@ -107,17 +107,23 @@ func (q *Queries) GetUser(ctx context.Context, arg GetUserParams) (User, error) 
 const listUsers = `-- name: ListUsers :many
 SELECT u.id, u.full_name, u.role, u.is_active, a.email_normalized AS email,
        (u.pin_hash IS NOT NULL)::boolean AS has_pin,
-       (u.password_setup_hash IS NOT NULL)::boolean AS awaiting_password
+       (u.password_setup_hash IS NOT NULL)::boolean AS awaiting_password,
+       EXISTS (
+           SELECT 1 FROM user_policy_acceptances AS p
+           WHERE p.tenant_id = u.tenant_id AND p.user_id = u.id
+             AND p.policy_version = $1
+       ) AS policy_accepted
 FROM users AS u
 LEFT JOIN auth_identities AS a ON a.tenant_id = u.tenant_id AND a.user_id = u.id
-WHERE u.tenant_id = $1
-  AND ($2::uuid IS NULL OR u.id = $2::uuid)
+WHERE u.tenant_id = $2
+  AND ($3::uuid IS NULL OR u.id = $3::uuid)
 ORDER BY u.is_active DESC, lower(u.full_name), u.id
 `
 
 type ListUsersParams struct {
-	TenantID uuid.UUID
-	UserID   *uuid.UUID
+	PolicyVersion string
+	TenantID      uuid.UUID
+	UserID        *uuid.UUID
 }
 
 type ListUsersRow struct {
@@ -128,12 +134,13 @@ type ListUsersRow struct {
 	Email            *string
 	HasPin           bool
 	AwaitingPassword bool
+	PolicyAccepted   bool
 }
 
 // ListUsers returns the users of the business, or only user_id when it is set.
 // It never returns hashes.
 func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error) {
-	rows, err := q.db.Query(ctx, listUsers, arg.TenantID, arg.UserID)
+	rows, err := q.db.Query(ctx, listUsers, arg.PolicyVersion, arg.TenantID, arg.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +156,7 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUse
 			&i.Email,
 			&i.HasPin,
 			&i.AwaitingPassword,
+			&i.PolicyAccepted,
 		); err != nil {
 			return nil, err
 		}

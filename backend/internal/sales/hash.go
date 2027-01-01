@@ -11,23 +11,18 @@ import (
 )
 
 type canonicalRequest struct {
-	SessionID     uuid.UUID       `json:"session_id"`
-	OccurredAt    string          `json:"occurred_at"`
-	CustomerID    *uuid.UUID      `json:"customer_id"`
-	Buyer         *canonicalBuyer `json:"buyer"`
-	DiscountCents int64           `json:"discount_cents"`
+	SessionID  uuid.UUID  `json:"session_id"`
+	OccurredAt string     `json:"occurred_at"`
+	CustomerID *uuid.UUID `json:"customer_id"`
+	// Buyer is always null: sales no longer take an inline buyer. It stays so
+	// that the hashes of stored sales do not change.
+	Buyer         *struct{} `json:"buyer"`
+	DiscountCents int64     `json:"discount_cents"`
 	// Omitted when zero, so the hashes of sales without percentages stay as
 	// they were before percentages existed.
 	DiscountBps int64              `json:"discount_bps,omitempty"`
 	Items       []canonicalItem    `json:"items"`
 	Payments    []canonicalPayment `json:"payments"`
-}
-
-type canonicalBuyer struct {
-	IDType   string  `json:"id_type"`
-	IDNumber string  `json:"id_number"`
-	Name     string  `json:"name"`
-	Email    *string `json:"email"`
 }
 
 type canonicalItem struct {
@@ -63,14 +58,6 @@ func computeRequestHash(in normalizedSaleInput) ([]byte, error) {
 		DiscountBps:   in.discountBps,
 		Items:         make([]canonicalItem, len(in.items)),
 		Payments:      make([]canonicalPayment, len(in.payments)),
-	}
-	if in.buyer != nil {
-		c.Buyer = &canonicalBuyer{
-			IDType:   in.buyer.idType,
-			IDNumber: in.buyer.idNumber,
-			Name:     in.buyer.name,
-			Email:    in.buyer.email,
-		}
 	}
 	for i, it := range in.items {
 		picks := make([]canonicalPick, len(it.picks))

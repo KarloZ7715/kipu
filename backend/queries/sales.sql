@@ -17,14 +17,13 @@ RETURNING last_number;
 INSERT INTO sales (
     tenant_id, id, client_sale_id, request_hash, sale_number,
     location_id, register_id, session_id, fiscal_profile_id, customer_id,
-    buyer_id_type, buyer_id_number, buyer_name, buyer_email,
     subtotal_cents, tax_total_cents, total_cents, discount_cents, cash_rounding_cents,
     occurred_at, created_by, authorized_by, line_count,
     cashier_name, register_code
 )
 VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-    (SELECT u.full_name FROM users AS u WHERE u.tenant_id = $1 AND u.id = $21),
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+    (SELECT u.full_name FROM users AS u WHERE u.tenant_id = $1 AND u.id = $17),
     (SELECT r.code FROM cash_registers AS r WHERE r.tenant_id = $1 AND r.id = $7)
 )
 ON CONFLICT ON CONSTRAINT sales_client_sale_id_key DO NOTHING

@@ -4,6 +4,7 @@ package httpapi
 import (
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/alexedwards/scs/v2"
@@ -24,10 +25,11 @@ const (
 type Option func(*options)
 
 type options struct {
-	loginLimits    LoginLimits
-	passwordGate   *auth.PasswordGate
-	trustedProxies []netip.Prefix
-	now            func() time.Time
+	loginLimits           LoginLimits
+	passwordGate          *auth.PasswordGate
+	trustedProxies        []netip.Prefix
+	now                   func() time.Time
+	privacyPolicyRequired bool
 }
 
 // WithLoginLimits changes the rate limits of POST /auth/login.
@@ -45,6 +47,12 @@ func WithPasswordGate(gate *auth.PasswordGate) Option {
 // identifies the client. No proxy is trusted by default.
 func WithTrustedProxies(proxies []netip.Prefix) Option {
 	return func(o *options) { o.trustedProxies = proxies }
+}
+
+// WithPrivacyPolicyRequired holds users who have not accepted the current
+// privacy policy to their own account until they do. It is off by default.
+func WithPrivacyPolicyRequired(required bool) Option {
+	return func(o *options) { o.privacyPolicyRequired = required }
 }
 
 // WithClock replaces the clock the login rate limits read.
@@ -81,12 +89,15 @@ func newAPI(db auth.DB, sessions *scs.SessionManager, opts ...Option) (huma.API,
 	}
 
 	api := humago.New(mux, cfg)
-	api.UseMiddleware(requireSession(api, db, sessions))
+	api.UseMiddleware(requireSession(api, db, sessions, o.privacyPolicyRequired))
+	policy := policyCheck{db: db, required: o.privacyPolicyRequired}
 
 	registerHealth(api)
-	registerAuth(api, db, sessions, o.passwordGate, newLoginLimiter(o.loginLimits, o.now))
-	registerPIN(api, db, sessions)
-	registerDevices(api, db, sessions, newLoginLimiter(deviceLoginLimits, o.now))
+	registerAuth(api, db, sessions, o.passwordGate, newLoginLimiter(o.loginLimits, o.now), policy)
+	registerPIN(api, db, sessions, policy)
+	registerDevices(api, db, sessions, newLoginLimiter(deviceLoginLimits, o.now), policy)
+	registerPrivacy(api, db, sessions, policy)
+	registerCustomers(api, db)
 	registerCatalog(api, db)
 	registerCatalogImport(api, db)
 	registerPOS(api, db)
@@ -100,8 +111,19 @@ func newAPI(db auth.DB, sessions *scs.SessionManager, opts ...Option) (huma.API,
 	registerReports(api, db)
 	registerUsers(api, db)
 
-	handler := withClientIP(o.trustedProxies, sessions.LoadAndSave(cleanupMultipart(mux)))
+	handler := withClientIP(o.trustedProxies, sessions.LoadAndSave(cleanupMultipart(noStoreCustomers(mux))))
 	return api, http.NewCrossOriginProtection().Handler(handler)
+}
+
+// noStoreCustomers keeps every response about customers, errors included, out
+// of caches.
+func noStoreCustomers(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == customersPath || strings.HasPrefix(r.URL.Path, customersPath+"/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // cleanupMultipart removes any spilled multipart temp files from the request

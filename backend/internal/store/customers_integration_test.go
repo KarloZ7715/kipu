@@ -26,7 +26,7 @@ func customerParams(owner seededUser, document string) store.CreateCustomerParam
 		Name:                 ptr("Test Buyer"),
 		Email:                ptr("buyer@example.com"),
 		DataBasis:            "consent",
-		DataPurpose:          "Store credit",
+		DataPurpose:          "credit",
 		ConsentAt:            ptr(time.Now()),
 		ConsentPolicyVersion: ptr("2026-01"),
 		ConsentRecordedBy:    &owner.userID,
@@ -61,13 +61,21 @@ func TestCustomerConstraints(t *testing.T) {
 	}{
 		{"legal obligation", func(p *store.CreateCustomerParams) {
 			withoutConsent(p)
-			p.DataBasis = "legal_obligation"
+			p.DataBasis, p.DataPurpose = "legal_obligation", "invoicing"
 		}, true},
-		{"legal obligation with consent", func(p *store.CreateCustomerParams) { p.DataBasis = "legal_obligation" }, false},
+		{"legal obligation for credit", func(p *store.CreateCustomerParams) {
+			withoutConsent(p)
+			p.DataBasis = "legal_obligation"
+		}, false},
+		{"legal obligation with consent", func(p *store.CreateCustomerParams) {
+			p.DataBasis, p.DataPurpose = "legal_obligation", "invoicing"
+		}, false},
 		{"consent without evidence", withoutConsent, false},
 		{"consent without who recorded it", func(p *store.CreateCustomerParams) { p.ConsentRecordedBy = nil }, false},
 		{"unknown basis", func(p *store.CreateCustomerParams) { p.DataBasis = "interest" }, false},
 		{"blank purpose", func(p *store.CreateCustomerParams) { p.DataPurpose = " " }, false},
+		{"unknown purpose", func(p *store.CreateCustomerParams) { p.DataPurpose = "marketing" }, false},
+		{"a minor's document", func(p *store.CreateCustomerParams) { p.DocumentType = ptr("ti") }, false},
 		{"without a document", func(p *store.CreateCustomerParams) { p.DocumentType, p.DocumentNumber = nil, nil }, false},
 		{"without a name", func(p *store.CreateCustomerParams) { p.Name = nil }, false},
 		{"document with separators", func(p *store.CreateCustomerParams) { p.DocumentNumber = ptr("1.012.345") }, false},
@@ -90,8 +98,10 @@ func TestCustomerConstraints(t *testing.T) {
 		inTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 			owner := seedCustomer(ctx, t, tx, seedInventoryOwner(ctx, t, tx, "customer"))
 
-			_, err := store.New(tx).CreateCustomer(ctx, customerParams(owner, "1012345678"))
-			requirePgErrorOn(t, err, pgUniqueViolation, "customers_document_key")
+			// No error from the database, which would log the document.
+			if _, err := store.New(tx).CreateCustomer(ctx, customerParams(owner, "1012345678")); !errors.Is(err, pgx.ErrNoRows) {
+				t.Errorf("CreateCustomer(repeated) error = %v, want pgx.ErrNoRows", err)
+			}
 		})
 	})
 }

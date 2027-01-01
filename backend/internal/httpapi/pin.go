@@ -43,7 +43,7 @@ type PINUsersOutput struct {
 	}
 }
 
-func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
+func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager, policy policyCheck) {
 	posRoles := requireRoles(auth.RoleOwner, auth.RoleAdmin, auth.RoleCashier)
 
 	huma.Register(api, huma.Operation{
@@ -54,6 +54,7 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		Description: "Returns the active cashiers of the session's tenant that have a PIN set, for the POS cashier picker.",
 		Tags:        []string{"Auth"},
 		Security:    posRoles,
+		Metadata:    allowWhilePolicyDue(),
 	}, func(ctx context.Context, _ *struct{}) (*PINUsersOutput, error) {
 		principal, ok := auth.PrincipalFromContext(ctx)
 		if !ok {
@@ -91,6 +92,7 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 		),
 		Tags:     []string{"Auth"},
 		Security: posRoles,
+		Metadata: allowWhilePolicyDue(),
 		Errors: []int{
 			http.StatusUnauthorized, http.StatusForbidden,
 			http.StatusTooManyRequests, http.StatusServiceUnavailable,
@@ -116,6 +118,10 @@ func registerPIN(api huma.API, db auth.DB, sessions *scs.SessionManager) {
 			default:
 				return nil, huma.Error500InternalServerError("Could not switch cashier.")
 			}
+		}
+
+		if err := policy.mark(ctx, &next); err != nil {
+			return nil, huma.Error500InternalServerError("Could not switch cashier.")
 		}
 
 		// The terminal stays the same whoever uses it.

@@ -283,9 +283,6 @@ func TestSaleConstraints(t *testing.T) {
 		mutate func(p *store.CreateSaleParams)
 		ok     bool
 	}{
-		{name: "identified buyer without email", ok: true, mutate: func(p *store.CreateSaleParams) {
-			p.BuyerIDType, p.BuyerIDNumber, p.BuyerName = ptr("nit"), ptr("900123456"), ptr("Buyer SAS")
-		}},
 		{name: "lowest rounding", ok: true, mutate: func(p *store.CreateSaleParams) { p.CashRoundingCents = -2499 }},
 		{name: "highest rounding", ok: true, mutate: func(p *store.CreateSaleParams) { p.CashRoundingCents = 4999 }},
 		{name: "free sale", ok: true, mutate: func(p *store.CreateSaleParams) {
@@ -300,14 +297,6 @@ func TestSaleConstraints(t *testing.T) {
 		{name: "total does not add up", mutate: func(p *store.CreateSaleParams) { p.TotalCents++ }},
 		{name: "negative subtotal", mutate: func(p *store.CreateSaleParams) { p.SubtotalCents, p.TotalCents = -1, 39915 }},
 		{name: "negative tax", mutate: func(p *store.CreateSaleParams) { p.TaxTotalCents, p.TotalCents = -1, 210083 }},
-		{name: "buyer without document", mutate: func(p *store.CreateSaleParams) { p.BuyerName = ptr("Buyer SAS") }},
-		{name: "email without buyer", mutate: func(p *store.CreateSaleParams) { p.BuyerEmail = ptr("buyer@example.com") }},
-		{name: "unknown document type", mutate: func(p *store.CreateSaleParams) {
-			p.BuyerIDType, p.BuyerIDNumber, p.BuyerName = ptr("dni"), ptr("1"), ptr("Buyer")
-		}},
-		{name: "blank buyer name", mutate: func(p *store.CreateSaleParams) {
-			p.BuyerIDType, p.BuyerIDNumber, p.BuyerName = ptr("cc"), ptr("1"), ptr(" ")
-		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

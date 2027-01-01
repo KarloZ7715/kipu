@@ -558,13 +558,7 @@ export function PosWorkspace({
     const payload =
       !confirmation || !totals
         ? null
-        : buildSale(
-            cart,
-            sessionId,
-            totals.totalCents,
-            confirmation.payments,
-            confirmation.buyer,
-          )
+        : buildSale(cart, sessionId, totals.totalCents, confirmation.payments)
     const lines = cart.lines.map((l) => {
       const item = catalog.index.byPresentation.get(l.presentationId)
       return {
@@ -641,10 +635,6 @@ export function PosWorkspace({
         }
         return
       }
-      case 'buyer':
-        if (checkoutRef.current) setCheckoutMessage(failure.message)
-        else setNotice(failure.message)
-        return
       case 'total_changed': {
         const message = totalChangedMessage(
           BigInt(result.payload.total_cents ?? 0),

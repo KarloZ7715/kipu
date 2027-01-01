@@ -102,6 +102,7 @@ func TestEveryNonPublicOperationRequiresSession(t *testing.T) {
 		"POST /auth/login":          true,
 		"POST /auth/logout":         true,
 		"POST /auth/password-setup": true,
+		"GET /privacy-policy":       true,
 		// Both identify the business by the trusted device cookie.
 		"GET /auth/device":            true,
 		"POST /auth/device-pin-login": true,

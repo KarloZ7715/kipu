@@ -124,6 +124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/me/policy-acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept the privacy policy */
+        post: operations["accept-privacy-policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/password-setup": {
         parameters: {
             query?: never;
@@ -504,6 +521,164 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a customer with their authorization
+         * @description Needs the privacy contact of the business, and consent to the current privacy notice.
+         */
+        post: operations["create-customer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/customers/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find a customer by document
+         * @description A POST so the document stays out of URLs. It does not return the email.
+         */
+        post: operations["lookup-customer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/customers/privacy-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the privacy notice for customers */
+        get: operations["get-customer-privacy-notice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/customers/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search customers
+         * @description A POST so names and documents stay out of URLs. It ignores accents.
+         */
+        post: operations["search-customers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/customers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a customer */
+        get: operations["get-customer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Correct a customer
+         * @description Past sales keep the buyer their receipts printed.
+         */
+        patch: operations["update-customer"];
+        trace?: never;
+    };
+    "/customers/{id}/authorizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a new authorization of a customer
+         * @description For a new purpose, or a new version of the privacy notice.
+         */
+        post: operations["authorize-customer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/customers/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export a customer's data
+         * @description The copy a customer can ask for, without costs or data about staff. Every call is recorded.
+         */
+        post: operations["export-customer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/customers/{id}/suppress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suppress a customer's data
+         * @description Erases their identity and the buyer on their sales. Sales and their amounts stay. It cannot be undone.
+         */
+        post: operations["suppress-customer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/devices": {
         parameters: {
             query?: never;
@@ -853,6 +1028,26 @@ export interface paths {
          * @description Deletes a presentation. Returns 409 if referenced by sales; deactivate it instead.
          */
         delete: operations["delete-presentation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/privacy-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the privacy policy for users
+         * @description Public, so it can be read before signing in.
+         */
+        get: operations["get-privacy-policy"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1345,6 +1540,23 @@ export interface paths {
         get: operations["get-supplier"];
         /** Update or deactivate a supplier */
         put: operations["update-supplier"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenant/privacy-contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set where customers send privacy requests */
+        put: operations["set-privacy-contact"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2072,11 +2284,9 @@ export interface components {
             readonly $schema?: string;
             /** @description Optional supervisor PIN approval. Not included in idempotency hash. */
             approval?: components["schemas"]["SupervisorPINBody"];
-            /** @description Optional buyer identification snapshot. */
-            buyer?: components["schemas"]["SaleBuyerInputBody"];
             /** @description Client-generated UUID for idempotent retries. */
             client_sale_id: string;
-            /** @description Optional active customer ID. Required for store_credit or on_account payments. */
+            /** @description Optional active customer ID, whose identification the sale copies. Required for store_credit or on_account payments. */
             customer_id?: string;
             /**
              * Format: int64
@@ -2101,6 +2311,320 @@ export interface components {
              * @description Total the client showed, before cash rounding. When sent, a sale with another total returns 409 with the right one. Not included in idempotency hash.
              */
             total_cents?: number;
+        };
+        CustomerAuthorizationInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerAuthorizationInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description Why the business may hold the data.
+             * @enum {string}
+             */
+            data_basis: "consent";
+            /**
+             * @description What the customer authorized.
+             * @enum {string}
+             */
+            data_purpose: "invoicing" | "requested";
+            /** @description Version of the privacy notice the customer saw. */
+            policy_version: string;
+        };
+        CustomerBody: {
+            /**
+             * Format: date-time
+             * @description When the customer authorized, or null without consent.
+             */
+            consent_at: string | null;
+            /**
+             * @description Why the business may hold the data.
+             * @enum {string}
+             */
+            data_basis: "consent" | "legal_obligation";
+            /**
+             * @description Latest purpose recorded.
+             * @enum {string}
+             */
+            data_purpose: "invoicing" | "credit" | "requested";
+            /** @description Document number without separators or check digit. */
+            document_number: string;
+            /**
+             * @description Document type.
+             * @enum {string}
+             */
+            document_type: "cc" | "ce" | "nit" | "passport" | "pep" | "ppt";
+            /** @description Whether an email is on record. */
+            has_email: boolean;
+            /** @description Customer ID. */
+            id: string;
+            /** @description Name or legal name. */
+            name: string;
+        };
+        CustomerCreateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerCreateInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description Why the business may hold the data.
+             * @enum {string}
+             */
+            data_basis: "consent";
+            /**
+             * @description What the customer authorized.
+             * @enum {string}
+             */
+            data_purpose: "invoicing" | "requested";
+            /** @description Document number; dots, spaces, and a NIT check digit are ignored. */
+            document_number: string;
+            /**
+             * @description Document type.
+             * @enum {string}
+             */
+            document_type: "cc" | "ce" | "nit" | "passport" | "pep" | "ppt";
+            /** @description Optional email for the receipt. */
+            email?: string;
+            /** @description Name or legal name. */
+            name: string;
+            /** @description Version of the privacy notice the customer saw. */
+            policy_version: string;
+        };
+        CustomerEventBody: {
+            /** @description Names of the corrected fields. */
+            changed_fields: string[] | null;
+            /**
+             * Format: date-time
+             * @description When it was done.
+             */
+            created_at: string;
+            /** @description User that did it. */
+            created_by_name: string;
+            /** @description Basis recorded, for authorizations. */
+            data_basis: string | null;
+            /** @description Purpose recorded, for authorizations. */
+            data_purpose: string | null;
+            /** @description Event ID. */
+            id: string;
+            /**
+             * @description What was done.
+             * @enum {string}
+             */
+            kind: "authorized" | "legal_basis" | "corrected" | "exported" | "suppressed";
+            /** @description Privacy notice version the customer saw. */
+            policy_version: string | null;
+            /** @description Why the data was suppressed. */
+            reason: string | null;
+        };
+        CustomerLookupInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerLookupInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Document number; dots, spaces, and a NIT check digit are ignored. */
+            document_number: string;
+            /**
+             * @description Document type.
+             * @enum {string}
+             */
+            document_type: "cc" | "ce" | "nit" | "passport" | "pep" | "ppt";
+        };
+        CustomerNoticeOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerNoticeOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Business responsible for the data. */
+            business_name: string;
+            /** @description One text per purpose. */
+            notices: components["schemas"]["CustomerNoticeTextBody"][];
+            /** @description Where customers send requests. Null until the owner sets it, and then no customer can be recorded. */
+            privacy_contact: string | null;
+            /** @description Version to send back with the authorization. */
+            version: string;
+        };
+        CustomerNoticeTextBody: {
+            /**
+             * @description Purpose the text asks to authorize.
+             * @enum {string}
+             */
+            purpose: "invoicing" | "requested";
+            /** @description Notice in Spanish, to show to the customer. */
+            text: string;
+        };
+        CustomerProfileBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerProfileBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: date-time
+             * @description When the customer authorized, or null without consent.
+             */
+            consent_at: string | null;
+            /** @description Privacy notice version of the latest consent. */
+            consent_policy_version: string | null;
+            /**
+             * Format: date-time
+             * @description When the customer was recorded.
+             */
+            created_at: string;
+            /**
+             * @description Why the business may hold the data.
+             * @enum {string}
+             */
+            data_basis: "consent" | "legal_obligation";
+            /**
+             * @description Latest purpose recorded.
+             * @enum {string}
+             */
+            data_purpose: "invoicing" | "credit" | "requested";
+            /** @description Document number without separators or check digit. */
+            document_number: string;
+            /**
+             * @description Document type.
+             * @enum {string}
+             */
+            document_type: "cc" | "ce" | "nit" | "passport" | "pep" | "ppt";
+            /** @description Email, or null. */
+            email: string | null;
+            /** @description Whether an email is on record. */
+            has_email: boolean;
+            /** @description Newest first. */
+            history: components["schemas"]["CustomerEventBody"][];
+            /** @description Customer ID. */
+            id: string;
+            /** @description Name or legal name. */
+            name: string;
+            /** @description Purposes ever recorded for the customer. */
+            purposes: string[];
+            /**
+             * Format: int64
+             * @description Sales attached to the customer.
+             */
+            sale_count: number;
+            /**
+             * Format: date-time
+             * @description Latest change.
+             */
+            updated_at: string;
+        };
+        CustomerSearchInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerSearchInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int32
+             * @description Page size.
+             * @default 20
+             */
+            limit: number;
+            /**
+             * Format: int32
+             * @description Customers to skip.
+             */
+            offset?: number;
+            /** @description Words of the name, or part of the document number. Empty lists every customer. */
+            q?: string;
+        };
+        CustomerSearchOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerSearchOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Active customers, by name. */
+            items: components["schemas"]["CustomerBody"][];
+            /**
+             * Format: int64
+             * @description Customers that match.
+             */
+            total: number;
+        };
+        CustomerSummaryBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerSummaryBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: date-time
+             * @description When the customer authorized, or null without consent.
+             */
+            consent_at: string | null;
+            /**
+             * @description Why the business may hold the data.
+             * @enum {string}
+             */
+            data_basis: "consent" | "legal_obligation";
+            /**
+             * @description Latest purpose recorded.
+             * @enum {string}
+             */
+            data_purpose: "invoicing" | "credit" | "requested";
+            /** @description Document number without separators or check digit. */
+            document_number: string;
+            /**
+             * @description Document type.
+             * @enum {string}
+             */
+            document_type: "cc" | "ce" | "nit" | "passport" | "pep" | "ppt";
+            /** @description Whether an email is on record. */
+            has_email: boolean;
+            /** @description Customer ID. */
+            id: string;
+            /** @description Name or legal name. */
+            name: string;
+            /** @description Purposes ever recorded for the customer. */
+            purposes: string[];
+        };
+        CustomerSuppressInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerSuppressInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Must be true: suppression cannot be undone. */
+            confirm: boolean;
+            /**
+             * @description The customer asked for deletion, or revoked their authorization.
+             * @enum {string}
+             */
+            reason: "requested" | "revoked";
+        };
+        CustomerUpdateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CustomerUpdateInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Corrected document number. */
+            document_number?: string;
+            /**
+             * @description Corrected document type.
+             * @enum {string}
+             */
+            document_type?: "cc" | "ce" | "nit" | "passport" | "pep" | "ppt";
+            /** @description Corrected email. Empty removes it. */
+            email?: string;
+            /** @description Corrected name. */
+            name?: string;
         };
         DepositCashInputBody: {
             /**
@@ -2366,6 +2890,239 @@ export interface components {
              * @description Total lots and locations matching the filter.
              */
             total: number;
+        };
+        Export: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/Export.json
+             */
+            readonly $schema?: string;
+            /** @description Who holds the data. */
+            business: components["schemas"]["ExportBusiness"];
+            /** @description The customer's data. */
+            customer: components["schemas"]["ExportedCustomer"];
+            /**
+             * Format: date-time
+             * @description When the copy was made.
+             */
+            exported_at: string;
+            /** @description What was done with the data, newest first. */
+            history: components["schemas"]["ExportEvent"][];
+            /** @description The customer's sales, oldest first. */
+            sales: components["schemas"]["ExportSale"][];
+        };
+        ExportBusiness: {
+            /** @description Legal name. */
+            legal_name: string;
+            /** @description Where to send requests about the data, or null. */
+            privacy_contact: string | null;
+        };
+        ExportBuyer: {
+            /** @description Document number. */
+            document_number: string;
+            /** @description Document type. */
+            document_type: string;
+            /** @description Email, or null. */
+            email: string | null;
+            /** @description Name. */
+            name: string;
+        };
+        ExportEvent: {
+            /** @description Names of the corrected fields, or null. */
+            changed_fields: string[] | null;
+            /**
+             * Format: date-time
+             * @description When it happened.
+             */
+            created_at: string;
+            /** @description Basis recorded, or null. */
+            data_basis: string | null;
+            /** @description Purpose recorded, or null. */
+            data_purpose: string | null;
+            /** @description authorized, legal_basis, corrected, exported, or suppressed. */
+            kind: string;
+            /** @description Notice version, or null. */
+            policy_version: string | null;
+        };
+        ExportItem: {
+            /**
+             * Format: int64
+             * @description Discount of the line.
+             */
+            discount_cents: number;
+            /** @description Presentation name. */
+            presentation: string;
+            /** @description Whether the price includes tax. */
+            price_includes_tax: boolean;
+            /** @description Product name. */
+            product: string;
+            /** @description Quantity in presentations (3-decimal string). */
+            quantity: string;
+            /**
+             * Format: int64
+             * @description Share of the discount on the whole sale.
+             */
+            sale_discount_cents: number;
+            /**
+             * Format: int64
+             * @description Taxable base.
+             */
+            tax_base_cents: number;
+            /**
+             * Format: int64
+             * @description Taxes charged.
+             */
+            tax_cents: number;
+            /** @description Tax treatment. */
+            tax_type: string;
+            /**
+             * Format: int64
+             * @description Line total.
+             */
+            total_cents: number;
+            /**
+             * Format: int64
+             * @description List price of one presentation.
+             */
+            unit_price_cents: number;
+        };
+        ExportPayment: {
+            /**
+             * Format: int64
+             * @description Amount.
+             */
+            amount_cents: number;
+            /** @description Payment method. */
+            method: string;
+            /** @description Transaction reference, or null. */
+            reference: string | null;
+        };
+        ExportReturn: {
+            /**
+             * Format: date-time
+             * @description When it was made.
+             */
+            created_at: string;
+            /** @description Returned lines. */
+            items: components["schemas"]["ExportReturnItem"][];
+            /** @description return or void. */
+            kind: string;
+            /** @description How the money went back. */
+            refunds: components["schemas"]["ExportPayment"][];
+            /**
+             * Format: int64
+             * @description Cash rounding of the refund.
+             */
+            rounding_cents: number;
+            /**
+             * Format: int64
+             * @description Tax bases returned.
+             */
+            subtotal_cents: number;
+            /**
+             * Format: int64
+             * @description Taxes returned.
+             */
+            tax_cents: number;
+            /**
+             * Format: int64
+             * @description Amount returned.
+             */
+            total_cents: number;
+        };
+        ExportReturnItem: {
+            /** @description Quantity returned in base units (3-decimal string). */
+            base_quantity: string;
+            /** @description Presentation name. */
+            presentation: string;
+            /** @description Product name. */
+            product: string;
+            /**
+             * Format: int64
+             * @description Taxes given back.
+             */
+            tax_cents: number;
+            /**
+             * Format: int64
+             * @description Amount of the returned goods.
+             */
+            total_cents: number;
+        };
+        ExportSale: {
+            /** @description The buyer the receipt printed, or null. */
+            buyer: components["schemas"]["ExportBuyer"];
+            /**
+             * Format: int64
+             * @description Cash rounding.
+             */
+            cash_rounding_cents: number;
+            /**
+             * Format: int64
+             * @description Discount on the whole sale.
+             */
+            discount_cents: number;
+            /** @description Lines. */
+            items: components["schemas"]["ExportItem"][];
+            /**
+             * Format: date-time
+             * @description When it happened.
+             */
+            occurred_at: string;
+            /** @description Payments. */
+            payments: components["schemas"]["ExportPayment"][];
+            /** @description Returns and voids. */
+            returns: components["schemas"]["ExportReturn"][];
+            /**
+             * Format: int64
+             * @description Internal sale number.
+             */
+            sale_number: number;
+            /**
+             * Format: int64
+             * @description Sum of tax bases.
+             */
+            subtotal_cents: number;
+            /**
+             * Format: int64
+             * @description Sum of taxes.
+             */
+            tax_cents: number;
+            /**
+             * Format: int64
+             * @description Sale total.
+             */
+            total_cents: number;
+        };
+        ExportedCustomer: {
+            /**
+             * Format: date-time
+             * @description When the current consent was given, or null.
+             */
+            consent_at: string | null;
+            /** @description Notice version consented to, or null. */
+            consent_policy_version: string | null;
+            /**
+             * Format: date-time
+             * @description When the customer was first recorded.
+             */
+            created_at: string;
+            /** @description consent or legal_obligation. */
+            data_basis: string;
+            /** @description Current purpose. */
+            data_purpose: string;
+            /** @description Document number. */
+            document_number: string;
+            /** @description Document type. */
+            document_type: string;
+            /** @description Email, or null. */
+            email: string | null;
+            /** @description Customer ID. */
+            id: string;
+            /** @description Name or business name. */
+            name: string;
+            /** @description Every recorded purpose. */
+            purposes: string[];
         };
         FiscalChangeInputBody: {
             /**
@@ -3189,6 +3946,16 @@ export interface components {
              */
             total_cents: number;
         };
+        PolicyAcceptanceInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PolicyAcceptanceInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Version of the policy the user read. */
+            version: string;
+        };
         PosAvailabilityOutputBody: {
             /**
              * Format: uri
@@ -3314,6 +4081,8 @@ export interface components {
             enabled_modules: string[];
             /** @description User display name. */
             full_name: string;
+            /** @description Whether the user must accept the privacy policy before doing anything else. */
+            policy_acceptance_required: boolean;
             /**
              * @description Fixed user role.
              * @enum {string}
@@ -3332,6 +4101,39 @@ export interface components {
             /** @description Device name. */
             name: string;
         } | null;
+        PrivacyContactBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PrivacyContactBody.json
+             */
+            readonly $schema?: string;
+            /** @description An email, phone number, or address. */
+            privacy_contact: string;
+        };
+        PrivacyPolicyOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PrivacyPolicyOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Full text in Spanish, as Markdown. */
+            body: string;
+            /**
+             * Format: date
+             * @description First day it applies.
+             */
+            effective_date: string;
+            /** @description Whether users must accept it to use the application. */
+            required: boolean;
+            /** @description Main points in Spanish. */
+            summary_points: string[];
+            /** @description Title in Spanish. */
+            title: string;
+            /** @description Version to accept. */
+            version: string;
+        };
         ProductBatchBody: {
             /** @description Average cost per base unit in pesos (6-decimal string), omitted for roles that cannot view costs. */
             avg_cost?: string;
@@ -4032,19 +4834,6 @@ export interface components {
             /** @description Quantity to take from this lot in base units (3-decimal string). */
             quantity: string;
         };
-        SaleBuyerInputBody: {
-            /** @description Optional buyer email. */
-            email?: string;
-            /** @description Buyer document number. */
-            id_number: string;
-            /**
-             * @description Buyer document type.
-             * @enum {string}
-             */
-            id_type: "cc" | "ce" | "nit" | "ti" | "passport" | "pep" | "ppt";
-            /** @description Buyer full name or business name. */
-            name: string;
-        };
         SaleDetailBody: {
             /**
              * Format: uri
@@ -4054,7 +4843,7 @@ export interface components {
             readonly $schema?: string;
             /** @description Supervisor that approved the sale, or null. */
             authorized_by: string | null;
-            /** @description Buyer email, or null. */
+            /** @description Buyer email, or null. Always null for cashiers. */
             buyer_email: string | null;
             /** @description Buyer document number, or null. */
             buyer_id_number: string | null;
@@ -4062,6 +4851,8 @@ export interface components {
             buyer_id_type: string | null;
             /** @description Buyer name, or null. */
             buyer_name: string | null;
+            /** @description Whether the sale had an identified buyer whose data was later suppressed. */
+            buyer_suppressed: boolean;
             /**
              * Format: int64
              * @description Signed $50 COP rounding applied to the cash portion in cents.
@@ -4955,6 +5746,8 @@ export interface components {
             id: string;
             /** @description Whether the user can enter. */
             is_active: boolean;
+            /** @description Whether the user accepted the current privacy policy. */
+            policy_accepted: boolean;
             /**
              * @description Fixed user role.
              * @enum {string}
@@ -5368,6 +6161,57 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "accept-privacy-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyAcceptanceInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrincipalBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6274,6 +7118,461 @@ export interface operations {
             };
         };
     };
+    "create-customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerCreateInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerSummaryBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "lookup-customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerLookupInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerSummaryBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-customer-privacy-notice": {
+        parameters: {
+            query?: {
+                /** @description Only the notice for this purpose. */
+                purpose?: "invoicing" | "requested";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerNoticeOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "search-customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerSearchInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerSearchOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerProfileBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Customer ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerUpdateInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerProfileBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "authorize-customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Customer ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerAuthorizationInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerSummaryBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "export-customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Export"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "suppress-customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Customer ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerSuppressInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-devices": {
         parameters: {
             query?: never;
@@ -7117,6 +8416,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-privacy-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyPolicyOutputBody"];
+                };
             };
             /** @description Error */
             default: {
@@ -8343,6 +9671,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SupplierBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-privacy-contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrivacyContactBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyContactBody"];
                 };
             };
             /** @description Error */

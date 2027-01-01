@@ -59,7 +59,6 @@ export type SaleFailure =
   | { kind: 'approval_required' }
   /** The supervisor's PIN was refused or is locked. */
   | { kind: 'pin'; message: string }
-  | { kind: 'buyer'; message: string }
   | { kind: 'line'; index: number; message: string; actions: LineAction[] }
   | { kind: 'other'; message: string }
 
@@ -83,9 +82,6 @@ export function mapSaleError(
   if (pin) return { kind: 'pin', message: pin }
   if (statusCode === 403 && detail === APPROVAL_REQUIRED) {
     return { kind: 'approval_required' }
-  }
-  if (statusCode === 422 && location.startsWith('body.buyer')) {
-    return { kind: 'buyer', message: 'Revisa los datos del comprador.' }
   }
 
   if (statusCode === 409) {

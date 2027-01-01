@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -27,13 +26,10 @@ import (
 )
 
 const (
-	maxSaleItems     = 200
-	maxPicksPerItem  = 100
-	maxSalePayments  = 20
-	maxBuyerIDLen    = 32
-	maxBuyerNameLen  = 200
-	maxBuyerEmailLen = 254
-	maxRefCodeLen    = 100
+	maxSaleItems    = 200
+	maxPicksPerItem = 100
+	maxSalePayments = 20
+	maxRefCodeLen   = 100
 
 	maxFutureSkew = 5 * time.Minute
 	maxPastAge    = 30 * 24 * time.Hour
@@ -105,14 +101,6 @@ type SupervisorPIN struct {
 	PIN    string
 }
 
-// BuyerInput is an optional buyer snapshot stored on the sale.
-type BuyerInput struct {
-	IDType   string
-	IDNumber string
-	Name     string
-	Email    *string
-}
-
 // BatchPickInput selects a quantity (in base units) from a specific lot.
 type BatchPickInput struct {
 	BatchID  uuid.UUID
@@ -139,11 +127,11 @@ type PaymentInput struct {
 
 // CreateSaleInput is the payload for creating a POS sale.
 type CreateSaleInput struct {
-	ClientSaleID  uuid.UUID
-	SessionID     uuid.UUID
-	OccurredAt    *time.Time
+	ClientSaleID uuid.UUID
+	SessionID    uuid.UUID
+	OccurredAt   *time.Time
+	// CustomerID identifies the buyer. The sale keeps a copy of who they were.
 	CustomerID    *uuid.UUID
-	Buyer         *BuyerInput
 	DiscountCents int64
 	// DiscountPercent replaces DiscountCents. It applies after the discounts of
 	// the lines.
@@ -225,18 +213,21 @@ type Seller struct {
 // SaleDetail is a complete persisted sale with its items, taxes, allocations,
 // and payments. It holds everything a receipt prints.
 type SaleDetail struct {
-	ID                uuid.UUID
-	ClientSaleID      uuid.UUID
-	SaleNumber        int64
-	LocationID        uuid.UUID
-	RegisterID        uuid.UUID
-	SessionID         uuid.UUID
-	FiscalProfileID   uuid.UUID
-	CustomerID        *uuid.UUID
+	ID              uuid.UUID
+	ClientSaleID    uuid.UUID
+	SaleNumber      int64
+	LocationID      uuid.UUID
+	RegisterID      uuid.UUID
+	SessionID       uuid.UUID
+	FiscalProfileID uuid.UUID
+	CustomerID      *uuid.UUID
+	// The buyer fields are nil for an anonymous sale, and for a suppressed
+	// customer, which BuyerSuppressed tells apart.
 	BuyerIDType       *string
 	BuyerIDNumber     *string
 	BuyerName         *string
 	BuyerEmail        *string
+	BuyerSuppressed   bool
 	SubtotalCents     int64
 	TaxTotalCents     int64
 	TotalCents        int64
@@ -252,13 +243,6 @@ type SaleDetail struct {
 	Seller            Seller
 	Items             []SaleItemDetail
 	Payments          []SalePaymentDetail
-}
-
-type normalizedBuyer struct {
-	idType   string
-	idNumber string
-	name     string
-	email    *string
 }
 
 type normalizedPick struct {
@@ -289,7 +273,6 @@ type normalizedSaleInput struct {
 	hasClientOccurredAt bool
 	clientOccurredAt    string
 	customerID          *uuid.UUID
-	buyer               *normalizedBuyer
 	discountCents       int64
 	discountBps         int64
 	items               []normalizedItem
@@ -297,8 +280,6 @@ type normalizedSaleInput struct {
 	approval            *SupervisorPIN
 	totalCents          *int64
 }
-
-var validBuyerIDTypes = []string{"cc", "ce", "nit", "ti", "passport", "pep", "ppt"}
 
 func normalizeInput(in CreateSaleInput, now time.Time) (normalizedSaleInput, error) {
 	if in.ClientSaleID == uuid.Nil {
@@ -329,14 +310,6 @@ func normalizeInput(in CreateSaleInput, now time.Time) (normalizedSaleInput, err
 		}
 		id := *in.CustomerID
 		out.customerID = &id
-	}
-
-	if in.Buyer != nil {
-		b, err := normalizeBuyer(*in.Buyer)
-		if err != nil {
-			return normalizedSaleInput{}, err
-		}
-		out.buyer = &b
 	}
 
 	var err error
@@ -396,32 +369,6 @@ func normalizeInput(in CreateSaleInput, now time.Time) (normalizedSaleInput, err
 	}
 
 	return out, nil
-}
-
-func normalizeBuyer(in BuyerInput) (normalizedBuyer, error) {
-	if !slices.Contains(validBuyerIDTypes, in.IDType) {
-		return normalizedBuyer{}, &ValidationError{
-			Field:   "buyer.id_type",
-			Message: "must be one of: " + strings.Join(validBuyerIDTypes, ", "),
-		}
-	}
-	idNum, err := cleanText("buyer.id_number", in.IDNumber, maxBuyerIDLen)
-	if err != nil {
-		return normalizedBuyer{}, err
-	}
-	name, err := cleanText("buyer.name", in.Name, maxBuyerNameLen)
-	if err != nil {
-		return normalizedBuyer{}, err
-	}
-	var email *string
-	if in.Email != nil {
-		e, err := cleanText("buyer.email", *in.Email, maxBuyerEmailLen)
-		if err != nil {
-			return normalizedBuyer{}, err
-		}
-		email = &e
-	}
-	return normalizedBuyer{idType: in.IDType, idNumber: idNum, name: name, email: email}, nil
 }
 
 func normalizeItem(idx int, in SaleItemInput) (normalizedItem, error) {
@@ -655,15 +602,19 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 			authorizedBy = &supervisorID
 		}
 
+		var customer *store.Customer
 		if norm.customerID != nil {
-			if _, err := q.LockCustomerForSale(ctx, store.LockCustomerForSaleParams{
+			locked, err := q.LockCustomerForSale(ctx, store.LockCustomerForSaleParams{
 				TenantID: principal.TenantID,
 				ID:       *norm.customerID,
-			}); errors.Is(err, pgx.ErrNoRows) {
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrCustomerNotFound
-			} else if err != nil {
+			}
+			if err != nil {
 				return fmt.Errorf("sales: lock customer: %w", err)
 			}
+			customer = &locked
 		}
 
 		profile, err := fiscal.ProfileOn(ctx, tx, principal.TenantID, fiscal.DateOf(norm.occurredAt))
@@ -875,19 +826,22 @@ func createSaleAt(ctx context.Context, db database.Beginner, in CreateSaleInput,
 			AuthorizedBy:      authorizedBy,
 			LineCount:         int32(len(prepared)), //nolint:gosec // G115: len(prepared) <= maxSaleItems (200).
 		}
-		if norm.buyer != nil {
-			saleParams.BuyerIDType = &norm.buyer.idType
-			saleParams.BuyerIDNumber = &norm.buyer.idNumber
-			saleParams.BuyerName = &norm.buyer.name
-			saleParams.BuyerEmail = norm.buyer.email
-		}
-
 		saleRow, err := q.CreateSale(ctx, saleParams)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errConcurrentDuplicate
 		}
 		if err != nil {
 			return fmt.Errorf("sales: create sale: %w", err)
+		}
+		if customer != nil {
+			// The checks of customers guarantee the identity of an active one.
+			if err := q.CreateSaleBuyer(ctx, store.CreateSaleBuyerParams{
+				TenantID: principal.TenantID, SaleID: saleRow.ID,
+				DocumentType: *customer.DocumentType, DocumentNumber: *customer.DocumentNumber,
+				Name: *customer.Name, Email: customer.Email,
+			}); err != nil {
+				return fmt.Errorf("sales: record buyer: %w", err)
+			}
 		}
 
 		// Deduct stock for the entire cart in a single SellStock call.
@@ -1141,7 +1095,21 @@ func loadSaleChildren(ctx context.Context, q *store.Queries, saleRow store.Sale)
 	for i, p := range payments {
 		paymentDetails[i] = paymentFromStore(p)
 	}
-	return saleDetailFromParts(saleRow, profile, itemDetails, paymentDetails), nil
+	detail := saleDetailFromParts(saleRow, profile, itemDetails, paymentDetails)
+	if saleRow.CustomerID == nil {
+		return detail, nil
+	}
+	buyer, err := q.GetSaleBuyer(ctx, store.GetSaleBuyerParams{TenantID: saleRow.TenantID, SaleID: saleRow.ID})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		detail.BuyerSuppressed = true
+	case err != nil:
+		return SaleDetail{}, fmt.Errorf("sales: get buyer: %w", err)
+	default:
+		detail.BuyerIDType, detail.BuyerIDNumber = &buyer.DocumentType, &buyer.DocumentNumber
+		detail.BuyerName, detail.BuyerEmail = &buyer.Name, buyer.Email
+	}
+	return detail, nil
 }
 
 func buildItemDetail(
@@ -1250,10 +1218,6 @@ func saleDetailFromParts(
 		SessionID:         s.SessionID,
 		FiscalProfileID:   s.FiscalProfileID,
 		CustomerID:        s.CustomerID,
-		BuyerIDType:       s.BuyerIDType,
-		BuyerIDNumber:     s.BuyerIDNumber,
-		BuyerName:         s.BuyerName,
-		BuyerEmail:        s.BuyerEmail,
 		SubtotalCents:     s.SubtotalCents,
 		TaxTotalCents:     s.TaxTotalCents,
 		TotalCents:        s.TotalCents,

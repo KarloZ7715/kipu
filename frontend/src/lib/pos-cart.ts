@@ -359,7 +359,6 @@ export function buildSale(
   sessionId: string,
   totalCents: bigint,
   payments: SalePayload['payments'],
-  buyer?: SalePayload['buyer'],
 ): SalePayload {
   return {
     client_sale_id: cart.clientSaleId,
@@ -378,6 +377,5 @@ export function buildSale(
     })),
     ...discountFields(cart.saleDiscount),
     payments,
-    ...(buyer && { buyer }),
   }
 }
