@@ -335,16 +335,11 @@ func CreateCustomer(ctx context.Context, db database.Beginner, p auth.Principal,
 			return err
 		}
 		version, recordedBy := in.Authorization.consent(p.UserID)
-		var consentAt *time.Time
-		if version != nil {
-			now := time.Now()
-			consentAt = &now
-		}
 		c, err := q.CreateCustomer(ctx, store.CreateCustomerParams{
 			TenantID: p.TenantID, DocumentType: &in.DocumentType, DocumentNumber: &number,
 			Name: &name, Email: email,
 			DataBasis: in.Authorization.DataBasis, DataPurpose: in.Authorization.DataPurpose,
-			ConsentAt: consentAt, ConsentPolicyVersion: version, ConsentRecordedBy: recordedBy,
+			ConsentPolicyVersion: version, ConsentRecordedBy: recordedBy,
 			CreatedBy: p.UserID,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {

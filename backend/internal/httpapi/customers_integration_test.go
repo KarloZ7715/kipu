@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,6 +57,13 @@ func customerBody() map[string]any {
 	}
 }
 
+func requireNoStore(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q on a %d answer, want no-store", got, rec.Code)
+	}
+}
+
 // Nobody gets further than their role, and no answer about customers is cached.
 func TestCustomerOperationsByRole(t *testing.T) {
 	pool := appPool(t)
@@ -102,9 +110,7 @@ func TestCustomerOperationsByRole(t *testing.T) {
 				if rec.Code != want {
 					t.Errorf("%s %s as %s = %d, want %d (body=%s)", op.method, op.path, role, rec.Code, want, rec.Body.String())
 				}
-				if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-					t.Errorf("%s %s as %s: Cache-Control = %q, want no-store", op.method, op.path, role, got)
-				}
+				requireNoStore(t, rec)
 			}
 		}
 
@@ -205,6 +211,18 @@ func TestCustomerExportHasNoCostsNorStaffAndCashiersSeeNoEmail(t *testing.T) {
 		}](t, doJSON(t, h, http.MethodPost, "/cash-registers/"+s.registerID.String()+"/sessions",
 			map[string]any{"opening_cash_cents": 0}, []*http.Cookie{s.owner}, nil))
 
+		// Neither has a ledger yet, so nothing checks what the customer may spend.
+		for _, method := range []string{"store_credit", "on_account"} {
+			request(t, h, s.cashier, http.MethodPost, "/sales", map[string]any{
+				"client_sale_id": uuid.New(), "session_id": session.OpenSession.ID, "customer_id": customer.ID,
+				"items":    []map[string]any{{"presentation_id": product.Presentations[0].ID, "quantity": "2"}},
+				"payments": []map[string]any{{"method": method, "amount_cents": 400_000}},
+			}, http.StatusUnprocessableEntity)
+		}
+
+		requireNoStore(t, doJSON(t, h, http.MethodGet, "/sales", nil, []*http.Cookie{s.cashier}, nil))
+		requireNoStore(t, doJSON(t, h, http.MethodPost, "/sales", map[string]any{}, []*http.Cookie{s.cashier}, nil))
+
 		sale := decodeInto[struct {
 			ID    uuid.UUID `json:"id"`
 			Items []struct {
@@ -243,8 +261,9 @@ func TestCustomerExportHasNoCostsNorStaffAndCashiersSeeNoEmail(t *testing.T) {
 		}
 
 		for role, cookie := range map[string]*http.Cookie{auth.RoleCashier: s.cashier, auth.RoleOwner: s.owner} {
-			got := decodeInto[httpapi.SaleDetailBody](t,
-				doJSON(t, h, http.MethodGet, "/sales/"+sale.ID.String(), nil, []*http.Cookie{cookie}, nil))
+			rec := doJSON(t, h, http.MethodGet, "/sales/"+sale.ID.String(), nil, []*http.Cookie{cookie}, nil)
+			requireNoStore(t, rec)
+			got := decodeInto[httpapi.SaleDetailBody](t, rec)
 			if got.BuyerName == nil || (got.BuyerEmail == nil) != (role == auth.RoleCashier) || got.BuyerSuppressed {
 				t.Errorf("%s: buyer name %v, email %v, suppressed %t", role, got.BuyerName, got.BuyerEmail, got.BuyerSuppressed)
 			}

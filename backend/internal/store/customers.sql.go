@@ -67,7 +67,12 @@ INSERT INTO customers (
     tenant_id, document_type, document_number, name, email, phone, address,
     data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, created_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $7, $8, $9,
+    CASE WHEN $8::text = 'consent' THEN now() END,
+    $10, $11, $12
+)
 ON CONFLICT ON CONSTRAINT customers_document_key DO NOTHING
 RETURNING tenant_id, id, document_type, document_number, name, email, phone, address, data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, suppressed_at, created_by, created_at, updated_at
 `
@@ -82,7 +87,6 @@ type CreateCustomerParams struct {
 	Address              *string
 	DataBasis            string
 	DataPurpose          string
-	ConsentAt            *time.Time
 	ConsentPolicyVersion *string
 	ConsentRecordedBy    *uuid.UUID
 	CreatedBy            uuid.UUID
@@ -103,7 +107,6 @@ func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) 
 		arg.Address,
 		arg.DataBasis,
 		arg.DataPurpose,
-		arg.ConsentAt,
 		arg.ConsentPolicyVersion,
 		arg.ConsentRecordedBy,
 		arg.CreatedBy,

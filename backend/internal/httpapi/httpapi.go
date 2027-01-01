@@ -19,6 +19,8 @@ const (
 	apiVersion = "0.1.0"
 
 	sessionSecurityScheme = "session"
+
+	salesPath = "/sales"
 )
 
 // Option changes how New builds the handler.
@@ -111,16 +113,18 @@ func newAPI(db auth.DB, sessions *scs.SessionManager, opts ...Option) (huma.API,
 	registerReports(api, db)
 	registerUsers(api, db)
 
-	handler := withClientIP(o.trustedProxies, sessions.LoadAndSave(cleanupMultipart(noStoreCustomers(mux))))
+	handler := withClientIP(o.trustedProxies, sessions.LoadAndSave(cleanupMultipart(noStorePersonalData(mux))))
 	return api, http.NewCrossOriginProtection().Handler(handler)
 }
 
-// noStoreCustomers keeps every response about customers, errors included, out
-// of caches.
-func noStoreCustomers(next http.Handler) http.Handler {
+// noStorePersonalData keeps every answer about customers, and about sales, which
+// name their buyers, out of caches, errors included.
+func noStorePersonalData(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == customersPath || strings.HasPrefix(r.URL.Path, customersPath+"/") {
-			w.Header().Set("Cache-Control", "no-store")
+		for _, prefix := range []string{customersPath, salesPath} {
+			if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
+				w.Header().Set("Cache-Control", "no-store")
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

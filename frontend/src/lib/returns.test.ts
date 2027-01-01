@@ -130,4 +130,14 @@ describe('refunds', () => {
     expect(refundMethods(sale(null))).not.toContain('store_credit')
     expect(refundMethods(sale('c'))).toContain('store_credit')
   })
+
+  it('offers no store credit to a suppressed customer', () => {
+    const sale = {
+      customer_id: 'c',
+      buyer_suppressed: true,
+      payments: [{ method: 'store_credit', amount_cents: 100 }],
+    } as unknown as Sale
+    expect(refundMethods(sale)).not.toContain('store_credit')
+    expect(defaultRefundMethod(sale)).toBe('cash')
+  })
 })

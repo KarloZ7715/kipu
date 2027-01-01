@@ -2286,7 +2286,7 @@ export interface components {
             approval?: components["schemas"]["SupervisorPINBody"];
             /** @description Client-generated UUID for idempotent retries. */
             client_sale_id: string;
-            /** @description Optional active customer ID, whose identification the sale copies. Required for store_credit or on_account payments. */
+            /** @description Optional active customer ID, whose identification the sale copies. */
             customer_id?: string;
             /**
              * Format: int64
@@ -5110,10 +5110,10 @@ export interface components {
              */
             amount_cents: number;
             /**
-             * @description Payment method.
+             * @description Payment method. store_credit and on_account are not accepted until customers have a balance.
              * @enum {string}
              */
-            method: "cash" | "nequi" | "daviplata" | "bre_b" | "bank_transfer" | "debit_card" | "credit_card" | "store_credit" | "on_account";
+            method: "cash" | "nequi" | "daviplata" | "bre_b" | "bank_transfer" | "debit_card" | "credit_card";
             /** @description Optional payment reference or voucher code. */
             reference_code?: string;
             /**

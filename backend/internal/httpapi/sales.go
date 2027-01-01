@@ -35,7 +35,7 @@ type SaleItemInputBody struct {
 
 // SalePaymentInputBody is one payment entry of a POST /sales request.
 type SalePaymentInputBody struct {
-	Method        string  `json:"method" enum:"cash,nequi,daviplata,bre_b,bank_transfer,debit_card,credit_card,store_credit,on_account" doc:"Payment method."`
+	Method        string  `json:"method" enum:"cash,nequi,daviplata,bre_b,bank_transfer,debit_card,credit_card" doc:"Payment method. store_credit and on_account are not accepted until customers have a balance."`
 	AmountCents   int64   `json:"amount_cents" minimum:"1" maximum:"9007199254740991" doc:"Amount applied to the sale in minor units (cents)."`
 	TenderedCents *int64  `json:"tendered_cents,omitempty" minimum:"1" maximum:"9007199254740991" doc:"Cash tendered in minor units (required for cash, omitted for non-cash)."`
 	ReferenceCode *string `json:"reference_code,omitempty" maxLength:"100" doc:"Optional payment reference or voucher code."`
@@ -46,7 +46,7 @@ type createSaleInput struct {
 		ClientSaleID    uuid.UUID              `json:"client_sale_id" doc:"Client-generated UUID for idempotent retries."`
 		SessionID       uuid.UUID              `json:"session_id" doc:"Open cash register session ID."`
 		OccurredAt      *time.Time             `json:"occurred_at,omitempty" doc:"Optional sale timestamp (RFC 3339). Defaults to server time."`
-		CustomerID      *uuid.UUID             `json:"customer_id,omitempty" doc:"Optional active customer ID, whose identification the sale copies. Required for store_credit or on_account payments."`
+		CustomerID      *uuid.UUID             `json:"customer_id,omitempty" doc:"Optional active customer ID, whose identification the sale copies."`
 		DiscountCents   int64                  `json:"discount_cents,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Sale-level discount in minor units (cents), distributed proportionally across lines."`
 		DiscountPercent *string                `json:"discount_percent,omitempty" pattern:"^[0-9]{1,3}(\\.[0-9]{1,2})?$" doc:"Sale-level discount as a percentage, from 0 to 100, instead of discount_cents. It applies after the discounts of the lines."`
 		TotalCents      *int64                 `json:"total_cents,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Total the client showed, before cash rounding. When sent, a sale with another total returns 409 with the right one. Not included in idempotency hash."`

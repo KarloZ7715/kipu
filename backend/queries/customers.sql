@@ -8,7 +8,12 @@ INSERT INTO customers (
     tenant_id, document_type, document_number, name, email, phone, address,
     data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, created_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES (
+    sqlc.arg(tenant_id), sqlc.arg(document_type), sqlc.arg(document_number), sqlc.arg(name),
+    sqlc.narg(email), sqlc.narg(phone), sqlc.narg(address), sqlc.arg(data_basis), sqlc.arg(data_purpose),
+    CASE WHEN sqlc.arg(data_basis)::text = 'consent' THEN now() END,
+    sqlc.narg(consent_policy_version), sqlc.narg(consent_recorded_by), sqlc.arg(created_by)
+)
 ON CONFLICT ON CONSTRAINT customers_document_key DO NOTHING
 RETURNING *;
 

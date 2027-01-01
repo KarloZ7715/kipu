@@ -139,7 +139,7 @@ export function hasReference(method: PaymentMethod): boolean {
   return method !== 'cash' && method !== 'store_credit'
 }
 
-/** Ways to give money back. Store credit needs to know whose it is. */
+/** Ways to give money back. Store credit needs a customer who can spend it. */
 export function refundMethods(sale: Sale): PaymentMethod[] {
   const methods: PaymentMethod[] = [
     'cash',
@@ -150,7 +150,9 @@ export function refundMethods(sale: Sale): PaymentMethod[] {
     'debit_card',
     'credit_card',
   ]
-  return sale.customer_id ? [...methods, 'store_credit'] : methods
+  return sale.customer_id && !sale.buyer_suppressed
+    ? [...methods, 'store_credit']
+    : methods
 }
 
 /** The method the customer paid most with, among those that give money back. */

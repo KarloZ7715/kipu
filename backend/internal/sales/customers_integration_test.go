@@ -335,3 +335,43 @@ VALUES ($1, $2, 'cc', '1012345678', 'Someone Else')`
 		})
 	}
 }
+
+// A suppressed customer can never buy again, so credit given to them is lost,
+// or spent by whoever records it.
+func TestStoreCreditNeedsACustomerWhoIsNotSuppressed(t *testing.T) {
+	f, soap := customerFixture(t)
+	customerID := f.createCustomer(t)
+	credited := f.sellNow(t, f.saleTo(customerID, soap, pos.PaymentNequi))
+	kept := f.sellNow(t, f.saleTo(customerID, soap, pos.PaymentNequi))
+	unit := func(sale sales.SaleDetail) sales.ReturnItemInput {
+		return back(sale.Items[0].Allocations[0].ID, "1", sales.DestinationRestock)
+	}
+
+	recorded := f.returnInput(credited, refund(pos.PaymentStoreCredit, 119_000), unit(credited))
+	if _, _, err := sales.CreateReturn(f.ctx, f.pool, recorded); err != nil {
+		t.Fatalf("CreateReturn(store credit) error = %v", err)
+	}
+	if err := customers.SuppressCustomer(f.ctx, f.pool, f.principal(t), customerID, customers.ReasonRequested); err != nil {
+		t.Fatalf("SuppressCustomer() error = %v", err)
+	}
+
+	var invalid *sales.ValidationError
+	_, _, err := sales.CreateReturn(f.ctx, f.pool, f.returnInput(kept, refund(pos.PaymentStoreCredit, 119_000), unit(kept)))
+	if !errors.As(err, &invalid) || invalid.Field != "refunds[0].method" {
+		t.Errorf("CreateReturn(store credit, suppressed) error = %v, want a refunds[0].method error", err)
+	}
+	// A repeated request still answers what was recorded before.
+	if _, created, err := sales.CreateReturn(f.ctx, f.pool, recorded); err != nil || created {
+		t.Errorf("CreateReturn(retry) created %t, error = %v, want the stored return", created, err)
+	}
+	// Money still goes back, as it was paid or in cash.
+	if _, _, err := sales.CreateReturn(f.ctx, f.pool,
+		f.returnInput(kept, refund(pos.PaymentNequi, 119_000), unit(kept))); err != nil {
+		t.Errorf("CreateReturn(nequi) error = %v", err)
+	}
+	cashDue := f.due(t, kept, unit(kept)).Due.CashCents
+	if _, _, err := sales.CreateReturn(f.ctx, f.pool,
+		f.returnInput(kept, refund(pos.PaymentCash, cashDue), unit(kept))); err != nil {
+		t.Errorf("CreateReturn(cash) error = %v", err)
+	}
+}

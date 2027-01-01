@@ -115,20 +115,6 @@ func SetPrivacyContact(ctx context.Context, db database.Beginner, tenantID uuid.
 	return contact, nil
 }
 
-// GetPrivacyContact returns the privacy contact of the business, or nil.
-func GetPrivacyContact(ctx context.Context, db database.Beginner, tenantID uuid.UUID) (*string, error) {
-	var contact *string
-	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
-		tenant, err := store.New(tx).GetTenant(ctx, tenantID)
-		if err != nil {
-			return fmt.Errorf("customers: get tenant: %w", err)
-		}
-		contact = tenant.PrivacyContact
-		return nil
-	})
-	return contact, err
-}
-
 func requirePrivacyContact(ctx context.Context, q *store.Queries, tenantID uuid.UUID) error {
 	tenant, err := q.GetTenant(ctx, tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {

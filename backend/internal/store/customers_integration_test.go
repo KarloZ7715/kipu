@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,7 +26,6 @@ func customerParams(owner seededUser, document string) store.CreateCustomerParam
 		Email:                ptr("buyer@example.com"),
 		DataBasis:            "consent",
 		DataPurpose:          "credit",
-		ConsentAt:            ptr(time.Now()),
 		ConsentPolicyVersion: ptr("2026-01"),
 		ConsentRecordedBy:    &owner.userID,
 		CreatedBy:            owner.userID,
@@ -52,7 +50,7 @@ func TestCustomerConstraints(t *testing.T) {
 	pool := appPool(t)
 
 	withoutConsent := func(p *store.CreateCustomerParams) {
-		p.ConsentAt, p.ConsentPolicyVersion, p.ConsentRecordedBy = nil, nil, nil
+		p.ConsentPolicyVersion, p.ConsentRecordedBy = nil, nil
 	}
 	tests := []struct {
 		name   string
