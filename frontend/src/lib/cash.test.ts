@@ -98,7 +98,10 @@ describe('stillUnconfirmed', () => {
 
 describe('formatDateTime', () => {
   it('adds the year only when it is another one', () => {
-    const year = new Date().getFullYear()
+    const year = new Intl.DateTimeFormat('en', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+    }).format(new Date())
     expect(formatDateTime(`${year}-06-15T12:00:00Z`)).not.toContain(`${year}`)
     expect(formatDateTime('2020-06-15T12:00:00Z')).toContain('2020')
   })
