@@ -27,6 +27,8 @@ Building the images needs more memory than a 2 GB server can spare. Build them e
 
 Passwords in `.env` only apply when the database is created. To change one later, also run `ALTER ROLE`.
 
+`business create` and `business renew-access` print the owner's email and a one-time link to the terminal. Do not redirect their output to a file or a log collector.
+
 ## Deploying a version
 
 ```sh
@@ -65,6 +67,8 @@ pgBackRest encrypts everything (AES-256) before it leaves the server.
 
 A server that was off at backup time takes the backup when it returns.
 
+Backups hold personal data after it is suppressed in the database. The window of 30 days starts from a full backup that can be a week older, so the data leaves the bucket only after about five weeks. Restoring to an earlier moment [brings it back](#restoring): keep a record, outside the database, of each suppression request and its date.
+
 | Objective | Proposed target |
 | --- | --- |
 | Maximum data loss (RPO) | 5 minutes |
@@ -83,6 +87,16 @@ Every 5 minutes the `backup` service pings `ALERT_PING_URL` when all is well, or
 If the server or the service stops, the pings stop and the monitoring service alerts. An invalid setting stops the service for the same reason. No ping is sent during a backup, so raise the grace time if a full one ever approaches 30 minutes. Run the checks by hand, which also takes any overdue backup, with `docker compose exec backup kipu-backup check`.
 
 If the disk fills up because WAL cannot be archived, fix the bucket or its credentials. Never delete files from `pg_wal`.
+
+### Logs
+
+Server logs keep personal data and purchased products out:
+
+- Caddy keeps no access log. When a request fails it logs it without the query string or any header.
+- PostgreSQL logs the message of an error, without its `DETAIL`, `CONTEXT`, statement, or parameters. Some messages still quote a rejected value.
+- The API replaces its HTTP server's errors and its session failures with fixed messages, keeping the stack trace of a panic.
+
+To see more while investigating, reproduce the problem on staging rather than changing these settings in production.
 
 ### Damaged pages
 
@@ -123,9 +137,11 @@ docker compose exec backup kipu-backup backup
 
 The restored database continues on a new timeline, and the service takes no backup of its own if today's already ran. Until the new timeline has one, a restore to the latest change can pick a backup made after the target on the old timeline, and stop with `forked from backup timeline`. If that happens, add `--set=<a backup that finished before the target>`. Do not use `--target-timeline=current`: it follows the old timeline, which brings the mistake back and drops everything recorded since the restore.
 
-Then compare the latest sales with a printed receipt, log in, and point the domain at the new server.
+Before pointing the domain at the new server:
 
-A restore also undoes the trusted-device revocations made after the restore point, so revoke those devices again. Revoke a shop computer before selling or retiring it, rather than counting on a later revocation.
+1. Log in, and compare the latest sales with a printed receipt.
+2. Revoke again the trusted devices revoked after the restore point, since a restore undoes it. Revoke a shop computer before selling or retiring it, rather than counting on a later revocation.
+3. Suppress again the personal data suppressed after the restore point, such as requests under Ley 1581, which the restore brought back.
 
 To go back in time on the same server, run `docker compose stop` first; the restore then replaces the database files. If PostgreSQL did not stop cleanly, pgBackRest refuses because of `postmaster.pid`: start it and stop it again.
 
@@ -140,4 +156,4 @@ docker compose run --rm restore --archive-mode=off
 docker compose up -d --wait postgres api caddy
 ```
 
-`deploy/drill/run.sh` rehearses a whole loss on one machine, with a local S3 server and throwaway data. It checks a restore to a moment and to the latest change, row counts, login, encryption, and alerts. It needs Docker, Bash, and curl, and ports 18080 and 18443. Run it after changing anything in `deploy/` or `docker/postgres/init`.
+`deploy/drill/run.sh` rehearses a whole loss on one machine, with a local S3 server and throwaway data. It checks a restore to a moment and to the latest change, row counts, login, encryption, alerts, and that a failed request or statement leaves none of its data in the logs. It needs Docker, Bash, and curl, and ports 18080 and 18443. Run it after changing anything in `deploy/` or `docker/postgres/init`.

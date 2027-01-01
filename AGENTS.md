@@ -45,6 +45,7 @@
 - PIN checks take one of two process-wide slots before touching the database. Every HTTP mapper of PIN errors must answer `auth.ErrLoginBusy` with `errPINBusy()` (`503`), not `500`.
 - End-user UI copy is Spanish; code, comments, migrations, docs, commits, and PRs are English. This repo is public: no local paths or internal notes.
 - Keep `typescript` on `^5` (`openapi-typescript` uses its compiler API) and `react-router` on `^7` (peer dependency of `@refinedev/react-router`).
+- Never log names, document numbers, emails, or purchased products: not through `slog`, not in an error message, not in a SQL `RAISE EXCEPTION`. Identify rows by ID. Never put customer personal data in a URL query string. `internal/httpapi/log_privacy*_test.go` guards the API logs.
 
 ## Pointers
 

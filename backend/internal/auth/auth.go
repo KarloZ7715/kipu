@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -83,7 +84,15 @@ func NewSessionManager(sessionStore scs.Store, cookieSecure bool) *scs.SessionMa
 	sm.Cookie.Path = "/"
 	sm.Cookie.SameSite = http.SameSiteLaxMode
 	sm.Cookie.Secure = cookieSecure
+	sm.ErrorFunc = sessionError
 	return sm
+}
+
+// sessionError replaces scs's default, which writes the error as it is to the
+// standard logger. A store or codec error may quote what a session holds.
+func sessionError(w http.ResponseWriter, r *http.Request, _ error) {
+	slog.ErrorContext(r.Context(), "session store failed")
+	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 }
 
 // PutSession rotates the session token to prevent fixation and stores only the

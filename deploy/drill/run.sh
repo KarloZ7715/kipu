@@ -110,6 +110,22 @@ upload=$(curl -fsSk -H "Cookie: $cookie" "$site/api/catalog/import/template?form
 [[ $upload == *no_data_rows* ]] || fail "cannot upload a catalog: $upload"
 [[ -z $(docker port "$(kipu ps -q postgres)") ]] || fail "PostgreSQL publishes a port"
 
+step "Errors carry no request or statement data into the logs"
+marker=drill-pii-marker
+# Caddy logs a request only when it fails, so the API has to be down.
+kipu stop api >/dev/null 2>&1
+[[ $(curl -sk -w '%{http_code}' -H "Referer: $site/?q=$marker" -H "Cookie: other=$marker" \
+  "$site/api/suppliers?q=$marker") == *502 ]] || fail "a stopped API is not a 502"
+kipu up -d --wait api
+# By default PostgreSQL would log the value and the statement with this error.
+if sql -c "CREATE TEMP TABLE log_check (v text PRIMARY KEY); INSERT INTO log_check VALUES ('$marker'), ('$marker')" \
+  >/dev/null 2>&1; then fail "a duplicate key was accepted"; fi
+logs=$(kipu logs --no-log-prefix caddy api postgres 2>&1)
+[[ $logs == *'/api/suppliers?REDACTED'* ]] || fail "Caddy did not log the failed request without its query"
+[[ $logs == *'duplicate key value'* ]] || fail "PostgreSQL did not log the error"
+[[ $logs != *"$marker"* ]] || fail "the logs hold data of a request or a statement"
+echo OK
+
 step "Wait for the first full backup and a healthy ping"
 wait_for 180 "a healthy ping" more_pings /ping 0
 kipu exec -T backup pgbackrest --stanza=kipu info

@@ -24,6 +24,8 @@ const shutdownTimeout = 10 * time.Second
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	// Packages without a logger of their own write through the same handler.
+	slog.SetDefault(logger)
 
 	if err := run(context.Background(), logger); err != nil {
 		logger.Error("api stopped with error", "error", err)
@@ -64,6 +66,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		ErrorLog:          httpapi.NewErrorLog(logger),
 	}
 
 	serveErr := make(chan error, 1)
