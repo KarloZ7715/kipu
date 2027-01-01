@@ -1,9 +1,15 @@
 import { useLogin } from '@refinedev/core'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, Eye, EyeOff } from 'lucide-react'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, type ReactNode, useState } from 'react'
+import { DevicePinCard } from '@/components/auth/device-pin-card'
 import { PaperNote } from '@/components/inventory/form-parts'
+import { LoadError } from '@/components/state-blocks'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { UNCONFIRMED_MOVEMENT_KEY } from '@/lib/cash'
+import { getCatalogErrorStatus } from '@/providers/data-provider'
+import { getDeviceStatus } from '@/providers/device-provider'
 
 type FieldErrors = {
   email?: string
@@ -13,20 +19,148 @@ type FieldErrors = {
 const inputBaseClass =
   'flex h-9 w-full rounded-lg border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 user-invalid:border-destructive user-invalid:ring-destructive/20 aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-destructive/20'
 
+const DEVICE_NOTES = {
+  revoked:
+    'Este equipo ya no está autorizado como caja. Entra para autorizarlo de nuevo.',
+  expired:
+    'La autorización de este equipo venció por falta de uso. Entra para autorizarlo de nuevo.',
+}
+
+/**
+ * The PIN screen on a trusted device, and the email and password form anywhere
+ * else.
+ */
 export function LoginPage() {
+  const [withPassword, setWithPassword] = useState(false)
+  const [unconfirmedCash] = useState(
+    () => sessionStorage.getItem(UNCONFIRMED_MOVEMENT_KEY) !== null,
+  )
+  const { data, error, isPending, refetch } = useQuery({
+    queryKey: ['auth-device'],
+    queryFn: getDeviceStatus,
+    networkMode: 'always',
+    retry: false,
+    gcTime: 0,
+  })
+
+  const notice = unconfirmedCash && (
+    <PaperNote>
+      No supimos si tu último movimiento de caja quedó registrado. Antes de
+      anotarlo otra vez, pide a un administrador que revise el turno.
+    </PaperNote>
+  )
+  const passwordLink = (
+    <Button
+      variant="link"
+      className="h-11 self-center text-muted-foreground"
+      onClick={() => setWithPassword(true)}
+    >
+      Entrar con correo y contraseña
+    </Button>
+  )
+  const suspended = getCatalogErrorStatus(error) === 403
+
+  if (!withPassword && !data && !suspended) {
+    // Until the answer arrives, the email form could be the wrong one.
+    if (isPending) return <LoadingCard />
+    return (
+      <Page>
+        <LoadError
+          title="No pudimos revisar este equipo"
+          onRetry={() => void refetch()}
+        />
+        {passwordLink}
+      </Page>
+    )
+  }
+
+  const device = data?.status === 'authorized' ? data.device : null
+  if (device && !withPassword) {
+    return (
+      <Page>
+        <DevicePinCard
+          device={device}
+          notice={notice}
+          onDeviceRejected={async () => {
+            await refetch()
+          }}
+          passwordLink={passwordLink}
+        />
+      </Page>
+    )
+  }
+
+  return (
+    <PasswordCard
+      notice={
+        <>
+          {(data?.status === 'revoked' || data?.status === 'expired') && (
+            <PaperNote>{DEVICE_NOTES[data.status]}</PaperNote>
+          )}
+          {suspended && (
+            <PaperNote>
+              Esta cuenta está suspendida. Contacta a soporte.
+            </PaperNote>
+          )}
+          {notice}
+        </>
+      }
+      footer={
+        device && (
+          <Button
+            variant="link"
+            className="mt-2 h-11 w-full text-muted-foreground"
+            onClick={() => setWithPassword(false)}
+          >
+            Volver a entrar con PIN
+          </Button>
+        )
+      }
+    />
+  )
+}
+
+function Page({ children }: { children: ReactNode }) {
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-background p-4 text-foreground">
+      <section className="flex w-full max-w-[440px] flex-col gap-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xs sm:p-6">
+        {children}
+      </section>
+    </main>
+  )
+}
+
+function LoadingCard() {
+  return (
+    <Page>
+      <div role="status" aria-busy="true" className="flex flex-col gap-4">
+        <span className="sr-only">Cargando</span>
+        <Skeleton className="mx-auto size-11 rounded-full" />
+        <Skeleton className="mx-auto h-6 w-3/5" />
+        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    </Page>
+  )
+}
+
+function PasswordCard({
+  notice,
+  footer,
+}: {
+  notice: ReactNode
+  footer: ReactNode
+}) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [serverError, setServerError] = useState<string | null>(null)
-
-  const [unconfirmedCash] = useState(
-    () => sessionStorage.getItem(UNCONFIRMED_MOVEMENT_KEY) !== null,
-  )
   const { mutate: login, isPending } = useLogin<{
     email: string
     password: string
   }>()
+  const queryClient = useQueryClient()
 
   const syncFieldValidity = (el: HTMLInputElement) => {
     const name = el.name as keyof FieldErrors
@@ -58,6 +192,11 @@ export function LoginPage() {
     }
 
     sessionStorage.removeItem(UNCONFIRMED_MOVEMENT_KEY)
+    // A 401 cached from the last session would end this one as it opens.
+    queryClient.removeQueries({
+      predicate: ({ queryKey }) =>
+        queryKey[0] !== 'auth' && queryKey[0] !== 'auth-device',
+    })
     login(
       { email: email.trim(), password },
       {
@@ -85,14 +224,7 @@ export function LoginPage() {
           </p>
         </header>
 
-        {unconfirmedCash && (
-          <div className="mb-4">
-            <PaperNote>
-              No supimos si tu último movimiento de caja quedó registrado. Antes
-              de anotarlo otra vez, pide a un administrador que revise el turno.
-            </PaperNote>
-          </div>
-        )}
+        <div className="mb-4 flex flex-col gap-2 empty:hidden">{notice}</div>
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           {serverError && (
@@ -198,6 +330,7 @@ export function LoginPage() {
             {isPending ? 'Iniciando sesión...' : 'Iniciar sesión'}
           </Button>
         </form>
+        {footer}
       </section>
     </main>
   )

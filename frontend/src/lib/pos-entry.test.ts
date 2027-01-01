@@ -78,8 +78,9 @@ describe('messages from other tabs', () => {
     handle({ type: 'logout', id: '2', source: 'other' })
     handle({ type: 'logout', id: '3', source: 'me' })
     handle({ type: 'nope', id: '4', source: 'other' })
+    handle({ type: 'lock', id: '5', source: 'other' })
     handle(null)
-    expect(seen).toEqual(['switch', 'logout'])
+    expect(seen).toEqual(['switch', 'logout', 'lock'])
   })
 })
 
@@ -134,8 +135,11 @@ describe('resolveShiftGate', () => {
       : null,
   })
   type Registers = Parameters<typeof resolveShiftGate>[0]
-  const gate = (registers: unknown[], saved: string | null = null) =>
-    resolveShiftGate(registers as Registers, saved)
+  const gate = (
+    registers: unknown[],
+    saved: string | null = null,
+    linked: string | null = null,
+  ) => resolveShiftGate(registers as Registers, saved, linked)
 
   it('has nothing to open without an active register', () => {
     expect(gate([]).kind).toBe('no-register')
@@ -161,5 +165,42 @@ describe('resolveShiftGate', () => {
       kind: 'ready',
       register: { id: 'b' },
     })
+  })
+
+  it('does not enter another shift when the register of the device is closed', () => {
+    const registers = [register('a', true), register('b')]
+    // A PIN login saves the register of the device before the gate reads it.
+    for (const saved of ['b', null, 'gone']) {
+      expect(gate(registers, saved, 'b')).toMatchObject({
+        kind: 'linked-closed',
+        register: { id: 'b' },
+        closed: [{ id: 'b' }],
+        open: [{ id: 'a' }],
+      })
+    }
+  })
+
+  it('stays in the open shift the cashier moved to', () => {
+    expect(
+      gate([register('a', true), register('b')], 'a', 'b'),
+    ).toMatchObject({ kind: 'ready', register: { id: 'a' } })
+  })
+
+  it('takes the register of the device when it is open', () => {
+    const open = [register('a', true), register('b', true)]
+    expect(gate(open, null, 'b')).toMatchObject({
+      kind: 'ready',
+      register: { id: 'b' },
+    })
+    expect(gate(open, 'a', 'b')).toMatchObject({ register: { id: 'a' } })
+  })
+
+  it('offers the register of the device first when no shift is open', () => {
+    const closed = [register('a'), register('b')]
+    expect(gate(closed, 'a', 'b')).toMatchObject({
+      kind: 'closed',
+      linkedId: 'b',
+    })
+    expect(gate(closed, 'a', 'gone')).toMatchObject({ linkedId: null })
   })
 })

@@ -181,6 +181,26 @@ describe('chargeCart', () => {
     expect(readCart('t1', cart.clientSaleId)?.attempt).toEqual(sent[0])
   })
 
+  it('knows a busy PIN check from a lost answer', async () => {
+    const busy = { statusCode: 503, detail: 'The server is busy. Try again.' }
+    const fail = (error: unknown) => async () => {
+      throw error
+    }
+    const cart = stored()
+    const body = payload(cart.clientSaleId)
+    const charge = (error: unknown) =>
+      chargeCart('t1', cart.clientSaleId, body, fail(error))
+
+    // Nothing was written: the cart is free to charge again.
+    expect((await charge(busy)).status).toBe('rejected')
+    expect(readCart('t1', cart.clientSaleId)?.attempt).toBeNull()
+    // Any other 503 says nothing about the sale.
+    expect((await charge({ statusCode: 503 })).status).toBe('unconfirmed')
+    // And a busy retry says nothing about that first attempt.
+    expect((await charge(busy)).status).toBe('unconfirmed')
+    expect(readCart('t1', cart.clientSaleId)?.attempt).toEqual(body)
+  })
+
   it('unlocks the cart after a rejection', async () => {
     const cart = stored()
     const result = await chargeCart(

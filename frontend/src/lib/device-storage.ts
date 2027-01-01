@@ -44,6 +44,24 @@ export function writeDevicePref(
   }
 }
 
+/**
+ * The cashier who used this device last, among `userIds`. For the lock screen,
+ * which knows the cashiers of the business but not its ID.
+ */
+export function readLastCashier(userIds: readonly string[]): string | null {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(DEVICE_PREFIX)) continue
+      if (!key.endsWith(':last-cashier')) continue
+      const userId = localStorage.getItem(key)
+      if (userId && userIds.includes(userId)) return userId
+    }
+  } catch {
+    // Without storage the first cashier is preselected.
+  }
+  return null
+}
+
 /** Removes what any business other than `tenantId` left on this device. */
 export function wipeOtherTenants(tenantId: string): void {
   for (const open of [() => localStorage, () => sessionStorage]) {

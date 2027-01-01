@@ -1,12 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router'
-import { subscribeAuthEvents } from '@/lib/auth-sync'
-import { forgetPrincipal } from '@/lib/principal-cache'
-import { clearAllDrafts } from '@/lib/purchase-draft'
+import { forgetSession, subscribeAuthEvents } from '@/lib/auth-sync'
 import { dropRoleData, refreshIdentity } from '@/lib/session-queries'
 
-/** Follows the sign ins, cashier switches, and sign outs of other tabs. */
+/** Follows the sign ins, cashier switches, locks, and sign outs of other tabs. */
 export function AuthSync() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -14,9 +12,8 @@ export function AuthSync() {
   useEffect(
     () =>
       subscribeAuthEvents((type) => {
-        if (type === 'logout') {
-          forgetPrincipal()
-          clearAllDrafts()
+        if (type !== 'switch') {
+          forgetSession(type)
           queryClient.clear()
           void navigate('/login', { replace: true })
           return

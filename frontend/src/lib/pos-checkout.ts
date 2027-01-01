@@ -9,7 +9,11 @@ import {
 import { keepQuantityRaw } from '@/lib/pos-lots'
 import type { Sale } from '@/lib/receipt'
 import { formatMilli, parseQuantityInput } from '@/lib/stock'
-import { isUnconfirmed, pinErrorMessage } from '@/lib/write-errors'
+import {
+  isPinBusy,
+  isUnconfirmed,
+  pinErrorMessage,
+} from '@/lib/write-errors'
 import type { CatalogHttpError } from '@/providers/data-provider'
 
 const BILLS_CENTS = [1_000_000n, 2_000_000n, 5_000_000n, 10_000_000n]
@@ -270,7 +274,10 @@ export async function chargeCart(
     // that look, so it proves the sale was never recorded.
     const silent =
       retry &&
-      (statusCode === 401 || statusCode === 403 || statusCode === 429) &&
+      (statusCode === 401 ||
+        statusCode === 403 ||
+        statusCode === 429 ||
+        isPinBusy(error)) &&
       detail !== APPROVAL_REQUIRED
     if (isUnconfirmed(error) || silent) return { status: 'unconfirmed', error }
     if (problemErrors?.[0]?.location === 'body.client_sale_id') {

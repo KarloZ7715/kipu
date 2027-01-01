@@ -8,13 +8,14 @@ import {
   useState,
 } from 'react'
 
-type NoteSize = 'default' | 'tall'
+type NoteSize = 'default' | 'medium' | 'tall'
 
 const NOTE_DIMENSIONS: Record<
   NoteSize,
   { width: number; height: number; paperBottom: number }
 > = {
   default: { width: 290, height: 92, paperBottom: 72 },
+  medium: { width: 320, height: 112, paperBottom: 92 },
   tall: { width: 320, height: 144, paperBottom: 124 },
 }
 
@@ -91,7 +92,7 @@ export function HelpNotePopover({
         delay={250}
         closeDelay={100}
         aria-label={`Ayuda: ${title}`}
-        className="relative inline-flex size-4.5 shrink-0 cursor-pointer before:absolute before:-inset-[11px] before:content-[''] items-center justify-center rounded-full border border-border-strong/70 bg-paper-note text-[11px] font-bold text-maiz-ink transition-colors hover:border-monte hover:text-monte focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-monte"
+        className="relative inline-flex size-4.5 shrink-0 cursor-pointer before:absolute before:-inset-[14px] before:content-[''] items-center justify-center rounded-full border border-border-strong/70 bg-paper-note text-[11px] font-bold text-maiz-ink transition-colors hover:border-monte hover:text-monte focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-monte"
       >
         ?
       </Popover.Trigger>

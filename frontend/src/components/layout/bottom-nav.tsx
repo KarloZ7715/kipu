@@ -41,12 +41,14 @@ export function BottomNav({
   role,
   attention,
   isLoggingOut,
+  isTrustedDevice,
   onSwitchCashier,
   onLogout,
 }: {
   role: Role
   attention: { count: number; label: string }
   isLoggingOut: boolean
+  isTrustedDevice: boolean
   onSwitchCashier: () => void
   onLogout: () => void
 }) {
@@ -141,7 +143,7 @@ export function BottomNav({
               disabled={isLoggingOut}
               onClick={close(onLogout)}
             >
-              Salir
+              {isTrustedDevice ? 'Bloquear caja' : 'Cerrar sesión'}
             </button>
           </div>
         </SheetContent>

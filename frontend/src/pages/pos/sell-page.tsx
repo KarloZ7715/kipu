@@ -116,7 +116,11 @@ function ShiftGate({ user }: { user: Principal }) {
     )
   }
 
-  const gate = resolveShiftGate(data, savedId)
+  const gate = resolveShiftGate(
+    data,
+    savedId,
+    user.device?.cash_register_id ?? null,
+  )
 
   if (gate.kind === 'no-register') {
     return (
@@ -134,20 +138,28 @@ function ShiftGate({ user }: { user: Principal }) {
     )
   }
 
-  if (gate.kind === 'closed') {
+  const changeable = 'open' in gate && gate.open.length > 1
+  if (gate.kind === 'closed' || (gate.kind === 'linked-closed' && !changing)) {
+    const choices = gate.kind === 'closed' ? gate.registers : gate.closed
+    const preferred =
+      gate.kind === 'closed' ? (gate.linkedId ?? savedId) : gate.register.id
     const register =
-      gate.registers.find((r) => r.id === (openingId ?? savedId)) ??
-      gate.registers[0]
+      choices.find((r) => r.id === (openingId ?? preferred)) ?? choices[0]
     return (
       <Frame>
       <Blank>
         <EmptyShiftsIllustration />
         <h2 className={HEADING}>Abre el turno para vender</h2>
+        {gate.kind === 'linked-closed' && (
+          <p className="mt-1 max-w-[42ch] text-sm text-muted-foreground">
+            {describeOtherShifts(gate.open, gate.register)}
+          </p>
+        )}
         <div className="mt-4 flex w-full max-w-sm flex-col gap-4 text-left">
-          {gate.registers.length > 1 && (
+          {choices.length > 1 && (
             <RegisterPicker
               legend="Caja"
-              registers={gate.registers}
+              registers={choices}
               selectedId={register.id}
               onSelect={setOpeningId}
             />
@@ -162,13 +174,31 @@ function ShiftGate({ user }: { user: Principal }) {
               refresh()
             }}
           />
+          {gate.kind === 'linked-closed' && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 self-start"
+              onClick={() =>
+                gate.open.length === 1
+                  ? choose(gate.open[0].id)
+                  : setChanging(true)
+              }
+            >
+              Usar otra caja abierta
+            </Button>
+          )}
         </div>
       </Blank>
       </Frame>
     )
   }
 
-  if (gate.kind === 'choose' || (changing && gate.open.length > 1)) {
+  if (
+    gate.kind === 'choose' ||
+    gate.kind === 'linked-closed' ||
+    (changing && changeable)
+  ) {
     return (
       <Frame>
       <div className="mx-auto w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xs">
@@ -190,9 +220,18 @@ function ShiftGate({ user }: { user: Principal }) {
       user={user}
       register={gate.register.name}
       sessionId={gate.register.open_session!.id}
-      onChangeRegister={gate.open.length > 1 ? () => setChanging(true) : null}
+      onChangeRegister={changeable ? () => setChanging(true) : null}
     />
   )
+}
+
+const listCodes = new Intl.ListFormat('es-CO', { type: 'conjunction' })
+
+/** Why the shift of another register is not the one offered. */
+function describeOtherShifts(open: CashRegister[], linked: CashRegister) {
+  const codes = listCodes.format(open.map((r) => r.code))
+  const are = open.length > 1 ? 'están abiertas' : 'está abierta'
+  return `${codes} ${are}, pero este equipo usa ${linked.code}.`
 }
 
 function Blank({ children }: { children: ReactNode }) {

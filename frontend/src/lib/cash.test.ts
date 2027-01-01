@@ -81,6 +81,14 @@ describe('stillUnconfirmed', () => {
     }
   })
 
+  it('keeps the doubt when a retry could not have its PIN checked', () => {
+    const busy = { statusCode: 503, detail: 'The server is busy. Try again.' }
+    expect(stillUnconfirmed(busy, true)).toBe(true)
+    // On the first attempt nothing was written.
+    expect(stillUnconfirmed(busy, false)).toBe(false)
+    expect(stillUnconfirmed(status(503), false)).toBe(true)
+  })
+
   it('ends the doubt when the API looked for the movement', () => {
     for (const code of [404, 409, 422]) {
       expect(stillUnconfirmed(status(code), true)).toBe(false)
@@ -90,7 +98,10 @@ describe('stillUnconfirmed', () => {
 
 describe('formatDateTime', () => {
   it('adds the year only when it is another one', () => {
-    const year = new Date().getFullYear()
+    const year = new Intl.DateTimeFormat('en', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+    }).format(new Date())
     expect(formatDateTime(`${year}-06-15T12:00:00Z`)).not.toContain(`${year}`)
     expect(formatDateTime('2020-06-15T12:00:00Z')).toContain('2020')
   })
