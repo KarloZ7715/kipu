@@ -23,7 +23,8 @@ type PrincipalBody struct {
 	Role           string    `json:"role" enum:"owner,admin,cashier,warehouse" doc:"Fixed user role."`
 	EnabledModules []string  `json:"enabled_modules" nullable:"false" doc:"Optional modules enabled for the business, such as lots."`
 	// Device is null unless the session is bound to a trusted device.
-	Device *PrincipalDeviceBody `json:"device" doc:"Trusted device the session is bound to, or null."`
+	Device                   *PrincipalDeviceBody `json:"device" doc:"Trusted device the session is bound to, or null."`
+	PolicyAcceptanceRequired bool                 `json:"policy_acceptance_required" doc:"Whether the user must accept the privacy policy before doing anything else."`
 }
 
 // PrincipalDeviceBody is the trusted device of a session.
@@ -75,6 +76,8 @@ func principalBody(p auth.Principal) PrincipalBody {
 		FullName:       p.FullName,
 		Role:           p.Role,
 		EnabledModules: p.EnabledModules,
+
+		PolicyAcceptanceRequired: p.PolicyAcceptanceRequired,
 	}
 	if d := p.Device; d != nil {
 		body.Device = &PrincipalDeviceBody{ID: d.ID, Name: d.Name, CashRegisterID: d.CashRegisterID}
@@ -115,11 +118,39 @@ func allowedRoles(op *huma.Operation) (needsSession bool, roles []string) {
 	return needsSession, roles
 }
 
+// policyDueAllowed marks an operation that a user can call before accepting the
+// privacy policy.
+const policyDueAllowed = "policy_due_allowed"
+
+// allowWhilePolicyDue is the Metadata of an operation marked with
+// policyDueAllowed.
+func allowWhilePolicyDue() map[string]any { return map[string]any{policyDueAllowed: true} }
+
+// policyCheck marks the principal of a new session that still has to accept the
+// privacy policy, when the server requires it.
+type policyCheck struct {
+	db       auth.DB
+	required bool
+}
+
+func (c policyCheck) mark(ctx context.Context, p *auth.Principal) error {
+	if !c.required {
+		return nil
+	}
+	accepted, err := auth.HasAcceptedPolicy(ctx, c.db, p.TenantID, p.UserID, auth.CurrentUserPolicyVersion)
+	if err != nil {
+		return err
+	}
+	p.PolicyAcceptanceRequired = !accepted
+	return nil
+}
+
 // requireSession enforces session authentication and optional role scopes on
 // every operation that declares the "session" security scheme. Tenant and user
 // IDs are read exclusively from the server-side session and verified live
-// against Postgres.
-func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func(ctx huma.Context, next func(huma.Context)) {
+// against Postgres. Whether the privacy policy is still to be accepted is read
+// from the session, which costs no query.
+func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager, policyRequired bool) func(ctx huma.Context, next func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		needsSession, roles := allowedRoles(ctx.Operation())
 		if !needsSession {
@@ -162,6 +193,12 @@ func requireSession(api huma.API, db auth.DB, sessions *scs.SessionManager) func
 			return
 		}
 
+		principal.PolicyAcceptanceRequired = policyRequired && auth.PolicyDue(ctx.Context(), sessions)
+		if principal.PolicyAcceptanceRequired && ctx.Operation().Metadata[policyDueAllowed] != true {
+			_ = huma.WriteErr(api, ctx, http.StatusForbidden, "Privacy policy acceptance required.")
+			return
+		}
+
 		if len(roles) > 0 && !auth.HasRole(principal.Role, roles...) {
 			_ = huma.WriteErr(api, ctx, http.StatusForbidden, "Insufficient permissions.")
 			return
@@ -177,7 +214,7 @@ func retryLater(err huma.StatusError, wait time.Duration) error {
 	return huma.ErrorWithHeaders(err, http.Header{"Retry-After": {strconv.Itoa(seconds)}})
 }
 
-func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager, gate *auth.PasswordGate, limiter *loginLimiter) {
+func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager, gate *auth.PasswordGate, limiter *loginLimiter, policy policyCheck) {
 	huma.Register(api, huma.Operation{
 		OperationID: "login",
 		Method:      http.MethodPost,
@@ -212,6 +249,9 @@ func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager, gate *
 			return nil, huma.Error500InternalServerError("Authentication failed.")
 		}
 		result = loginAccepted
+		if err := policy.mark(ctx, &principal); err != nil {
+			return nil, huma.Error500InternalServerError("Authentication failed.")
+		}
 
 		device, cookie, err := auth.ResumeDevice(ctx, db, principal.TenantID, input.DeviceToken)
 		if err != nil {
@@ -285,6 +325,7 @@ func registerAuth(api huma.API, db auth.DB, sessions *scs.SessionManager, gate *
 		Description: "Returns the authenticated user and tenant resolved from the session cookie.",
 		Tags:        []string{"Auth"},
 		Security:    sessionSecurity(),
+		Metadata:    allowWhilePolicyDue(),
 	}, func(ctx context.Context, _ *struct{}) (*PrincipalOutput, error) {
 		principal, ok := auth.PrincipalFromContext(ctx)
 		if !ok {

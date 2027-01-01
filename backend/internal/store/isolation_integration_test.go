@@ -400,6 +400,44 @@ var tenantTables = []tenantTable{
 		},
 	},
 	{
+		name:     "sale_buyers",
+		countAll: "SELECT count(*) FROM sale_buyers",
+		countOf:  "SELECT count(*) FROM sale_buyers WHERE tenant_id = $1",
+		// kipu_app cannot update a buyer, and deletes one only when suppressing.
+		updateOf: "",
+		deleteOf: "DELETE FROM sale_buyers WHERE tenant_id = $1",
+		moveAll:  "UPDATE sale_buyers SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			return q.CreateSaleBuyer(ctx, saleBuyerParams(victim, victim.saleID))
+		},
+	},
+	{
+		name:     "customer_data_events",
+		countAll: "SELECT count(*) FROM customer_data_events",
+		countOf:  "SELECT count(*) FROM customer_data_events WHERE tenant_id = $1",
+		// The history is append-only.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE customer_data_events SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			return q.CreateCustomerDataEvent(ctx, exportEventParams(victim))
+		},
+	},
+	{
+		name:     "user_policy_acceptances",
+		countAll: "SELECT count(*) FROM user_policy_acceptances",
+		countOf:  "SELECT count(*) FROM user_policy_acceptances WHERE tenant_id = $1",
+		// Acceptances are append-only.
+		updateOf: "",
+		deleteOf: "",
+		moveAll:  "UPDATE user_policy_acceptances SET tenant_id = $1",
+		insertFor: func(ctx context.Context, q *store.Queries, victim seededUser) error {
+			return q.CreatePolicyAcceptance(ctx, store.CreatePolicyAcceptanceParams{
+				TenantID: victim.tenantID, UserID: victim.userID, PolicyVersion: "injected",
+			})
+		},
+	},
+	{
 		name:     "cash_registers",
 		countAll: "SELECT count(*) FROM cash_registers",
 		countOf:  "SELECT count(*) FROM cash_registers WHERE tenant_id = $1",
@@ -463,6 +501,47 @@ var tenantTables = []tenantTable{
 	},
 }
 
+func saleBuyerParams(owner seededUser, saleID uuid.UUID) store.CreateSaleBuyerParams {
+	return store.CreateSaleBuyerParams{
+		TenantID: owner.tenantID, SaleID: saleID,
+		DocumentType: "cc", DocumentNumber: "1012345678", Name: "Test Buyer",
+	}
+}
+
+func exportEventParams(owner seededUser) store.CreateCustomerDataEventParams {
+	return store.CreateCustomerDataEventParams{
+		TenantID: owner.tenantID, CustomerID: owner.customerID, Kind: "exported", CreatedBy: owner.userID,
+	}
+}
+
+// seedPrivacy adds a sale to owner's customer with its buyer, one event of the
+// customer's data, and one policy acceptance.
+func seedPrivacy(ctx context.Context, t *testing.T, tx pgx.Tx, owner seededUser) seededUser {
+	t.Helper()
+
+	setTenant(ctx, t, tx, owner.tenantID)
+	q := store.New(tx)
+	params := saleParams(owner)
+	params.SaleNumber++
+	params.CustomerID = &owner.customerID
+	sale, err := q.CreateSale(ctx, params)
+	if err != nil {
+		t.Fatalf("create sale of the customer: %v", err)
+	}
+	if err := q.CreateSaleBuyer(ctx, saleBuyerParams(owner, sale.ID)); err != nil {
+		t.Fatalf("create sale buyer: %v", err)
+	}
+	if err := q.CreateCustomerDataEvent(ctx, exportEventParams(owner)); err != nil {
+		t.Fatalf("create customer data event: %v", err)
+	}
+	if err := q.CreatePolicyAcceptance(ctx, store.CreatePolicyAcceptanceParams{
+		TenantID: owner.tenantID, UserID: owner.userID, PolicyVersion: "2026-12-v1",
+	}); err != nil {
+		t.Fatalf("create policy acceptance: %v", err)
+	}
+	return owner
+}
+
 func deviceParams(owner seededUser, name string, hash [32]byte) store.CreateTrustedDeviceParams {
 	return store.CreateTrustedDeviceParams{
 		TenantID: owner.tenantID, Name: name, TokenHash: hash[:], CreatedBy: owner.userID, LifetimeSeconds: 3600,
@@ -493,7 +572,8 @@ func seedTwoTenants(ctx context.Context, t *testing.T, tx pgx.Tx) (attacker, vic
 		// A sale needs an open cash session.
 		owner = seedCash(ctx, t, tx, seedPurchaseReversal(ctx, t, tx, seedPurchase(ctx, t, tx, owner)))
 		owner = seedDevice(ctx, t, tx, owner)
-		return seedStockCount(ctx, t, tx, seedCustomer(ctx, t, tx, seedSaleReturn(ctx, t, tx, seedSale(ctx, t, tx, owner))))
+		owner = seedPrivacy(ctx, t, tx, seedCustomer(ctx, t, tx, seedSaleReturn(ctx, t, tx, seedSale(ctx, t, tx, owner))))
+		return seedStockCount(ctx, t, tx, owner)
 	}
 	victim = seed("victim")
 	attacker = seed("attacker")

@@ -48,18 +48,17 @@ const createSale = `-- name: CreateSale :one
 INSERT INTO sales (
     tenant_id, id, client_sale_id, request_hash, sale_number,
     location_id, register_id, session_id, fiscal_profile_id, customer_id,
-    buyer_id_type, buyer_id_number, buyer_name, buyer_email,
     subtotal_cents, tax_total_cents, total_cents, discount_cents, cash_rounding_cents,
     occurred_at, created_by, authorized_by, line_count,
     cashier_name, register_code
 )
 VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-    (SELECT u.full_name FROM users AS u WHERE u.tenant_id = $1 AND u.id = $21),
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+    (SELECT u.full_name FROM users AS u WHERE u.tenant_id = $1 AND u.id = $17),
     (SELECT r.code FROM cash_registers AS r WHERE r.tenant_id = $1 AND r.id = $7)
 )
 ON CONFLICT ON CONSTRAINT sales_client_sale_id_key DO NOTHING
-RETURNING tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by, cashier_name, register_code
+RETURNING tenant_id, id, client_sale_id, location_id, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by, cashier_name, register_code
 `
 
 type CreateSaleParams struct {
@@ -73,10 +72,6 @@ type CreateSaleParams struct {
 	SessionID         uuid.UUID
 	FiscalProfileID   uuid.UUID
 	CustomerID        *uuid.UUID
-	BuyerIDType       *string
-	BuyerIDNumber     *string
-	BuyerName         *string
-	BuyerEmail        *string
 	SubtotalCents     int64
 	TaxTotalCents     int64
 	TotalCents        int64
@@ -104,10 +99,6 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		arg.SessionID,
 		arg.FiscalProfileID,
 		arg.CustomerID,
-		arg.BuyerIDType,
-		arg.BuyerIDNumber,
-		arg.BuyerName,
-		arg.BuyerEmail,
 		arg.SubtotalCents,
 		arg.TaxTotalCents,
 		arg.TotalCents,
@@ -124,10 +115,6 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		&i.ID,
 		&i.ClientSaleID,
 		&i.LocationID,
-		&i.BuyerIDType,
-		&i.BuyerIDNumber,
-		&i.BuyerName,
-		&i.BuyerEmail,
 		&i.SubtotalCents,
 		&i.TaxTotalCents,
 		&i.TotalCents,
@@ -360,7 +347,7 @@ func (q *Queries) CreateSalePayment(ctx context.Context, arg CreateSalePaymentPa
 }
 
 const getSale = `-- name: GetSale :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by, cashier_name, register_code FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by, cashier_name, register_code FROM sales
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -377,10 +364,6 @@ func (q *Queries) GetSale(ctx context.Context, arg GetSaleParams) (Sale, error) 
 		&i.ID,
 		&i.ClientSaleID,
 		&i.LocationID,
-		&i.BuyerIDType,
-		&i.BuyerIDNumber,
-		&i.BuyerName,
-		&i.BuyerEmail,
 		&i.SubtotalCents,
 		&i.TaxTotalCents,
 		&i.TotalCents,
@@ -404,7 +387,7 @@ func (q *Queries) GetSale(ctx context.Context, arg GetSaleParams) (Sale, error) 
 }
 
 const getSaleByClientSaleID = `-- name: GetSaleByClientSaleID :one
-SELECT tenant_id, id, client_sale_id, location_id, buyer_id_type, buyer_id_number, buyer_name, buyer_email, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by, cashier_name, register_code FROM sales
+SELECT tenant_id, id, client_sale_id, location_id, subtotal_cents, tax_total_cents, total_cents, cash_rounding_cents, created_by, received_at, fiscal_profile_id, request_hash, register_id, session_id, sale_number, line_count, customer_id, discount_cents, occurred_at, authorized_by, cashier_name, register_code FROM sales
 WHERE tenant_id = $1 AND client_sale_id = $2
 `
 
@@ -421,10 +404,6 @@ func (q *Queries) GetSaleByClientSaleID(ctx context.Context, arg GetSaleByClient
 		&i.ID,
 		&i.ClientSaleID,
 		&i.LocationID,
-		&i.BuyerIDType,
-		&i.BuyerIDNumber,
-		&i.BuyerName,
-		&i.BuyerEmail,
 		&i.SubtotalCents,
 		&i.TaxTotalCents,
 		&i.TotalCents,

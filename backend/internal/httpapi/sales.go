@@ -18,14 +18,6 @@ import (
 	"github.com/KarloZ7715/kipu/backend/internal/sales"
 )
 
-// SaleBuyerInputBody is an optional buyer snapshot submitted with a sale.
-type SaleBuyerInputBody struct {
-	IDType   string  `json:"id_type" enum:"cc,ce,nit,ti,passport,pep,ppt" doc:"Buyer document type."`
-	IDNumber string  `json:"id_number" minLength:"1" maxLength:"32" doc:"Buyer document number."`
-	Name     string  `json:"name" minLength:"1" maxLength:"200" doc:"Buyer full name or business name."`
-	Email    *string `json:"email,omitempty" maxLength:"254" doc:"Optional buyer email."`
-}
-
 // SaleBatchPickInputBody selects a quantity in base units from a specific lot.
 type SaleBatchPickInputBody struct {
 	BatchID  uuid.UUID `json:"batch_id" doc:"Lot ID."`
@@ -43,7 +35,7 @@ type SaleItemInputBody struct {
 
 // SalePaymentInputBody is one payment entry of a POST /sales request.
 type SalePaymentInputBody struct {
-	Method        string  `json:"method" enum:"cash,nequi,daviplata,bre_b,bank_transfer,debit_card,credit_card,store_credit,on_account" doc:"Payment method."`
+	Method        string  `json:"method" enum:"cash,nequi,daviplata,bre_b,bank_transfer,debit_card,credit_card" doc:"Payment method. store_credit and on_account are not accepted until customers have a balance."`
 	AmountCents   int64   `json:"amount_cents" minimum:"1" maximum:"9007199254740991" doc:"Amount applied to the sale in minor units (cents)."`
 	TenderedCents *int64  `json:"tendered_cents,omitempty" minimum:"1" maximum:"9007199254740991" doc:"Cash tendered in minor units (required for cash, omitted for non-cash)."`
 	ReferenceCode *string `json:"reference_code,omitempty" maxLength:"100" doc:"Optional payment reference or voucher code."`
@@ -54,8 +46,7 @@ type createSaleInput struct {
 		ClientSaleID    uuid.UUID              `json:"client_sale_id" doc:"Client-generated UUID for idempotent retries."`
 		SessionID       uuid.UUID              `json:"session_id" doc:"Open cash register session ID."`
 		OccurredAt      *time.Time             `json:"occurred_at,omitempty" doc:"Optional sale timestamp (RFC 3339). Defaults to server time."`
-		CustomerID      *uuid.UUID             `json:"customer_id,omitempty" doc:"Optional active customer ID. Required for store_credit or on_account payments."`
-		Buyer           *SaleBuyerInputBody    `json:"buyer,omitempty" doc:"Optional buyer identification snapshot."`
+		CustomerID      *uuid.UUID             `json:"customer_id,omitempty" doc:"Optional active customer ID, whose identification the sale copies."`
 		DiscountCents   int64                  `json:"discount_cents,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Sale-level discount in minor units (cents), distributed proportionally across lines."`
 		DiscountPercent *string                `json:"discount_percent,omitempty" pattern:"^[0-9]{1,3}(\\.[0-9]{1,2})?$" doc:"Sale-level discount as a percentage, from 0 to 100, instead of discount_cents. It applies after the discounts of the lines."`
 		TotalCents      *int64                 `json:"total_cents,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Total the client showed, before cash rounding. When sent, a sale with another total returns 409 with the right one. Not included in idempotency hash."`
@@ -144,7 +135,8 @@ type SaleDetailBody struct {
 	BuyerIDType       *string           `json:"buyer_id_type" doc:"Buyer document type, or null."`
 	BuyerIDNumber     *string           `json:"buyer_id_number" doc:"Buyer document number, or null."`
 	BuyerName         *string           `json:"buyer_name" doc:"Buyer name, or null."`
-	BuyerEmail        *string           `json:"buyer_email" doc:"Buyer email, or null."`
+	BuyerEmail        *string           `json:"buyer_email" doc:"Buyer email, or null. Always null for cashiers."`
+	BuyerSuppressed   bool              `json:"buyer_suppressed" doc:"Whether the sale had an identified buyer whose data was later suppressed."`
 	SubtotalCents     int64             `json:"subtotal_cents" doc:"Sum of line tax bases in cents."`
 	TaxTotalCents     int64             `json:"tax_total_cents" doc:"Sum of line taxes in cents."`
 	TotalCents        int64             `json:"total_cents" doc:"Sale total (subtotal_cents + tax_total_cents) in cents."`
@@ -240,16 +232,6 @@ func registerSales(api huma.API, db database.Beginner) {
 			return nil, err
 		}
 
-		var buyer *sales.BuyerInput
-		if input.Body.Buyer != nil {
-			buyer = &sales.BuyerInput{
-				IDType:   input.Body.Buyer.IDType,
-				IDNumber: input.Body.Buyer.IDNumber,
-				Name:     input.Body.Buyer.Name,
-				Email:    input.Body.Buyer.Email,
-			}
-		}
-
 		items := make([]sales.SaleItemInput, len(input.Body.Items))
 		for i, it := range input.Body.Items {
 			var picks []sales.BatchPickInput
@@ -291,7 +273,6 @@ func registerSales(api huma.API, db database.Beginner) {
 			SessionID:       input.Body.SessionID,
 			OccurredAt:      input.Body.OccurredAt,
 			CustomerID:      input.Body.CustomerID,
-			Buyer:           buyer,
 			DiscountCents:   input.Body.DiscountCents,
 			DiscountPercent: input.Body.DiscountPercent,
 			TotalCents:      input.Body.TotalCents,
@@ -307,10 +288,9 @@ func registerSales(api huma.API, db database.Beginner) {
 		if created {
 			status = http.StatusCreated
 		}
-		includeCosts := auth.HasRole(p.Role, auth.RoleOwner, auth.RoleAdmin)
 		return &CreateSaleOutput{
 			Status: status,
-			Body:   saleDetailToBody(detail, includeCosts),
+			Body:   saleDetailToBody(detail, p.Role),
 		}, nil
 	})
 
@@ -388,8 +368,7 @@ func registerSales(api huma.API, db database.Beginner) {
 		if err != nil {
 			return nil, mapSalesError(err)
 		}
-		includeCosts := auth.HasRole(p.Role, auth.RoleOwner, auth.RoleAdmin)
-		return &SaleDetailOutput{Body: saleDetailToBody(detail, includeCosts)}, nil
+		return &SaleDetailOutput{Body: saleDetailToBody(detail, p.Role)}, nil
 	})
 }
 
@@ -402,7 +381,14 @@ func ownSalesOnly(p auth.Principal) *uuid.UUID {
 	return &p.UserID
 }
 
-func saleDetailToBody(d sales.SaleDetail, includeCosts bool) SaleDetailBody {
+// saleDetailToBody leaves costs and the buyer's email, which no receipt prints,
+// to owners and admins.
+func saleDetailToBody(d sales.SaleDetail, role string) SaleDetailBody {
+	manager := auth.HasRole(role, auth.RoleOwner, auth.RoleAdmin)
+	var buyerEmail *string
+	if manager {
+		buyerEmail = d.BuyerEmail
+	}
 	items := make([]SaleItemBody, len(d.Items))
 	for i, it := range d.Items {
 		taxes := make([]SaleItemTaxBody, len(it.Taxes))
@@ -418,7 +404,7 @@ func saleDetailToBody(d sales.SaleDetail, includeCosts bool) SaleDetailBody {
 				MovementID:   a.MovementID,
 				BaseQuantity: a.BaseQuantity,
 			}
-			if includeCosts {
+			if manager {
 				c := a.CogsCents
 				ab.CogsCents = &c
 			}
@@ -446,7 +432,7 @@ func saleDetailToBody(d sales.SaleDetail, includeCosts bool) SaleDetailBody {
 			Taxes:             taxes,
 			Allocations:       allocs,
 		}
-		if includeCosts {
+		if manager {
 			c := it.CogsCents
 			ib.CogsCents = &c
 		}
@@ -470,7 +456,8 @@ func saleDetailToBody(d sales.SaleDetail, includeCosts bool) SaleDetailBody {
 		BuyerIDType:       d.BuyerIDType,
 		BuyerIDNumber:     d.BuyerIDNumber,
 		BuyerName:         d.BuyerName,
-		BuyerEmail:        d.BuyerEmail,
+		BuyerEmail:        buyerEmail,
+		BuyerSuppressed:   d.BuyerSuppressed,
 		SubtotalCents:     d.SubtotalCents,
 		TaxTotalCents:     d.TaxTotalCents,
 		TotalCents:        d.TotalCents,

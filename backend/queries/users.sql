@@ -12,7 +12,12 @@ WHERE tenant_id = $1 AND id = $2;
 -- name: ListUsers :many
 SELECT u.id, u.full_name, u.role, u.is_active, a.email_normalized AS email,
        (u.pin_hash IS NOT NULL)::boolean AS has_pin,
-       (u.password_setup_hash IS NOT NULL)::boolean AS awaiting_password
+       (u.password_setup_hash IS NOT NULL)::boolean AS awaiting_password,
+       EXISTS (
+           SELECT 1 FROM user_policy_acceptances AS p
+           WHERE p.tenant_id = u.tenant_id AND p.user_id = u.id
+             AND p.policy_version = sqlc.arg(policy_version)
+       ) AS policy_accepted
 FROM users AS u
 LEFT JOIN auth_identities AS a ON a.tenant_id = u.tenant_id AND a.user_id = u.id
 WHERE u.tenant_id = sqlc.arg(tenant_id)

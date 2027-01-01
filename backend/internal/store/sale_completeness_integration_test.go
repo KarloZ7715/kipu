@@ -208,9 +208,8 @@ func TestAnonymousSaleIsStored(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetSale() error = %v", err)
 		}
-		if sale.CustomerID != nil || sale.BuyerIDType != nil || sale.BuyerIDNumber != nil ||
-			sale.BuyerName != nil || sale.BuyerEmail != nil {
-			t.Errorf("sale = %+v, want no customer and no buyer", sale)
+		if sale.CustomerID != nil {
+			t.Errorf("sale = %+v, want no customer", sale)
 		}
 		if sale.SaleNumber != 1 {
 			t.Errorf("sale_number = %d, want 1 for the first sale", sale.SaleNumber)

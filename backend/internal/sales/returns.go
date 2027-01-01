@@ -546,6 +546,23 @@ func CreateReturn(ctx context.Context, db database.Beginner, in CreateReturnInpu
 	return detail, !found, nil
 }
 
+// checkStoreCredit rejects store credit without a customer who can spend it:
+// a suppressed one cannot buy again. The lock makes a suppression wait for the
+// return.
+func checkStoreCredit(ctx context.Context, q *store.Queries, tenantID uuid.UUID, customerID *uuid.UUID, field string) error {
+	if customerID == nil {
+		return &ValidationError{Field: field, Message: "store credit needs a sale with a customer"}
+	}
+	_, err := q.LockCustomerForSale(ctx, store.LockCustomerForSaleParams{TenantID: tenantID, ID: *customerID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &ValidationError{Field: field, Message: "store credit needs a customer whose data was not suppressed"}
+	}
+	if err != nil {
+		return fmt.Errorf("sales: lock customer: %w", err)
+	}
+	return nil
+}
+
 func recordReturn(
 	ctx context.Context, tx pgx.Tx, principal auth.Principal, approval *auth.Approval,
 	in CreateReturnInput, items []normalizedReturnItem, hash []byte,
@@ -579,8 +596,10 @@ func recordReturn(
 	}
 	var refunded int64
 	for i, r := range in.Refunds {
-		if r.Method == pos.PaymentStoreCredit && sale.CustomerID == nil {
-			return ReturnDetail{}, false, &ValidationError{Field: fmt.Sprintf("refunds[%d].method", i), Message: "store credit needs a sale with a customer"}
+		if r.Method == pos.PaymentStoreCredit {
+			if err := checkStoreCredit(ctx, q, principal.TenantID, sale.CustomerID, fmt.Sprintf("refunds[%d].method", i)); err != nil {
+				return ReturnDetail{}, false, err
+			}
 		}
 		refunded += r.AmountCents
 	}

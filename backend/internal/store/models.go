@@ -93,6 +93,20 @@ type Customer struct {
 	UpdatedAt            time.Time
 }
 
+type CustomerDataEvent struct {
+	TenantID      uuid.UUID
+	ID            uuid.UUID
+	CustomerID    uuid.UUID
+	Kind          string
+	DataBasis     *string
+	DataPurpose   *string
+	PolicyVersion *string
+	ChangedFields []string
+	Reason        *string
+	CreatedBy     uuid.UUID
+	CreatedAt     time.Time
+}
+
 type InventoryBatch struct {
 	TenantID  uuid.UUID
 	ID        uuid.UUID
@@ -220,10 +234,6 @@ type Sale struct {
 	ID                uuid.UUID
 	ClientSaleID      uuid.UUID
 	LocationID        uuid.UUID
-	BuyerIDType       *string
-	BuyerIDNumber     *string
-	BuyerName         *string
-	BuyerEmail        *string
 	SubtotalCents     int64
 	TaxTotalCents     int64
 	TotalCents        int64
@@ -242,6 +252,15 @@ type Sale struct {
 	AuthorizedBy      *uuid.UUID
 	CashierName       string
 	RegisterCode      string
+}
+
+type SaleBuyer struct {
+	TenantID       uuid.UUID
+	SaleID         uuid.UUID
+	DocumentType   string
+	DocumentNumber string
+	Name           string
+	Email          *string
 }
 
 type SaleCounter struct {
@@ -408,6 +427,7 @@ type Tenant struct {
 	UpdatedAt              time.Time
 	AdminUserLimit         *int32
 	CashierDiscountPercent pgtype.Numeric
+	PrivacyContact         *string
 }
 
 type TenantFiscalProfile struct {
@@ -459,4 +479,11 @@ type User struct {
 	PasswordSetupHash      []byte
 	PasswordSetupExpiresAt *time.Time
 	SessionVersion         int32
+}
+
+type UserPolicyAcceptance struct {
+	TenantID      uuid.UUID
+	UserID        uuid.UUID
+	PolicyVersion string
+	AcceptedAt    time.Time
 }

@@ -10,7 +10,6 @@ import {
 } from 'react'
 import { flushSync } from 'react-dom'
 import { SupervisorApprovalFields } from '@/components/inventory/supervisor-approval-fields'
-import { BuyerFields } from '@/components/pos/buyer-fields'
 import { PaymentFields } from '@/components/pos/payment-fields'
 import { Button } from '@/components/ui/button'
 import {
@@ -27,12 +26,6 @@ import {
   EMPTY_APPROVAL,
 } from '@/lib/approval'
 import { formatDecimalInput, formatCopBigInt } from '@/lib/money'
-import {
-  type Buyer,
-  type BuyerDraft,
-  EMPTY_BUYER,
-  readBuyer,
-} from '@/lib/pos-buyer'
 import type { CatalogItem } from '@/lib/pos-catalog-db'
 import { type SaleApproval, totalChangedMessage } from '@/lib/pos-checkout'
 import type { SalePayload } from '@/lib/pos-cart-store'
@@ -48,7 +41,6 @@ const GUARD_MS = 300
 
 export type Confirmation = {
   payments: SalePayload['payments']
-  buyer: Buyer | undefined
   approval: SaleApproval | undefined
 }
 
@@ -95,13 +87,11 @@ export function CheckoutDialog({
   onClose: () => void
 }) {
   const [draft, setDraft] = useState<PaymentDraft>(INITIAL_PAYMENT)
-  const [buyer, setBuyer] = useState<BuyerDraft | null>(null)
   const [approval, setApproval] = useState<Approval>(EMPTY_APPROVAL)
   /** Field errors show once confirming was tried. */
   const [tried, setTried] = useState(false)
   const submitRef = useRef<HTMLButtonElement>(null)
   const pinRef = useRef<HTMLInputElement>(null)
-  const buyerRef = useRef<HTMLFieldSetElement>(null)
   const approvalRef = useRef<HTMLDivElement>(null)
   // A refused PIN is typed again; everything else stays.
   const [seenPinError, setSeenPinError] = useState(pinError)
@@ -141,7 +131,6 @@ export function CheckoutDialog({
     if (warning) warnedAt.current = performance.now()
   }, [warning])
   const plan = planPayment(totalCents, draft)
-  const read = buyer ? readBuyer(buyer) : null
   const invalidApproval = approvalErrors(approval)
   const ready =
     canCharge && !sending && plan.payments !== null && scanned.length === 0
@@ -150,13 +139,6 @@ export function CheckoutDialog({
     event.preventDefault()
     if (!ready || !plan.payments) return
     flushSync(() => setTried(true))
-    if (read && Object.keys(read.errors).length) {
-      ;(
-        buyerRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
-        buyerRef.current?.querySelector<HTMLInputElement>('input')
-      )?.focus()
-      return
-    }
     if (needsApproval) {
       if (!approval.userId) {
         approvalRef.current?.querySelector<HTMLElement>('button')?.focus()
@@ -170,7 +152,6 @@ export function CheckoutDialog({
     setMoved(null)
     onConfirm({
       payments: plan.payments,
-      buyer: read?.buyer,
       approval: needsApproval
         ? { user_id: approval.userId, pin: approval.pin }
         : undefined,
@@ -305,27 +286,7 @@ export function CheckoutDialog({
               />
             </div>
           )}
-          {buyer ? (
-            <BuyerFields
-              value={buyer}
-              errors={tried && read ? read.errors : {}}
-              containerRef={buyerRef}
-              onChange={setBuyer}
-              onRemove={() => setBuyer(null)}
-            />
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Consumidor final ·{' '}
-              <button
-                type="button"
-                aria-label="Cambiar comprador"
-                className="min-h-11 font-semibold text-monte underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-monte"
-                onClick={() => setBuyer(EMPTY_BUYER)}
-              >
-                Cambiar
-              </button>
-            </p>
-          )}
+          <p className="text-sm text-muted-foreground">Consumidor final</p>
           {/* Stays in reach when a keyboard, PIN fields, or a banner shortens the screen. */}
           <div className="sticky -bottom-4 -mx-4 mt-auto -mb-4 flex gap-2 border-t border-border bg-popover p-4">
             <Button

@@ -23,6 +23,7 @@ type UserBody struct {
 	Email            *string   `json:"email" doc:"Login email, or null for a cashier who only uses a PIN."`
 	HasPIN           bool      `json:"has_pin" doc:"Whether the user has a PIN."`
 	AwaitingPassword bool      `json:"awaiting_password" doc:"Whether the user still has to choose a password."`
+	PolicyAccepted   bool      `json:"policy_accepted" doc:"Whether the user accepted the current privacy policy."`
 }
 
 // UserAccessBody is a one-time access. The API cannot show it again.
@@ -145,6 +146,7 @@ func userToBody(u users.User) UserBody {
 	return UserBody{
 		ID: u.ID, FullName: u.FullName, Role: u.Role, IsActive: u.IsActive,
 		Email: u.Email, HasPIN: u.HasPin, AwaitingPassword: u.AwaitingPassword,
+		PolicyAccepted: u.PolicyAccepted,
 	}
 }
 

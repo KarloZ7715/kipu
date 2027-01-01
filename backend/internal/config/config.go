@@ -16,6 +16,9 @@ var (
 	ErrMissingDatabaseURL = errors.New("config: DATABASE_URL is required")
 	// ErrInvalidCookieSecure is returned when COOKIE_SECURE is not a valid boolean.
 	ErrInvalidCookieSecure = errors.New("config: COOKIE_SECURE must be a boolean")
+	// ErrInvalidPrivacyPolicyRequired is returned when PRIVACY_POLICY_REQUIRED is
+	// not a valid boolean.
+	ErrInvalidPrivacyPolicyRequired = errors.New("config: PRIVACY_POLICY_REQUIRED must be a boolean")
 	// ErrInvalidTrustedProxies is returned when TRUSTED_PROXY_CIDRS has an entry
 	// that is neither a CIDR nor an IP address, or that writes IPv4 as IPv6.
 	ErrInvalidTrustedProxies = errors.New("config: TRUSTED_PROXY_CIDRS must be comma-separated CIDRs or IP addresses, with IPv4 written as IPv4")
@@ -32,6 +35,9 @@ type Config struct {
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For header is
 	// believed (TRUSTED_PROXY_CIDRS, default none).
 	TrustedProxies []netip.Prefix
+	// PrivacyPolicyRequired holds back users who have not accepted the privacy
+	// policy (PRIVACY_POLICY_REQUIRED, default false).
+	PrivacyPolicyRequired bool
 }
 
 // Load builds a Config from the variables returned by getenv, applying defaults
@@ -57,6 +63,14 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, ErrInvalidCookieSecure
 		}
 		cfg.CookieSecure = v
+	}
+
+	if raw := getenv("PRIVACY_POLICY_REQUIRED"); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, ErrInvalidPrivacyPolicyRequired
+		}
+		cfg.PrivacyPolicyRequired = v
 	}
 
 	proxies, err := parsePrefixes(getenv("TRUSTED_PROXY_CIDRS"))

@@ -100,6 +100,7 @@ const sale: Sale = {
   buyer_id_number: null,
   buyer_name: null,
   buyer_email: null,
+  buyer_suppressed: false,
   subtotal_cents: 1_240_400,
   tax_total_cents: 212_800,
   total_cents: 1_453_200,

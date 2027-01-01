@@ -59,6 +59,9 @@ type Principal struct {
 	// Device is the trusted device the session is bound to, or nil. Only
 	// Login's caller, DevicePINLogin, and Load set it.
 	Device *DeviceSummary
+	// PolicyAcceptanceRequired keeps the session to its own account until the
+	// user accepts the privacy policy. PutSession stores it.
+	PolicyAcceptanceRequired bool
 }
 
 type principalContextKey struct{}
@@ -96,9 +99,9 @@ func sessionError(w http.ResponseWriter, r *http.Request, _ error) {
 }
 
 // PutSession rotates the session token to prevent fixation and stores only the
-// tenant and user IDs, the session version, and the trusted device it is bound
-// to, uuid.Nil for none. Live role, tenant, and device state are always loaded
-// from Postgres.
+// tenant and user IDs, the session version, whether the privacy policy is still
+// to be accepted, and the trusted device it is bound to, uuid.Nil for none.
+// Live role, tenant, and device state are always loaded from Postgres.
 func PutSession(ctx context.Context, sm *scs.SessionManager, p Principal, deviceID uuid.UUID) error {
 	if err := sm.RenewToken(ctx); err != nil {
 		return fmt.Errorf("auth: renew session token: %w", err)
@@ -106,6 +109,11 @@ func PutSession(ctx context.Context, sm *scs.SessionManager, p Principal, device
 	sm.Put(ctx, sessionKeyTenantID, p.TenantID.String())
 	sm.Put(ctx, sessionKeyUserID, p.UserID.String())
 	sm.Put(ctx, sessionKeyVersion, int(p.SessionVersion))
+	if p.PolicyAcceptanceRequired {
+		sm.Put(ctx, sessionKeyPolicyDue, true)
+	} else {
+		ClearPolicyDue(ctx, sm)
+	}
 	if deviceID == uuid.Nil {
 		UnbindDevice(ctx, sm)
 	} else {

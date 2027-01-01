@@ -46,6 +46,16 @@ func TestLoad(t *testing.T) {
 			}},
 		},
 		{
+			name: "reads PRIVACY_POLICY_REQUIRED",
+			env:  map[string]string{"DATABASE_URL": dbURL, "PRIVACY_POLICY_REQUIRED": "true"},
+			want: Config{HTTPAddr: ":8080", DatabaseURL: dbURL, CookieSecure: true, PrivacyPolicyRequired: true},
+		},
+		{
+			name:    "fails when PRIVACY_POLICY_REQUIRED is not a boolean",
+			env:     map[string]string{"DATABASE_URL": dbURL, "PRIVACY_POLICY_REQUIRED": "yes please"},
+			wantErr: ErrInvalidPrivacyPolicyRequired,
+		},
+		{
 			name:    "fails when TRUSTED_PROXY_CIDRS has an invalid entry",
 			env:     map[string]string{"DATABASE_URL": dbURL, "TRUSTED_PROXY_CIDRS": "127.0.0.1,caddy"},
 			wantErr: ErrInvalidTrustedProxies,

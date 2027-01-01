@@ -15,7 +15,7 @@ import (
 const createTenant = `-- name: CreateTenant :one
 INSERT INTO tenants (id)
 VALUES ($1)
-RETURNING id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit, cashier_discount_percent
+RETURNING id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit, cashier_discount_percent, privacy_contact
 `
 
 // CreateTenant creates the tenant row only. Callers must also create its first
@@ -33,12 +33,13 @@ func (q *Queries) CreateTenant(ctx context.Context, id uuid.UUID) (Tenant, error
 		&i.UpdatedAt,
 		&i.AdminUserLimit,
 		&i.CashierDiscountPercent,
+		&i.PrivacyContact,
 	)
 	return i, err
 }
 
 const getTenant = `-- name: GetTenant :one
-SELECT id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit, cashier_discount_percent FROM tenants
+SELECT id, status, enabled_modules, allow_negative_stock, dian_config, created_at, updated_at, admin_user_limit, cashier_discount_percent, privacy_contact FROM tenants
 WHERE id = $1
 `
 
@@ -55,6 +56,7 @@ func (q *Queries) GetTenant(ctx context.Context, id uuid.UUID) (Tenant, error) {
 		&i.UpdatedAt,
 		&i.AdminUserLimit,
 		&i.CashierDiscountPercent,
+		&i.PrivacyContact,
 	)
 	return i, err
 }
@@ -87,6 +89,22 @@ type SetCashierDiscountPercentParams struct {
 
 func (q *Queries) SetCashierDiscountPercent(ctx context.Context, arg SetCashierDiscountPercentParams) error {
 	_, err := q.db.Exec(ctx, setCashierDiscountPercent, arg.Percent, arg.ID)
+	return err
+}
+
+const setPrivacyContact = `-- name: SetPrivacyContact :exec
+UPDATE tenants
+SET privacy_contact = $1::text
+WHERE id = $2
+`
+
+type SetPrivacyContactParams struct {
+	PrivacyContact string
+	ID             uuid.UUID
+}
+
+func (q *Queries) SetPrivacyContact(ctx context.Context, arg SetPrivacyContactParams) error {
+	_, err := q.db.Exec(ctx, setPrivacyContact, arg.PrivacyContact, arg.ID)
 	return err
 }
 

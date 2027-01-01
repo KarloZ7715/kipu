@@ -146,14 +146,14 @@ func deviceBody(d auth.Device) DeviceBody {
 	return body
 }
 
-func registerDevices(api huma.API, db auth.DB, sessions *scs.SessionManager, limiter *loginLimiter) {
-	registerDeviceLogin(api, db, sessions, limiter)
+func registerDevices(api huma.API, db auth.DB, sessions *scs.SessionManager, limiter *loginLimiter, policy policyCheck) {
+	registerDeviceLogin(api, db, sessions, limiter, policy)
 	registerDeviceManagement(api, db, sessions)
 }
 
 // registerDeviceLogin adds the operations that the login screen of a trusted
 // device uses without a session: its cookie is what identifies the business.
-func registerDeviceLogin(api huma.API, db auth.DB, sessions *scs.SessionManager, limiter *loginLimiter) {
+func registerDeviceLogin(api huma.API, db auth.DB, sessions *scs.SessionManager, limiter *loginLimiter, policy policyCheck) {
 	const (
 		notAuthorized = "This computer is not authorized."
 		suspended     = "This account is suspended."
@@ -247,6 +247,9 @@ func registerDeviceLogin(api huma.API, db auth.DB, sessions *scs.SessionManager,
 			return nil, huma.Error500InternalServerError("Authentication failed.")
 		}
 		result = loginAccepted
+		if err := policy.mark(ctx, &principal); err != nil {
+			return nil, huma.Error500InternalServerError("Authentication failed.")
+		}
 
 		if err := auth.PutSession(ctx, sessions, principal, device.ID()); err != nil {
 			return nil, huma.Error500InternalServerError("Could not create session.")

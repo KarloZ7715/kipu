@@ -153,7 +153,9 @@ func List(ctx context.Context, db database.Beginner, tenantID uuid.UUID) (Team, 
 	err := database.WithTenant(ctx, db, tenantID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		var err error
-		if team.Users, err = q.ListUsers(ctx, store.ListUsersParams{TenantID: tenantID}); err != nil {
+		if team.Users, err = q.ListUsers(ctx, store.ListUsersParams{
+			TenantID: tenantID, PolicyVersion: auth.CurrentUserPolicyVersion,
+		}); err != nil {
 			return fmt.Errorf("users: list: %w", err)
 		}
 		tenant, err := q.GetTenant(ctx, tenantID)
@@ -341,7 +343,9 @@ func asPrincipal(ctx context.Context, db database.Beginner, fn func(tx pgx.Tx, p
 }
 
 func load(ctx context.Context, q *store.Queries, tenantID, id uuid.UUID) (User, error) {
-	rows, err := q.ListUsers(ctx, store.ListUsersParams{TenantID: tenantID, UserID: &id})
+	rows, err := q.ListUsers(ctx, store.ListUsersParams{
+		TenantID: tenantID, UserID: &id, PolicyVersion: auth.CurrentUserPolicyVersion,
+	})
 	if err != nil {
 		return User{}, fmt.Errorf("users: load: %w", err)
 	}

@@ -12,12 +12,68 @@ import (
 	"github.com/google/uuid"
 )
 
+const countCustomerSales = `-- name: CountCustomerSales :one
+
+
+SELECT count(*) FROM sales
+WHERE tenant_id = $1 AND customer_id = $2::uuid
+`
+
+type CountCustomerSalesParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+// Access requests -----------------------------------------------------------
+// The ListCustomer queries below feed the export a customer receives. Never
+// select costs, approvals, or who worked the sale in them.
+func (q *Queries) CountCustomerSales(ctx context.Context, arg CountCustomerSalesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countCustomerSales, arg.TenantID, arg.CustomerID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countCustomers = `-- name: CountCustomers :one
+SELECT count(*) FROM customers AS c
+WHERE c.tenant_id = $1 AND c.suppressed_at IS NULL
+  AND (
+      cardinality($2::text[]) = 0
+      OR c.document_number LIKE $3::text ESCAPE '\'
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest($2::text[]) AS tok(pat)
+          WHERE public.f_unaccent(c.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+      )
+  )
+`
+
+type CountCustomersParams struct {
+	TenantID        uuid.UUID
+	NamePatterns    []string
+	DocumentPattern *string
+}
+
+func (q *Queries) CountCustomers(ctx context.Context, arg CountCustomersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countCustomers, arg.TenantID, arg.NamePatterns, arg.DocumentPattern)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createCustomer = `-- name: CreateCustomer :one
+
 INSERT INTO customers (
     tenant_id, document_type, document_number, name, email, phone, address,
     data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, created_by
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $7, $8, $9,
+    CASE WHEN $8::text = 'consent' THEN now() END,
+    $10, $11, $12
+)
+ON CONFLICT ON CONSTRAINT customers_document_key DO NOTHING
 RETURNING tenant_id, id, document_type, document_number, name, email, phone, address, data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, suppressed_at, created_by, created_at, updated_at
 `
 
@@ -31,12 +87,15 @@ type CreateCustomerParams struct {
 	Address              *string
 	DataBasis            string
 	DataPurpose          string
-	ConsentAt            *time.Time
 	ConsentPolicyVersion *string
 	ConsentRecordedBy    *uuid.UUID
 	CreatedBy            uuid.UUID
 }
 
+// All customer queries must run inside WithTenant.
+// CreateCustomer returns no row when the document already belongs to a
+// customer. A unique violation would instead write the document to the
+// database server log.
 func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) (Customer, error) {
 	row := q.db.QueryRow(ctx, createCustomer,
 		arg.TenantID,
@@ -48,11 +107,164 @@ func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) 
 		arg.Address,
 		arg.DataBasis,
 		arg.DataPurpose,
-		arg.ConsentAt,
 		arg.ConsentPolicyVersion,
 		arg.ConsentRecordedBy,
 		arg.CreatedBy,
 	)
+	var i Customer
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.DocumentType,
+		&i.DocumentNumber,
+		&i.Name,
+		&i.Email,
+		&i.Phone,
+		&i.Address,
+		&i.DataBasis,
+		&i.DataPurpose,
+		&i.ConsentAt,
+		&i.ConsentPolicyVersion,
+		&i.ConsentRecordedBy,
+		&i.SuppressedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const createCustomerDataEvent = `-- name: CreateCustomerDataEvent :exec
+
+INSERT INTO customer_data_events (
+    tenant_id, customer_id, kind, data_basis, data_purpose, policy_version,
+    changed_fields, reason, created_by
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+`
+
+type CreateCustomerDataEventParams struct {
+	TenantID      uuid.UUID
+	CustomerID    uuid.UUID
+	Kind          string
+	DataBasis     *string
+	DataPurpose   *string
+	PolicyVersion *string
+	ChangedFields []string
+	Reason        *string
+	CreatedBy     uuid.UUID
+}
+
+// Data events ---------------------------------------------------------------
+// changed_fields holds field names, never values.
+func (q *Queries) CreateCustomerDataEvent(ctx context.Context, arg CreateCustomerDataEventParams) error {
+	_, err := q.db.Exec(ctx, createCustomerDataEvent,
+		arg.TenantID,
+		arg.CustomerID,
+		arg.Kind,
+		arg.DataBasis,
+		arg.DataPurpose,
+		arg.PolicyVersion,
+		arg.ChangedFields,
+		arg.Reason,
+		arg.CreatedBy,
+	)
+	return err
+}
+
+const createSaleBuyer = `-- name: CreateSaleBuyer :exec
+
+INSERT INTO sale_buyers (tenant_id, sale_id, document_type, document_number, name, email)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type CreateSaleBuyerParams struct {
+	TenantID       uuid.UUID
+	SaleID         uuid.UUID
+	DocumentType   string
+	DocumentNumber string
+	Name           string
+	Email          *string
+}
+
+// Sale buyers ---------------------------------------------------------------
+// CreateSaleBuyer must run in the transaction that creates the sale.
+func (q *Queries) CreateSaleBuyer(ctx context.Context, arg CreateSaleBuyerParams) error {
+	_, err := q.db.Exec(ctx, createSaleBuyer,
+		arg.TenantID,
+		arg.SaleID,
+		arg.DocumentType,
+		arg.DocumentNumber,
+		arg.Name,
+		arg.Email,
+	)
+	return err
+}
+
+const customerDebtCents = `-- name: CustomerDebtCents :one
+SELECT (
+    COALESCE((
+        SELECT sum(p.amount_cents)
+        FROM sales AS s
+        JOIN sale_payments AS p ON p.tenant_id = s.tenant_id AND p.sale_id = s.id
+        WHERE s.tenant_id = $1 AND s.customer_id = $2::uuid
+          AND p.method = 'on_account'
+    ), 0)
+    - COALESCE((
+        SELECT sum(f.amount_cents)
+        FROM sales AS s
+        JOIN sale_returns AS r ON r.tenant_id = s.tenant_id AND r.sale_id = s.id
+        JOIN sale_return_refunds AS f ON f.tenant_id = r.tenant_id AND f.return_id = r.id
+        WHERE s.tenant_id = $1 AND s.customer_id = $2::uuid
+          AND f.method = 'on_account'
+    ), 0)
+)::bigint AS debt_cents
+`
+
+type CustomerDebtCentsParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+// CustomerDebtCents is what the customer still owes: what was sold on account,
+// less what returns took off that debt.
+func (q *Queries) CustomerDebtCents(ctx context.Context, arg CustomerDebtCentsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, customerDebtCents, arg.TenantID, arg.CustomerID)
+	var debt_cents int64
+	err := row.Scan(&debt_cents)
+	return debt_cents, err
+}
+
+const deleteCustomerSaleBuyers = `-- name: DeleteCustomerSaleBuyers :exec
+DELETE FROM sale_buyers AS sb
+USING sales AS s
+WHERE sb.tenant_id = $1 AND s.tenant_id = sb.tenant_id AND s.id = sb.sale_id
+  AND s.customer_id = $2::uuid
+`
+
+type DeleteCustomerSaleBuyersParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+// DeleteCustomerSaleBuyers only works once the customer is suppressed.
+func (q *Queries) DeleteCustomerSaleBuyers(ctx context.Context, arg DeleteCustomerSaleBuyersParams) error {
+	_, err := q.db.Exec(ctx, deleteCustomerSaleBuyers, arg.TenantID, arg.CustomerID)
+	return err
+}
+
+const getActiveCustomer = `-- name: GetActiveCustomer :one
+SELECT tenant_id, id, document_type, document_number, name, email, phone, address, data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, suppressed_at, created_by, created_at, updated_at FROM customers
+WHERE tenant_id = $1 AND id = $2 AND suppressed_at IS NULL
+`
+
+type GetActiveCustomerParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetActiveCustomer(ctx context.Context, arg GetActiveCustomerParams) (Customer, error) {
+	row := q.db.QueryRow(ctx, getActiveCustomer, arg.TenantID, arg.ID)
 	var i Customer
 	err := row.Scan(
 		&i.TenantID,
@@ -87,8 +299,496 @@ type GetCustomerByDocumentParams struct {
 	DocumentNumber *string
 }
 
+// GetCustomerByDocument never finds a suppressed customer, which has none.
 func (q *Queries) GetCustomerByDocument(ctx context.Context, arg GetCustomerByDocumentParams) (Customer, error) {
 	row := q.db.QueryRow(ctx, getCustomerByDocument, arg.TenantID, arg.DocumentType, arg.DocumentNumber)
+	var i Customer
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.DocumentType,
+		&i.DocumentNumber,
+		&i.Name,
+		&i.Email,
+		&i.Phone,
+		&i.Address,
+		&i.DataBasis,
+		&i.DataPurpose,
+		&i.ConsentAt,
+		&i.ConsentPolicyVersion,
+		&i.ConsentRecordedBy,
+		&i.SuppressedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSaleBuyer = `-- name: GetSaleBuyer :one
+SELECT tenant_id, sale_id, document_type, document_number, name, email FROM sale_buyers
+WHERE tenant_id = $1 AND sale_id = $2
+`
+
+type GetSaleBuyerParams struct {
+	TenantID uuid.UUID
+	SaleID   uuid.UUID
+}
+
+func (q *Queries) GetSaleBuyer(ctx context.Context, arg GetSaleBuyerParams) (SaleBuyer, error) {
+	row := q.db.QueryRow(ctx, getSaleBuyer, arg.TenantID, arg.SaleID)
+	var i SaleBuyer
+	err := row.Scan(
+		&i.TenantID,
+		&i.SaleID,
+		&i.DocumentType,
+		&i.DocumentNumber,
+		&i.Name,
+		&i.Email,
+	)
+	return i, err
+}
+
+const listCustomerDataEvents = `-- name: ListCustomerDataEvents :many
+SELECT e.tenant_id, e.id, e.customer_id, e.kind, e.data_basis, e.data_purpose, e.policy_version, e.changed_fields, e.reason, e.created_by, e.created_at, u.full_name AS created_by_name
+FROM customer_data_events AS e
+JOIN users AS u ON u.tenant_id = e.tenant_id AND u.id = e.created_by
+WHERE e.tenant_id = $1 AND e.customer_id = $2
+ORDER BY e.created_at DESC, e.id DESC
+`
+
+type ListCustomerDataEventsParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+type ListCustomerDataEventsRow struct {
+	TenantID      uuid.UUID
+	ID            uuid.UUID
+	CustomerID    uuid.UUID
+	Kind          string
+	DataBasis     *string
+	DataPurpose   *string
+	PolicyVersion *string
+	ChangedFields []string
+	Reason        *string
+	CreatedBy     uuid.UUID
+	CreatedAt     time.Time
+	CreatedByName string
+}
+
+func (q *Queries) ListCustomerDataEvents(ctx context.Context, arg ListCustomerDataEventsParams) ([]ListCustomerDataEventsRow, error) {
+	rows, err := q.db.Query(ctx, listCustomerDataEvents, arg.TenantID, arg.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerDataEventsRow{}
+	for rows.Next() {
+		var i ListCustomerDataEventsRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.CustomerID,
+			&i.Kind,
+			&i.DataBasis,
+			&i.DataPurpose,
+			&i.PolicyVersion,
+			&i.ChangedFields,
+			&i.Reason,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.CreatedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerPurposes = `-- name: ListCustomerPurposes :many
+SELECT DISTINCT data_purpose::text AS data_purpose
+FROM customer_data_events
+WHERE tenant_id = $1 AND customer_id = $2 AND data_purpose IS NOT NULL
+ORDER BY 1
+`
+
+type ListCustomerPurposesParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+func (q *Queries) ListCustomerPurposes(ctx context.Context, arg ListCustomerPurposesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listCustomerPurposes, arg.TenantID, arg.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var data_purpose string
+		if err := rows.Scan(&data_purpose); err != nil {
+			return nil, err
+		}
+		items = append(items, data_purpose)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerSaleItems = `-- name: ListCustomerSaleItems :many
+SELECT i.sale_id, i.line_number, i.product_name, i.presentation_name, i.quantity::text AS quantity,
+       i.list_price_cents, i.price_includes_tax, i.discount_cents, i.sale_discount_cents,
+       i.tax_type, i.tax_base_cents, i.tax_amount_cents, i.line_total_cents
+FROM sales AS s
+JOIN sale_items AS i ON i.tenant_id = s.tenant_id AND i.sale_id = s.id
+WHERE s.tenant_id = $1 AND s.customer_id = $2::uuid
+ORDER BY i.sale_id, i.line_number
+`
+
+type ListCustomerSaleItemsParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+type ListCustomerSaleItemsRow struct {
+	SaleID            uuid.UUID
+	LineNumber        int32
+	ProductName       string
+	PresentationName  string
+	Quantity          string
+	ListPriceCents    int64
+	PriceIncludesTax  bool
+	DiscountCents     int64
+	SaleDiscountCents int64
+	TaxType           string
+	TaxBaseCents      int64
+	TaxAmountCents    int64
+	LineTotalCents    int64
+}
+
+func (q *Queries) ListCustomerSaleItems(ctx context.Context, arg ListCustomerSaleItemsParams) ([]ListCustomerSaleItemsRow, error) {
+	rows, err := q.db.Query(ctx, listCustomerSaleItems, arg.TenantID, arg.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerSaleItemsRow{}
+	for rows.Next() {
+		var i ListCustomerSaleItemsRow
+		if err := rows.Scan(
+			&i.SaleID,
+			&i.LineNumber,
+			&i.ProductName,
+			&i.PresentationName,
+			&i.Quantity,
+			&i.ListPriceCents,
+			&i.PriceIncludesTax,
+			&i.DiscountCents,
+			&i.SaleDiscountCents,
+			&i.TaxType,
+			&i.TaxBaseCents,
+			&i.TaxAmountCents,
+			&i.LineTotalCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerSalePayments = `-- name: ListCustomerSalePayments :many
+SELECT p.sale_id, p.method, p.amount_cents, p.reference_code
+FROM sales AS s
+JOIN sale_payments AS p ON p.tenant_id = s.tenant_id AND p.sale_id = s.id
+WHERE s.tenant_id = $1 AND s.customer_id = $2::uuid
+ORDER BY p.sale_id, p.id
+`
+
+type ListCustomerSalePaymentsParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+type ListCustomerSalePaymentsRow struct {
+	SaleID        uuid.UUID
+	Method        string
+	AmountCents   int64
+	ReferenceCode *string
+}
+
+func (q *Queries) ListCustomerSalePayments(ctx context.Context, arg ListCustomerSalePaymentsParams) ([]ListCustomerSalePaymentsRow, error) {
+	rows, err := q.db.Query(ctx, listCustomerSalePayments, arg.TenantID, arg.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerSalePaymentsRow{}
+	for rows.Next() {
+		var i ListCustomerSalePaymentsRow
+		if err := rows.Scan(
+			&i.SaleID,
+			&i.Method,
+			&i.AmountCents,
+			&i.ReferenceCode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerSaleRefunds = `-- name: ListCustomerSaleRefunds :many
+SELECT f.return_id, f.method, f.amount_cents, f.reference_code
+FROM sales AS s
+JOIN sale_returns AS r ON r.tenant_id = s.tenant_id AND r.sale_id = s.id
+JOIN sale_return_refunds AS f ON f.tenant_id = r.tenant_id AND f.return_id = r.id
+WHERE s.tenant_id = $1 AND s.customer_id = $2::uuid
+ORDER BY f.return_id, f.method
+`
+
+type ListCustomerSaleRefundsParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+type ListCustomerSaleRefundsRow struct {
+	ReturnID      uuid.UUID
+	Method        string
+	AmountCents   int64
+	ReferenceCode *string
+}
+
+func (q *Queries) ListCustomerSaleRefunds(ctx context.Context, arg ListCustomerSaleRefundsParams) ([]ListCustomerSaleRefundsRow, error) {
+	rows, err := q.db.Query(ctx, listCustomerSaleRefunds, arg.TenantID, arg.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerSaleRefundsRow{}
+	for rows.Next() {
+		var i ListCustomerSaleRefundsRow
+		if err := rows.Scan(
+			&i.ReturnID,
+			&i.Method,
+			&i.AmountCents,
+			&i.ReferenceCode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerSaleReturnItems = `-- name: ListCustomerSaleReturnItems :many
+SELECT ri.return_id, i.line_number, i.product_name, i.presentation_name,
+       sum(ri.base_quantity)::numeric(14, 3)::text AS base_quantity,
+       sum(ri.tax_amount_cents)::bigint AS tax_amount_cents,
+       sum(ri.total_cents)::bigint AS total_cents
+FROM sales AS s
+JOIN sale_returns AS r ON r.tenant_id = s.tenant_id AND r.sale_id = s.id
+JOIN sale_return_items AS ri ON ri.tenant_id = r.tenant_id AND ri.return_id = r.id
+JOIN sale_items AS i ON i.tenant_id = ri.tenant_id AND i.id = ri.sale_item_id
+WHERE s.tenant_id = $1 AND s.customer_id = $2::uuid
+GROUP BY ri.return_id, i.id, i.line_number, i.product_name, i.presentation_name
+ORDER BY ri.return_id, i.line_number
+`
+
+type ListCustomerSaleReturnItemsParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+type ListCustomerSaleReturnItemsRow struct {
+	ReturnID         uuid.UUID
+	LineNumber       int32
+	ProductName      string
+	PresentationName string
+	BaseQuantity     string
+	TaxAmountCents   int64
+	TotalCents       int64
+}
+
+// ListCustomerSaleReturnItems adds up the lots of each returned line.
+func (q *Queries) ListCustomerSaleReturnItems(ctx context.Context, arg ListCustomerSaleReturnItemsParams) ([]ListCustomerSaleReturnItemsRow, error) {
+	rows, err := q.db.Query(ctx, listCustomerSaleReturnItems, arg.TenantID, arg.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerSaleReturnItemsRow{}
+	for rows.Next() {
+		var i ListCustomerSaleReturnItemsRow
+		if err := rows.Scan(
+			&i.ReturnID,
+			&i.LineNumber,
+			&i.ProductName,
+			&i.PresentationName,
+			&i.BaseQuantity,
+			&i.TaxAmountCents,
+			&i.TotalCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerSaleReturns = `-- name: ListCustomerSaleReturns :many
+SELECT r.id, r.sale_id, r.kind, r.created_at, r.subtotal_cents, r.tax_total_cents,
+       r.total_cents, r.rounding_cents
+FROM sales AS s
+JOIN sale_returns AS r ON r.tenant_id = s.tenant_id AND r.sale_id = s.id
+WHERE s.tenant_id = $1 AND s.customer_id = $2::uuid
+ORDER BY r.sale_id, r.sequence
+`
+
+type ListCustomerSaleReturnsParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+type ListCustomerSaleReturnsRow struct {
+	ID            uuid.UUID
+	SaleID        uuid.UUID
+	Kind          string
+	CreatedAt     time.Time
+	SubtotalCents int64
+	TaxTotalCents int64
+	TotalCents    int64
+	RoundingCents int64
+}
+
+func (q *Queries) ListCustomerSaleReturns(ctx context.Context, arg ListCustomerSaleReturnsParams) ([]ListCustomerSaleReturnsRow, error) {
+	rows, err := q.db.Query(ctx, listCustomerSaleReturns, arg.TenantID, arg.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerSaleReturnsRow{}
+	for rows.Next() {
+		var i ListCustomerSaleReturnsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SaleID,
+			&i.Kind,
+			&i.CreatedAt,
+			&i.SubtotalCents,
+			&i.TaxTotalCents,
+			&i.TotalCents,
+			&i.RoundingCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerSales = `-- name: ListCustomerSales :many
+SELECT s.id, s.sale_number, s.occurred_at, s.subtotal_cents, s.tax_total_cents, s.total_cents,
+       s.discount_cents, s.cash_rounding_cents,
+       b.document_type AS buyer_document_type, b.document_number AS buyer_document_number,
+       b.name AS buyer_name, b.email AS buyer_email
+FROM sales AS s
+LEFT JOIN sale_buyers AS b ON b.tenant_id = s.tenant_id AND b.sale_id = s.id
+WHERE s.tenant_id = $1 AND s.customer_id = $2::uuid
+ORDER BY s.occurred_at, s.sale_number
+`
+
+type ListCustomerSalesParams struct {
+	TenantID   uuid.UUID
+	CustomerID uuid.UUID
+}
+
+type ListCustomerSalesRow struct {
+	ID                  uuid.UUID
+	SaleNumber          int64
+	OccurredAt          time.Time
+	SubtotalCents       int64
+	TaxTotalCents       int64
+	TotalCents          int64
+	DiscountCents       int64
+	CashRoundingCents   int64
+	BuyerDocumentType   *string
+	BuyerDocumentNumber *string
+	BuyerName           *string
+	BuyerEmail          *string
+}
+
+func (q *Queries) ListCustomerSales(ctx context.Context, arg ListCustomerSalesParams) ([]ListCustomerSalesRow, error) {
+	rows, err := q.db.Query(ctx, listCustomerSales, arg.TenantID, arg.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerSalesRow{}
+	for rows.Next() {
+		var i ListCustomerSalesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SaleNumber,
+			&i.OccurredAt,
+			&i.SubtotalCents,
+			&i.TaxTotalCents,
+			&i.TotalCents,
+			&i.DiscountCents,
+			&i.CashRoundingCents,
+			&i.BuyerDocumentType,
+			&i.BuyerDocumentNumber,
+			&i.BuyerName,
+			&i.BuyerEmail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCustomer = `-- name: LockCustomer :one
+SELECT tenant_id, id, document_type, document_number, name, email, phone, address, data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, suppressed_at, created_by, created_at, updated_at FROM customers
+WHERE tenant_id = $1 AND id = $2 AND suppressed_at IS NULL
+FOR UPDATE
+`
+
+type LockCustomerParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+// LockCustomer locks a customer to change it. It waits for the sales in
+// progress, so read them in a later statement.
+func (q *Queries) LockCustomer(ctx context.Context, arg LockCustomerParams) (Customer, error) {
+	row := q.db.QueryRow(ctx, lockCustomer, arg.TenantID, arg.ID)
 	var i Customer
 	err := row.Scan(
 		&i.TenantID,
@@ -123,10 +823,197 @@ type LockCustomerForSaleParams struct {
 	ID       uuid.UUID
 }
 
-// LockCustomerForSale makes a suppression wait for the sale, and returns no row
-// for a suppressed customer.
+// LockCustomerForSale makes a suppression wait for the transaction, and returns
+// no row for a suppressed customer.
 func (q *Queries) LockCustomerForSale(ctx context.Context, arg LockCustomerForSaleParams) (Customer, error) {
 	row := q.db.QueryRow(ctx, lockCustomerForSale, arg.TenantID, arg.ID)
+	var i Customer
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.DocumentType,
+		&i.DocumentNumber,
+		&i.Name,
+		&i.Email,
+		&i.Phone,
+		&i.Address,
+		&i.DataBasis,
+		&i.DataPurpose,
+		&i.ConsentAt,
+		&i.ConsentPolicyVersion,
+		&i.ConsentRecordedBy,
+		&i.SuppressedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const searchCustomers = `-- name: SearchCustomers :many
+SELECT tenant_id, id, document_type, document_number, name, email, phone, address, data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, suppressed_at, created_by, created_at, updated_at FROM customers AS c
+WHERE c.tenant_id = $1 AND c.suppressed_at IS NULL
+  AND (
+      cardinality($2::text[]) = 0
+      OR c.document_number LIKE $3::text ESCAPE '\'
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest($2::text[]) AS tok(pat)
+          WHERE public.f_unaccent(c.name) NOT ILIKE public.f_unaccent(tok.pat) ESCAPE '\'
+      )
+  )
+ORDER BY lower(c.name), c.id
+LIMIT $5 OFFSET $4
+`
+
+type SearchCustomersParams struct {
+	TenantID        uuid.UUID
+	NamePatterns    []string
+	DocumentPattern *string
+	PageOffset      int32
+	PageLimit       int32
+}
+
+// SearchCustomers matches the names that hold every pattern, or the document.
+func (q *Queries) SearchCustomers(ctx context.Context, arg SearchCustomersParams) ([]Customer, error) {
+	rows, err := q.db.Query(ctx, searchCustomers,
+		arg.TenantID,
+		arg.NamePatterns,
+		arg.DocumentPattern,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer{}
+	for rows.Next() {
+		var i Customer
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.DocumentType,
+			&i.DocumentNumber,
+			&i.Name,
+			&i.Email,
+			&i.Phone,
+			&i.Address,
+			&i.DataBasis,
+			&i.DataPurpose,
+			&i.ConsentAt,
+			&i.ConsentPolicyVersion,
+			&i.ConsentRecordedBy,
+			&i.SuppressedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const suppressCustomer = `-- name: SuppressCustomer :exec
+UPDATE customers
+SET document_type = NULL, document_number = NULL, name = NULL, email = NULL,
+    phone = NULL, address = NULL, suppressed_at = now()
+WHERE tenant_id = $1 AND id = $2 AND suppressed_at IS NULL
+`
+
+type SuppressCustomerParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+// SuppressCustomer clears the identity and keeps the row that sales point at.
+func (q *Queries) SuppressCustomer(ctx context.Context, arg SuppressCustomerParams) error {
+	_, err := q.db.Exec(ctx, suppressCustomer, arg.TenantID, arg.ID)
+	return err
+}
+
+const updateCustomerBasis = `-- name: UpdateCustomerBasis :one
+UPDATE customers
+SET data_basis = $1, data_purpose = $2,
+    consent_at = CASE WHEN $1::text = 'consent' THEN now() END,
+    consent_policy_version = $3,
+    consent_recorded_by = $4
+WHERE tenant_id = $5 AND id = $6 AND suppressed_at IS NULL
+RETURNING tenant_id, id, document_type, document_number, name, email, phone, address, data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, suppressed_at, created_by, created_at, updated_at
+`
+
+type UpdateCustomerBasisParams struct {
+	DataBasis            string
+	DataPurpose          string
+	ConsentPolicyVersion *string
+	ConsentRecordedBy    *uuid.UUID
+	TenantID             uuid.UUID
+	ID                   uuid.UUID
+}
+
+func (q *Queries) UpdateCustomerBasis(ctx context.Context, arg UpdateCustomerBasisParams) (Customer, error) {
+	row := q.db.QueryRow(ctx, updateCustomerBasis,
+		arg.DataBasis,
+		arg.DataPurpose,
+		arg.ConsentPolicyVersion,
+		arg.ConsentRecordedBy,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i Customer
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.DocumentType,
+		&i.DocumentNumber,
+		&i.Name,
+		&i.Email,
+		&i.Phone,
+		&i.Address,
+		&i.DataBasis,
+		&i.DataPurpose,
+		&i.ConsentAt,
+		&i.ConsentPolicyVersion,
+		&i.ConsentRecordedBy,
+		&i.SuppressedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateCustomerIdentity = `-- name: UpdateCustomerIdentity :one
+UPDATE customers
+SET document_type = $1, document_number = $2,
+    name = $3, email = $4
+WHERE tenant_id = $5 AND id = $6 AND suppressed_at IS NULL
+RETURNING tenant_id, id, document_type, document_number, name, email, phone, address, data_basis, data_purpose, consent_at, consent_policy_version, consent_recorded_by, suppressed_at, created_by, created_at, updated_at
+`
+
+type UpdateCustomerIdentityParams struct {
+	DocumentType   *string
+	DocumentNumber *string
+	Name           *string
+	Email          *string
+	TenantID       uuid.UUID
+	ID             uuid.UUID
+}
+
+func (q *Queries) UpdateCustomerIdentity(ctx context.Context, arg UpdateCustomerIdentityParams) (Customer, error) {
+	row := q.db.QueryRow(ctx, updateCustomerIdentity,
+		arg.DocumentType,
+		arg.DocumentNumber,
+		arg.Name,
+		arg.Email,
+		arg.TenantID,
+		arg.ID,
+	)
 	var i Customer
 	err := row.Scan(
 		&i.TenantID,
