@@ -1,3 +1,17 @@
+# Caddy logs the request with its errors. Query strings hold search terms, and
+# headers hold cookies and the Referer, so neither reaches the log.
+{
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ?REDACTED
+				request>headers delete
+			}
+		}
+	}
+}
+
 # The app and the API share one origin: the SameSite=Lax session cookie and the
 # API's cross-origin protection depend on it.
 {$KIPU_SITE_ADDRESS} {
